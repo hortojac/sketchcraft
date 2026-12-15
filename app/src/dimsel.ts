@@ -1,12 +1,32 @@
-// Which model dimension is picked (#445). A dimension is a note, not geometry, so it is not in the selection
-// (`Sel`); clicking its number picks it here, and Entity Info shows it for editing. Picking geometry lets go of it.
-import { createPickStore } from "./pickstore";
+// Which model dimensions are picked (#445, widened so a rubber-band and Delete reach them). A dimension is a note, not
+// geometry, so it is not in the selection (`Sel`): clicking its number picks just that one, a box drag adds every
+// dimension it covers, and Delete removes the picked ones together with the selection. Entity Info edits the dimension
+// when exactly one is picked. Picking a guide, or a plain click that replaces the selection, lets go of them.
+import { useSyncExternalStore } from "react";
 
-const store = createPickStore();
+let picked: number[] = [];
+const listeners = new Set<() => void>();
+const subscribe = (f: () => void) => {
+  listeners.add(f);
+  return () => void listeners.delete(f);
+};
+const same = (a: number[], b: number[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
-export const pickedDimension = store.get;
-export const pickDimension = store.pick;
-export const subscribeDimension = store.subscribe;
+/** The picked dimension ids (a stable array between changes, for useSyncExternalStore). */
+export const pickedDimensions = (): number[] => picked;
 
-/** The picked dimension's id, kept up to date. */
-export const usePickedDimension = store.use;
+/** Pick exactly these dimensions (deduped); [] clears. */
+export function pickDimensions(ids: number[]) {
+  const next = [...new Set(ids)];
+  if (same(picked, next)) return;
+  picked = next;
+  listeners.forEach((f) => f());
+}
+
+/** Pick just one dimension, or clear with null. */
+export const pickDimension = (id: number | null) => pickDimensions(id == null ? [] : [id]);
+
+export const subscribeDimension = subscribe;
+
+/** The picked dimension ids, kept up to date. */
+export const usePickedDimensions = (): number[] => useSyncExternalStore(subscribe, pickedDimensions);

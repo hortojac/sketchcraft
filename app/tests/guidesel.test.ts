@@ -1,14 +1,16 @@
-// One note is picked at a time, so Delete takes the one that is shown picked (#732)
+// A guide and dimensions are never picked at once, so Delete takes the kind that is shown picked (#732, #445)
 import { expect, it } from "vitest";
-import { pickDimension, pickedDimension } from "../src/dimsel";
+import { pickDimension, pickDimensions, pickedDimensions } from "../src/dimsel";
 import { pickGuide, pickedGuide } from "../src/guidesel";
 
-it("picking a guide lets go of a dimension, and the other way round", () => {
-  pickDimension(4);
+it("picking a guide lets go of dimensions, and the other way round", () => {
+  pickDimensions([4, 5]);
   pickGuide(7);
-  expect([pickedDimension(), pickedGuide()]).toEqual([null, 7]);
-  pickDimension(4);
-  expect([pickedDimension(), pickedGuide()]).toEqual([4, null]);
+  expect([pickedDimensions(), pickedGuide()]).toEqual([[], 7]);
+  pickDimensions([4, 5]);
+  expect([pickedDimensions(), pickedGuide()]).toEqual([[4, 5], null]);
   pickGuide(null);
-  expect(pickedDimension()).toBe(4);
+  expect(pickedDimensions()).toEqual([4, 5]);
+  pickDimension(null);
+  expect(pickedDimensions()).toEqual([]);
 });

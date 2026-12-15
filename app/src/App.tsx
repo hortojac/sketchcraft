@@ -47,7 +47,7 @@ import { PanelSplitter, usePanelWidths } from "./panelsize";
 import { LocationDialog, SheetsDialog } from "./dialogs";
 import { ComponentSettings, EntityInfo } from "./entityinfo";
 import { DimensionInfo } from "./dimensioninfo";
-import { pickDimension, pickedDimension, usePickedDimension } from "./dimsel";
+import { pickDimension, pickedDimensions, usePickedDimensions } from "./dimsel";
 import { pickGuide, pickedGuide, usePickedGuide } from "./guidesel";
 import { Environments, Examples, Templates } from "./environments";
 import { Library } from "./library";
@@ -1122,23 +1122,18 @@ function ModelingApp() {
   const setByTag = useCallback((on: boolean) => setStyles((was) => ({ ...was, byTag: on })), []);
 
   const deleteSelection = useCallback(async () => {
-    // a picked dimension is a note, not in the selection: Delete takes it when nothing else is picked
-    const dim = pickedDimension();
-    if (isEmpty(sel) && dim != null) {
-      pickDimension(null);
-      if (scene?.annotations.some((a) => a.id === dim)) await run({ cmd: "delete", ids: [dim] });
-      return;
-    }
-    // a picked guide line goes alone, the other guides stay (#732)
+    // Dimensions and guide lines are notes, not geometry, so they ride beside the selection rather than in it (#445,
+    // #732). Delete takes whatever is picked — the selection, the dimensions a rubber-band caught, a picked guide —
+    // all together, so a dimension drawn across a component goes when the component does.
+    const dims = pickedDimensions().filter((id) => scene?.annotations.some((a) => a.id === id));
     const guide = pickedGuide();
-    if (guide != null && isEmpty(sel)) {
-      pickGuide(null);
-      if (scene?.guides.some((g) => g.id === guide)) await run({ cmd: "delete", ids: [guide] });
-      return;
-    }
-    if (isEmpty(sel)) return;
-    await run({ cmd: "delete", ids: selIds(sel) });
-    setSel(EMPTY);
+    const guides = guide != null && scene?.guides.some((g) => g.id === guide) ? [guide] : [];
+    const ids = [...selIds(sel), ...dims, ...guides];
+    if (!ids.length) return;
+    if (dims.length) pickDimension(null);
+    if (guides.length) pickGuide(null);
+    await run({ cmd: "delete", ids });
+    if (!isEmpty(sel)) setSel(EMPTY);
   }, [sel, run, scene]);
 
   /** Make Group (Edit menu, and Arrange in the right panel): faces, groups and components go inside a new group */
@@ -1454,7 +1449,7 @@ function ModelingApp() {
   fileRef2.current = file;
 
   /** the menu bar: the same handlers the keys, the command search and the buttons use */
-  const dimPicked = usePickedDimension() != null && !!scene?.annotations.some((a) => a.kind === "dimension" && a.id === pickedDimension());
+  const dimPicked = usePickedDimensions().some((id) => scene?.annotations.some((a) => a.kind === "dimension" && a.id === id));
   // a picked guide that is gone (deleted, undone away) is no longer picked
   const guidePicked = usePickedGuide() != null && !!scene?.guides.some((g) => g.id === pickedGuide());
   const menuCtx: MenuCtx = {
@@ -1674,13 +1669,14 @@ function ModelingApp() {
   const learnCtx = useLearnCtx(scene, wsId, section, !!styles.byTag, { theme: skin.id, layout, pluginRuns, figure });
   const docName = currentFile ? currentFile.split("/").pop()!.replace(/\.sketchcraft$/, "") : tr("app.untitled");
   const selCount = selIds(sel).length;
-  // a picked model dimension is shown in Entity Info like a selection (#445); picking geometry lets go of it
+  // a picked model dimension is shown in Entity Info like a selection (#445)
   // picking a dimension shows its fields: the Channel Box's Attributes tab holds them
   useEffect(() => {
     if (dimPicked) setCbTab("attributes");
   }, [dimPicked]);
+  // a picked guide stands alone; dimensions, though, may be picked alongside a selection so the two delete together
   useEffect(() => {
-    if (selCount > 0) (pickDimension(null), pickGuide(null));
+    if (selCount > 0) pickGuide(null);
   }, [selCount]);
 
   // the Vertical layout has one sidebar: the lower-right panel becomes its Properties tab
