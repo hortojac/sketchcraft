@@ -40,7 +40,7 @@ import { CageBar } from "./cagebar";
 import { guide, type Guide } from "./guide";
 import { Icons } from "./icons";
 import { snapLabel } from "./snaplabel";
-import { pickDimension, pickedDimension, subscribeDimension } from "./dimsel";
+import { pickDimension, pickDimensions, pickedDimensions, subscribeDimension } from "./dimsel";
 import { pickGuide, pickedGuide, subscribeGuide } from "./guidesel";
 import { AXES, AXIS_COLORS, closestOnLine, guideAt, guideSegments, infer, pruneRecent, rayFrom, setDrawingAxes, V, type Axis, type InferEnv, type Pick, type Snap } from "./inference";
 import { combine, EMPTY, selIds, selMode, toggle, type Sel } from "./selection";
@@ -909,7 +909,7 @@ export default function Viewport(props: Props) {
       const words = cleanLabel(draft || spec.text, MAX_LABEL_CHARS);
       const span = el.firstChild as HTMLSpanElement;
       span.textContent = words.length < MAX_LABEL_CHARS ? words : `${words.slice(0, MAX_LABEL_CHARS - 1)}…`;
-      el.classList.toggle("picked", spec.dim === true && spec.id === pickedDimension());
+      el.classList.toggle("picked", spec.dim === true && spec.id != null && pickedDimensions().includes(spec.id));
       span.title = words.length >= MAX_LABEL_CHARS || span.textContent !== spec.text ? cleanLabel(spec.text, 2000) : "";
     }
   }
@@ -5822,10 +5822,22 @@ export default function Viewport(props: Props) {
         setBox(null);
         if (!boxDragged(op)) {
           // a click: on something it has already selected it; on nothing it clears
+          if (op.mode === "replace") pickDimension(null); // a plain click lets go of any picked dimension too
           if (!op.before && op.mode === "replace") L.setSel(EMPTY);
           return;
         }
         L.setSel(combine(op.before ?? selNow(), boxSelect(op), op.mode));
+        // dimensions are notes beside the selection, not in it: the same rubber-band picks the ones it covers, so
+        // Delete takes them along with whatever geometry it caught (#445)
+        const hitDims = boxDimensions(op);
+        const wasDims = pickedDimensions();
+        const without = (a: number[], b: number[]) => a.filter((x) => !b.includes(x));
+        pickDimensions(
+          op.mode === "add" ? [...wasDims, ...hitDims]
+            : op.mode === "subtract" ? without(wasDims, hitDims)
+              : op.mode === "toggle" ? [...without(wasDims, hitDims), ...without(hitDims, wasDims)]
+                : hitDims,
+        );
       }
     };
 
@@ -5847,6 +5859,28 @@ export default function Viewport(props: Props) {
         left: x(Math.min(op.x0, op.x1)), right: x(Math.max(op.x0, op.x1)),
         bottom: y(Math.max(op.y0, op.y1)), top: y(Math.min(op.y0, op.y1)),
       }, op.x1 < op.x0);
+    }
+
+    /** The visible dimensions whose number falls inside the box. A label is a single point, so either drag direction
+     *  (window or crossing) takes it when the point is inside. */
+    function boxDimensions(op: Extract<Op, { t: "box" }>): number[] {
+      const s = sceneNow();
+      const cam = t.current!.camera;
+      const r = rect();
+      if (!r.width || !r.height) return [];
+      const left = Math.min(op.x0, op.x1), right = Math.max(op.x0, op.x1);
+      const top = Math.min(op.y0, op.y1), bottom = Math.max(op.y0, op.y1);
+      const vp = new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+      const out: number[] = [];
+      for (const an of s.annotations.filter(noteShown)) {
+        if (an.kind !== "dimension") continue;
+        const ndc = V(an.a).add(V(an.b)).multiplyScalar(0.5).add(V(an.offset)).applyMatrix4(vp);
+        if (ndc.z < -1 || ndc.z > 1) continue; // behind the camera or past the far plane
+        const sx = r.left + (ndc.x * 0.5 + 0.5) * r.width;
+        const sy = r.top + (0.5 - ndc.y * 0.5) * r.height;
+        if (sx >= left && sx <= right && sy >= top && sy <= bottom) out.push(an.id);
+      }
+      return out;
     }
 
     const key = (e: KeyboardEvent) => {
@@ -5974,7 +6008,7 @@ export default function Viewport(props: Props) {
       }
       if (e.key === "Escape") {
         if (st.current.op) cancel();
-        else if (pickedDimension() != null) pickDimension(null);
+        else if (pickedDimensions().length) pickDimension(null);
         else if (pickedGuide() != null) pickGuide(null);
         else if (live.current.tool === "place" || live.current.tool === "door" || live.current.tool === "window" || live.current.tool === "plugin") live.current.setTool("select");
         else if (selIds(live.current.sel).length) live.current.setSel(EMPTY); // inside a group, the first Esc only clears the pick
