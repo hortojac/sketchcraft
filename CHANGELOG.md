@@ -6,6 +6,8 @@ What changed in each SketchCraft release, newest first. The format follows
 
 ## [Unreleased]
 
+## [0.3.21] - 2026-12-15
+
 ### Fixed
 - **A dimension deletes with the rest of a selection.** A dimension is a note beside the model, not geometry, so a
   rubber-band now picks every dimension it covers along with the groups, components, faces and edges inside it, and
@@ -2170,7 +2172,8 @@ The first build with installers (never published as a release).
   import and export, and PNG renders with dimensions and labels.
 - Installers for macOS, Windows and Linux, and the CLI for each.
 
-[Unreleased]: https://github.com/jasonsutter87/sketchcraft/compare/v0.3.20...HEAD
+[Unreleased]: https://github.com/jasonsutter87/sketchcraft/compare/v0.3.21...HEAD
+[0.3.21]: https://github.com/jasonsutter87/sketchcraft/compare/v0.3.20...v0.3.21
 [0.3.20]: https://github.com/jasonsutter87/sketchcraft/compare/v0.3.19...v0.3.20
 [0.3.19]: https://github.com/jasonsutter87/sketchcraft/compare/v0.3.18...v0.3.19
 [0.3.18]: https://github.com/jasonsutter87/sketchcraft/compare/v0.3.17...v0.3.18
