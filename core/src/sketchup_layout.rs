@@ -2221,6 +2221,7 @@ fn add_page_viewport(
                 scene: None,
                 label: String::new(),
                 made_by: String::new(),
+                home: None,
                 extra: crate::drafting::Extra::new(),
             }),
         )),
