@@ -47,6 +47,15 @@ pub struct ViewportSpec {
     pub section_mark: Option<SectionMark>,
     /// a camera of its own (a saved sheet's 3D viewport that follows no saved view)
     pub camera: Option<CameraSpec>,
+    /// a saved view (scene) a saved viewport follows: it is drawn with that scene's tags and what it hides or shows
+    /// alone, not with how the model looks in the 3D view now (#769). Set from the saved viewport, never from a page
+    /// description.
+    #[serde(skip)]
+    pub scene: Option<String>,
+    /// that scene's section cut, [origin, normal]: only what lies on the side the normal points to is drawn (as in
+    /// the 3D view). Set from the saved viewport.
+    #[serde(skip)]
+    pub clip: Option<[f64; 6]>,
     /// the model point pinned to the middle of the viewport, meters. A drawing keeps it: nothing
     /// re-centres it later, so adding a tree (or moving a far-away object) never moves the drawing.
     /// Left out, the middle of the building (without its environment) is used.

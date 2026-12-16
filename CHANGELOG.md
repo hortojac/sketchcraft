@@ -11,6 +11,11 @@ What changed in each SketchCraft release, newest first. The format follows
   rubber-band now picks every dimension it covers along with the groups, components, faces and edges inside it, and
   Delete takes them all together — selecting a component and a dimension drawn across it and pressing Delete removes
   both. Clicking a dimension's number still picks just that one.
+- **A Layout viewport shows the scene you picked for it (Refs #769).** A viewport set to a scene now draws what that
+  scene hides, what it shows alone and its section cut, on the page, in the PDF and while you orbit inside it. What
+  the Model tab shows at the moment (another scene, something hidden by hand) no longer leaks onto the sheet, and
+  saving the scene again updates the viewports that follow it. Picking a view for a viewport also centres it on
+  that view, instead of where the old view was pinned, which could leave the drawing out of the frame.
 
 ## [0.3.20] - 2026-12-15
 
