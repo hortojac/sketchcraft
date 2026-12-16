@@ -6,6 +6,22 @@ What changed in each SketchCraft release, newest first. The format follows
 
 ## [Unreleased]
 
+## [0.3.21] - 2026-12-15
+
+### Fixed
+- **A dimension deletes with the rest of a selection.** A dimension is a note beside the model, not geometry, so a
+  rubber-band now picks every dimension it covers along with the groups, components, faces and edges inside it, and
+  Delete takes them all together — selecting a component and a dimension drawn across it and pressing Delete removes
+  both. Clicking a dimension's number still picks just that one.
+- **A Layout viewport shows the scene you picked for it (Refs #769).** A viewport set to a scene now draws what that
+  scene hides, what it shows alone and its section cut, on the page, in the PDF and while you orbit inside it. What
+  the Model tab shows at the moment (another scene, something hidden by hand) no longer leaks onto the sheet, and
+  saving the scene again updates the viewports that follow it. Picking a view for a viewport also centres it on
+  that view, instead of where the old view was pinned, which could leave the drawing out of the frame.
+
+### Security
+- **Hardening for 0.3.21.**
+
 ## [0.3.20] - 2026-12-15
 
 ### Added
@@ -105,6 +121,23 @@ What changed in each SketchCraft release, newest first. The format follows
 
 ### Security
 - **Hardening for 0.3.20.**
+  - Plugins: a downloaded plugin runs in a tighter sandbox — code that reached for the process, the network, the file
+    system or Node's own modules is turned away, and a second try through any object it can see is refused as well. A
+    plugin zip with two `main.js` files, more than one `plugin.json`, or a doctored directory listing is refused
+    instead of letting one file quietly win; all the library's plugins still load.
+  - Ruby (SketchUp) extensions: when two installed extensions claim the same library folder the app now loads neither
+    and says so — in either install order — so one extension can't stand in for another's libraries and read or
+    overwrite its files; standard names such as `json` or `sketchup.rb` never resolve to an extension, and a single
+    genuine provider still loads.
+  - Importing a photo scan: a mesh with too many large surfaces nested inside one another is refused rather than run
+    the memory out, each picture is read once so duplicates can't multiply it, and a scan is held to 32 pictures scaled
+    down to 2048 px. An ordinary dense scan opens exactly as before.
+  - Lighting images (HDRI): one whose header claims an enormous size is dropped as the model opens — in the engine and
+    again before the browser loads it — so Render and Render with Blender never see it; a valid HDRI still works.
+  - Limits: an agent's `.glb` export carrying many large texture maps now stops at the ten-second limit and writes
+    nothing, rather than running past it.
+  - Updates: a model saved with camera-animation keys records that it needs that feature, so an older SketchCraft opens
+    it read-only with a clear message instead of dropping the keys when it saves.
 
 ## [0.3.19] - 2026-12-12
 
@@ -2142,7 +2175,8 @@ The first build with installers (never published as a release).
   import and export, and PNG renders with dimensions and labels.
 - Installers for macOS, Windows and Linux, and the CLI for each.
 
-[Unreleased]: https://github.com/jasonsutter87/sketchcraft/compare/v0.3.20...HEAD
+[Unreleased]: https://github.com/jasonsutter87/sketchcraft/compare/v0.3.21...HEAD
+[0.3.21]: https://github.com/jasonsutter87/sketchcraft/compare/v0.3.20...v0.3.21
 [0.3.20]: https://github.com/jasonsutter87/sketchcraft/compare/v0.3.19...v0.3.20
 [0.3.19]: https://github.com/jasonsutter87/sketchcraft/compare/v0.3.18...v0.3.19
 [0.3.18]: https://github.com/jasonsutter87/sketchcraft/compare/v0.3.17...v0.3.18
