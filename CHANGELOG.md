@@ -26,6 +26,12 @@ What changed in each SketchCraft release, newest first. The format follows
 
 ### Security
 - **Hardening for 0.3.21.**
+  - Layout: a viewport that follows a scene never shows something already deleted, or a model from another file —
+    the copies of the model it is drawn from are dropped with every change and whenever a file is opened or started.
+  - Layout: a sheet with many scenes keeps its memory in check — its viewports are drawn one scene at a time, only a
+    couple of copies are kept, and a drawing past its time limit stops making them.
+  - Selection: Delete takes only the dimensions picked together with the current selection, never one picked earlier
+    or in another file.
 
 ## [0.3.20] - 2026-12-15
 
