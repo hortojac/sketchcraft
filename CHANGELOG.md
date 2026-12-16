@@ -6,6 +6,11 @@ What changed in each SketchCraft release, newest first. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **A photo scan that fails says why.** When the scanning program stopped, its last words (why it failed, which
+  photos it skipped) could be missed, leaving a vague "could not be put together" message. SketchCraft now waits a
+  moment for them.
+
 ## [0.3.21] - 2026-12-15
 
 ### Fixed
