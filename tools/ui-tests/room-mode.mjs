@@ -251,7 +251,12 @@ check(shape(s) === two, 'one Undo takes the combine back completely');
 // ---- hold Alt (Option) and it subtracts: a notch out of the room --------------------------------------------------------
 await p.keyboard.down('Alt');
 await drag([[7, 1, 0], [8.5, 1.5, 0], [10, 2, 0]], { release: false });
-liveText = (await p.locator('.label.live span').allInnerTexts()).join(' | ');
+// the live label follows the last move a frame or two later: wait for it to settle
+for (let i = 0; i < 20; i++) {
+  liveText = (await p.locator('.label.live span').allInnerTexts()).join(' | ');
+  if (/Subtract from Room 2 · 9\.4 m²/.test(liveText)) break;
+  await wait(100);
+}
 check(/Subtract from Room 2 · 9\.4 m²/.test(liveText), `with Alt held the label says Subtract, with the result's area (${liveText})`);
 await p.mouse.up();
 await wait(450);
