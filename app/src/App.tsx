@@ -1679,7 +1679,9 @@ function ModelingApp() {
     if (selCount > 0) pickGuide(null);
   }, [selCount]);
   // ...but only with the selection the rubber-band that picked them made: any other selection lets go of them
-  useEffect(() => selectionChanged(sel, isEmpty(sel)), [sel]);
+  useEffect(() => {
+    selectionChanged(sel, isEmpty(sel));
+  }, [sel]);
 
   // the Vertical layout has one sidebar: the lower-right panel becomes its Properties tab
   const merged = oneSidebar(layout);
