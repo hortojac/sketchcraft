@@ -120,6 +120,17 @@ fn bounds_center(b: Bounds) -> DVec3 {
     b.map(|(lo, hi)| (lo + hi) / 2.0).unwrap_or(DVec3::ZERO)
 }
 
+/// The model point a view is pinned to when nobody said: a 3D view's target, a plan's middle at its cut, else the
+/// middle of the model. Set when a view is given (`viewport_add`, or a view picked with `viewport_edit`), and kept.
+fn anchor_for(view: &ViewKind, b: Bounds) -> [f64; 3] {
+    let c = bounds_center(b);
+    match view {
+        ViewKind::View3d { target, .. } => *target,
+        ViewKind::Plan { cut_z, .. } => [c.x, c.y, *cut_z],
+        _ => c.to_array(),
+    }
+}
+
 /// A 3D view from a saved view's name or a standard one (iso, top, front, back, left, right).
 fn view3d(m: &Model, b: Bounds, name: &str, parallel: bool) -> ViewKind {
     let cam = match m.views.iter().find(|v| v.name == name) {
@@ -203,12 +214,7 @@ impl Engine {
             (None, Some(name)) => view3d(m, b, name, scale.is_some()),
             (None, None) => default_view(m, b, scale.is_some()),
         };
-        let c = bounds_center(b);
-        let anchor = a.anchor.unwrap_or(match &view {
-            ViewKind::View3d { target, .. } => *target,
-            ViewKind::Plan { cut_z, .. } => [c.x, c.y, *cut_z],
-            _ => c.to_array(),
-        });
+        let anchor = a.anchor.unwrap_or_else(|| anchor_for(&view, b));
         let (w, h) = (s.paper.w_mm, s.paper.h_mm);
         let scene = a.scene.clone().or_else(|| a.from_view.clone().filter(|n| m.views.iter().any(|v| &v.name == n)));
         let v = Viewport {
@@ -509,13 +515,22 @@ impl Engine {
                 if args.view.is_some() || args.from_view.is_some() {
                     v.home = None; // a view picked for it: nothing to reset
                 }
-                if let Some(view) = &args.view {
-                    v.view = view.clone();
-                    v.extra.remove("legacy"); // every old-style option (fit, callouts, marks, levels, section mark, view name) described the old view
-                } else if let Some(name) = &args.from_view {
-                    v.view = view3d(&self.model, self.model.world_bounds(), name, scale.is_some() || was_parallel);
-                    // it follows the saved view it names, and nothing if it names a standard one
-                    v.scene = self.model.views.iter().any(|x| &x.name == name).then(|| name.clone());
+                if args.view.is_some() || args.from_view.is_some() {
+                    let bounds = self.model.world_bounds();
+                    if let Some(view) = &args.view {
+                        v.view = view.clone();
+                        // a plan or elevation picked for it follows no scene (unless `scene` below names one)
+                        v.scene = None;
+                    } else if let Some(name) = &args.from_view {
+                        v.view = view3d(&self.model, bounds, name, scale.is_some() || was_parallel);
+                        // it follows the saved view it names, and nothing if it names a standard one
+                        v.scene = self.model.views.iter().any(|x| &x.name == name).then(|| name.clone());
+                    }
+                    // pinned on the new view, as a new viewport would be: the old anchor belonged to the old view, and
+                    // kept, it could leave the model off to one side or out of the frame (#769)
+                    if args.anchor.is_none() {
+                        v.anchor = anchor_for(&v.view, bounds);
+                    }
                     v.extra.remove("legacy"); // every old-style option (fit, callouts, marks, levels, section mark, view name) described the old view
                 }
                 if let Some(z) = args.z {
@@ -953,7 +968,7 @@ pub(super) fn page_of(m: &Model, sheet: Id) -> PageSpec {
     let mut texts: Vec<(i32, Id, &Text)> = m.sheet_items.iter().filter_map(|(id, i)| if let SheetItem::Known(ItemKind::Text(t)) = &**i { (t.sheet == sheet).then_some((t.z, *id, t)) } else { None }).collect();
     texts.sort_by_key(|(z, id, _)| (*z, *id));
     let texts = texts.iter().map(|(_, _, t)| super::tables::text_draw(t)).collect();
-    PageSpec { title: s.name.clone(), viewports: vps.iter().map(|(_, _, v)| viewport_to_spec(v)).collect(), table: Vec::new(), dims, lines, texts, tables }
+    PageSpec { title: s.name.clone(), viewports: vps.iter().map(|(_, _, v)| spec_of(m, v)).collect(), table: Vec::new(), dims, lines, texts, tables }
 }
 
 /// The page description of an old-style viewport becomes a saved viewport. What the saved form has no field for
@@ -1056,6 +1071,18 @@ pub(super) fn viewport_to_spec(v: &Viewport) -> ViewportSpec {
             s.camera = Some(crate::render::CameraSpec { eye: *eye, target: *target, fov: *fov });
             s.view = v.scene.clone().or(named).unwrap_or_else(|| "iso".into());
         }
+    }
+    s.scene = v.scene.clone();
+    s
+}
+
+/// `viewport_to_spec` with what the scene it follows adds from the model: a 3D view takes the scene's section cut
+/// along with its camera (a plan, elevation or section has its own cut). What the page draws, and the key its drawing
+/// is kept under, so every caller drawing a saved viewport uses this.
+pub(super) fn spec_of(m: &Model, v: &Viewport) -> ViewportSpec {
+    let mut s = viewport_to_spec(v);
+    if matches!(v.view, ViewKind::View3d { .. }) {
+        s.clip = v.scene.as_ref().and_then(|n| m.views.iter().find(|x| &x.name == n)).and_then(|x| x.section).filter(|c| c.iter().all(|x| x.is_finite()) && c[3..].iter().any(|x| x.abs() > 1e-12));
     }
     s
 }
@@ -1226,7 +1253,7 @@ impl Engine {
             if !use_model {
                 continue;
             }
-            let spec = viewport_to_spec(v);
+            let spec = spec_of(m, v);
             match crate::draft::sheet::draw_viewports(m, &bm, std::slice::from_ref(&spec), &pens, sh, Some(&self.drawings), None).pop().unwrap_or_else(|| Err(anyhow::anyhow!("not drawn"))) {
                 Ok(prims) => {
                     let mut flat: Vec<linework::Curve> = Vec::new();

@@ -61,6 +61,37 @@ for (const k of ['Delete', 'Backspace']) {
   });
 }
 
+await story('a rubber-band over a part and its dimension deletes both', async () => {
+  // Jason's report: select a component and a dimension across it, press Delete, and the dimension stays behind.
+  await fresh(async () => {
+    await part('group');
+    await X({ cmd: 'dimension', from: [0, 0, 0], to: [2, 0, 0], offset: [0, -1, 0] });
+  });
+  await view();
+  await wait(300);
+  await key('Escape');
+  await p.evaluate(() => window.__sketchcraftLive.current.setTool('select'));
+  const groups0 = (await scene()).groups.length;
+  check(dims(await scene()).length === 1 && groups0 >= 1, 'a dimension and a part are there');
+  // a crossing rubber-band (dragged right to left) over the middle of the view takes the group and the dimension's
+  // number; it stays off the edges, where the view bar and navigation gizmo sit
+  const box = await p.locator('.viewport canvas').boundingBox();
+  const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+  await p.mouse.move(cx + box.width * 0.42, cy + box.height * 0.42, { steps: 3 });
+  await p.mouse.down();
+  await p.mouse.move(cx - box.width * 0.42, cy - box.height * 0.42, { steps: 18 });
+  await wait(80);
+  await p.mouse.up();
+  await wait(200);
+  const selNow = await picked();
+  check((selNow.groups.length + selNow.faces.length + selNow.instances.length) > 0, 'the rubber-band caught the part');
+  await key('Delete');
+  const s = await until((q) => !dims(q).length && q.groups.length < groups0);
+  check(!dims(s).length, 'the dimension is gone');
+  check(s.groups.length < groups0, 'and the part with it');
+  await X({ cmd: 'undo' });
+});
+
 for (const kind of ['group', 'make_component']) {
   await story(`Scale shows handles on a selected ${kind === 'group' ? 'group' : 'component'}`, async () => {
     const start = async () => {

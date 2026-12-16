@@ -1,7 +1,7 @@
 // Entity Info for a picked model dimension (#445): how far it sits from the measured points, how its extension lines
 // run, and the plane it lies in. Each change is one command, so one Undo step.
 import { type Scene } from "./engine";
-import { usePickedDimension } from "./dimsel";
+import { usePickedDimensions } from "./dimsel";
 import { formatLength, parseLength } from "./units";
 import { type Run } from "./panelkit";
 import { useLocale } from "./locale";
@@ -21,7 +21,8 @@ export function planeChoice(n: [number, number, number] | undefined | null): "au
 
 export function DimensionInfo({ scene, run }: { scene: Scene; run: Run }) {
   const { t } = useLocale();
-  const id = usePickedDimension();
+  const ids = usePickedDimensions();
+  const id = ids.length === 1 ? ids[0] : null; // the fields edit one dimension; a rubber-band may pick several to delete
   const dim = id == null ? undefined : (scene.annotations.find((a) => a.kind === "dimension" && a.id === id) as Dim | undefined);
   if (!dim) return null;
   const units = scene.units || "m";

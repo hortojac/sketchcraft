@@ -1159,6 +1159,9 @@ impl Engine {
                 if is_new || is_open {
                     self.laid_out = None;
                     self.anim_at = None;
+                    // nothing drawn or worked out for the last model is any use for this one (a kept scene copy of
+                    // another document must never reach this one's sheets)
+                    self.drawings.clear();
                 }
                 // dimensions on sheets follow what the command did, in the same undo step (see `anchors`)
                 if mutates && !moves_work_only && !is_new && !is_open {

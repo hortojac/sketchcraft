@@ -4,7 +4,7 @@
 //! leaves the frame, the caption and everything else on the page alone. What "pan" and "zoom" mean depends on the
 //! view: a view to scale moves its pinned point and changes its scale; a perspective one moves its camera.
 
-use super::sheets::{drop_legacy, viewport_to_spec};
+use super::sheets::{drop_legacy, spec_of};
 use super::command::LookArgs;
 use super::Engine;
 use crate::draft::hidden::Proj;
@@ -168,13 +168,23 @@ impl Engine {
     fn viewport_picture(&self, v: &Viewport, px_per_mm: Option<f64>) -> Result<Value> {
         let (_, _, _, blueprint, w, h) = self.sheet_look(v.sheet)?;
         let m = &self.model;
-        let bm = crate::environment::without(m);
         let mut pens = Pens::new(blueprint);
         pens.hatches = Some(self.drawings.hatches.clone());
-        let mut spec = vec![viewport_to_spec(v)];
+        let mut spec = vec![spec_of(m, v)];
         spec[0].px_per_mm = px_per_mm.map(|p| p.clamp(0.5, 6.0));
         crate::draft::sheet::place(&mut spec, w, h);
-        let items = crate::draft::sheet::viewport(m, &bm, &spec[0], &pens, h)?;
+        // a viewport that follows a scene moves inside the model as that scene shows it (#769); the copy is made once
+        // and kept for every frame of the visit
+        let items = match v.scene.as_deref().and_then(|n| self.drawings.scene_model(m, n, self.drawings.epoch())) {
+            Some(sm) => {
+                pens.world = Some(sm.world.clone());
+                crate::draft::sheet::viewport(&sm.m, sm.bm(), &spec[0], &pens, h)?
+            }
+            None => {
+                let bm = crate::environment::without(m);
+                crate::draft::sheet::viewport(m, &bm, &spec[0], &pens, h)?
+            }
+        };
         Ok(crate::draft::irjson::page(&Page { w, h, bg: None, title: String::new(), items }, None))
     }
 }
