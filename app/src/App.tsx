@@ -47,7 +47,7 @@ import { PanelSplitter, usePanelWidths } from "./panelsize";
 import { LocationDialog, SheetsDialog } from "./dialogs";
 import { ComponentSettings, EntityInfo } from "./entityinfo";
 import { DimensionInfo } from "./dimensioninfo";
-import { pickDimension, pickedDimensions, usePickedDimensions } from "./dimsel";
+import { pickDimension, pickedDimensions, selectionChanged, usePickedDimensions } from "./dimsel";
 import { pickGuide, pickedGuide, usePickedGuide } from "./guidesel";
 import { Environments, Examples, Templates } from "./environments";
 import { Library } from "./library";
@@ -1125,7 +1125,7 @@ function ModelingApp() {
     // Dimensions and guide lines are notes, not geometry, so they ride beside the selection rather than in it (#445,
     // #732). Delete takes whatever is picked — the selection, the dimensions a rubber-band caught, a picked guide —
     // all together, so a dimension drawn across a component goes when the component does.
-    const dims = pickedDimensions().filter((id) => scene?.annotations.some((a) => a.id === id));
+    const dims = pickedDimensions().filter((id) => scene?.annotations.some((a) => a.kind === "dimension" && a.id === id));
     const guide = pickedGuide();
     const guides = guide != null && scene?.guides.some((g) => g.id === guide) ? [guide] : [];
     const ids = [...selIds(sel), ...dims, ...guides];
@@ -1678,6 +1678,10 @@ function ModelingApp() {
   useEffect(() => {
     if (selCount > 0) pickGuide(null);
   }, [selCount]);
+  // ...but only with the selection the rubber-band that picked them made: any other selection lets go of them
+  useEffect(() => {
+    selectionChanged(sel, isEmpty(sel));
+  }, [sel]);
 
   // the Vertical layout has one sidebar: the lower-right panel becomes its Properties tab
   const merged = oneSidebar(layout);

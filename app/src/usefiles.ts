@@ -1,5 +1,6 @@
 // File actions: New, Open, Save, the imports and the exports. Each runs engine commands and
 // says what happened.
+import { pickDimension } from "./dimsel";
 import { isHeavyImport } from "./simplify";
 import { type ExampleData, exampleText } from "./templates";
 import { stopWatching as stopPhotoCraft } from "./photocraft";
@@ -106,6 +107,7 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
     if (!r.ok) return;
     setCurrentFile(null);
     setSel(EMPTY);
+    pickDimension(null); // a picked dimension belonged to the document before
     api.current?.fitSoon();
     await refresh();
     say(`Opened the ${name} example. File › Save As… keeps a copy of your own.`);
@@ -250,6 +252,7 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
       await run({ cmd: "new", figure: figureToday(figure) });
       setCurrentFile(null);
       setSel(EMPTY);
+      pickDimension(null); // a picked dimension belonged to the document before
       say("New model. ⌘Z brings the last one back.");
     },
     open: async () => {
@@ -261,6 +264,7 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
         await importFile(f, true);
         setCurrentFile(null);
         setSel(EMPTY);
+        pickDimension(null); // a picked dimension belonged to the document before
         return;
       }
       if (inBrowser) {
@@ -281,6 +285,7 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
         }
         setCurrentFile(null);
         setSel(EMPTY);
+        pickDimension(null); // a picked dimension belonged to the document before
         return;
       }
       const path = await pickOpen();
@@ -298,6 +303,7 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
         if (await importPath(path, true)) setCurrentFile(null);
       }
       setSel(EMPTY);
+      pickDimension(null); // a picked dimension belonged to the document before
     },
     save: async (as = false) => {
       // a remembered path is checked again here: it only ever names a .sketchcraft file
@@ -420,6 +426,7 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
     setCurrentFile(path);
     addRecent(path);
     setSel(EMPTY);
+    pickDimension(null); // a picked dimension belonged to the document before
     api.current?.fitSoon();
     await refresh();
     return true;

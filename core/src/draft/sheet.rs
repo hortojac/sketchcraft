@@ -127,46 +127,51 @@ pub fn draw_viewports(m: &Model, bm: &Model, vps: &[ViewportSpec], pens: &Pens, 
     let keys: Vec<String> = if cache.is_some() { vps.iter().map(|v| super::cache::key(v, pens, sh)).collect() } else { Vec::new() };
     let mut out: Vec<Option<Result<Arc<Vec<Prim>>>>> = (0..vps.len()).map(|i| cache.and_then(|c| c.get(&keys[i])).map(Ok)).collect();
     let missing: Vec<usize> = (0..vps.len()).filter(|i| out[*i].is_none()).collect();
-    // a viewport that follows a scene is drawn from the model as that scene shows it, with pens of its own (#769)
-    let mut scenes: std::collections::HashMap<&str, (Arc<super::cache::SceneModel>, Pens)> = std::collections::HashMap::new();
-    for i in &missing {
-        let Some(name) = vps[*i].scene.as_deref() else { continue };
-        if scenes.contains_key(name) {
-            continue;
-        }
-        let made = match cache {
-            Some(c) => c.scene_model(m, name, epoch),
-            None => super::cache::SceneModel::of(m, name).map(Arc::new),
-        };
-        if let Some(sm) = made {
-            let mut p = pens.clone();
-            p.world = Some(sm.world.clone());
-            scenes.insert(name, (sm, p));
+    // a viewport that follows a scene is drawn from the model as that scene shows it, with pens of its own (#769).
+    // Each scene's copy is the size of the model, so the viewports are drawn one scene at a time and only that
+    // scene's copy is held while they are (the cache keeps the last few).
+    let mut by_scene: Vec<(Option<&str>, Vec<usize>)> = Vec::new();
+    for i in missing {
+        let name = vps[i].scene.as_deref();
+        match by_scene.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, list)) => list.push(i),
+            None => by_scene.push((name, vec![i])),
         }
     }
-    let scenes = &scenes;
-    for group in missing.chunks(threads) {
-        let lim = crate::deadline::current();
-        let got: Vec<Result<Vec<Prim>>> = crate::par::scope(|s| {
-            let hs: Vec<_> = group
-                .iter()
-                .map(|i| {
-                    let v = &vps[*i];
-                    let (vm, vbm, vp) = match v.scene.as_deref().and_then(|n| scenes.get(n)) {
-                        Some((sm, p)) => (&sm.m, sm.bm(), p),
-                        None => (m, bm, pens),
-                    };
-                    s.spawn(move || crate::deadline::in_worker(lim, || viewport(vm, vbm, v, vp, sh)).unwrap_or_else(|| Err(anyhow::anyhow!("that took too long, so it was stopped (use fewer or simpler outlines, or a smaller model)"))))
-                })
-                .collect();
-            hs.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(anyhow::anyhow!("a viewport's drawing stopped unexpectedly")))).collect()
-        });
-        for (i, r) in group.iter().zip(got) {
-            let r = r.map(Arc::new);
-            if let (Some(c), Ok(items)) = (cache, &r) {
-                c.put(keys[*i].clone(), super::cache::Volume::of(m, &vps[*i]), items.clone(), epoch, background.is_some());
+    by_scene.sort_by_key(|(n, _)| n.is_some());
+    for (name, list) in by_scene {
+        if name.is_some() && crate::deadline::over() {
+            for i in list {
+                out[i] = Some(Err(anyhow::anyhow!("that took too long, so it was stopped (use fewer or simpler outlines, or a smaller model)")));
             }
-            out[*i] = Some(r);
+            continue;
+        }
+        let sm = name.and_then(|n| match cache {
+            Some(c) => c.scene_model(m, n, epoch),
+            None => super::cache::SceneModel::of(m, n).map(Arc::new),
+        });
+        let scene_pens = sm.as_ref().map(|sm| {
+            let mut p = pens.clone();
+            p.world = Some(sm.world.clone());
+            p
+        });
+        let (vm, vbm, vp) = match (&sm, &scene_pens) {
+            (Some(sm), Some(p)) => (&sm.m, sm.bm(), p),
+            _ => (m, bm, pens),
+        };
+        for group in list.chunks(threads) {
+            let lim = crate::deadline::current();
+            let got: Vec<Result<Vec<Prim>>> = crate::par::scope(|s| {
+                let hs: Vec<_> = group.iter().map(|i| s.spawn(move || crate::deadline::in_worker(lim, || viewport(vm, vbm, &vps[*i], vp, sh)).unwrap_or_else(|| Err(anyhow::anyhow!("that took too long, so it was stopped (use fewer or simpler outlines, or a smaller model)"))))).collect();
+                hs.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(anyhow::anyhow!("a viewport's drawing stopped unexpectedly")))).collect()
+            });
+            for (i, r) in group.iter().zip(got) {
+                let r = r.map(Arc::new);
+                if let (Some(c), Ok(items)) = (cache, &r) {
+                    c.put(keys[*i].clone(), super::cache::Volume::of(m, &vps[*i]), items.clone(), epoch, background.is_some());
+                }
+                out[*i] = Some(r);
+            }
         }
     }
     out.into_iter().map(|r| r.unwrap_or_else(|| Err(anyhow::anyhow!("a viewport was not drawn")))).collect()

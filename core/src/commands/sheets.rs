@@ -1253,7 +1253,7 @@ impl Engine {
             if !use_model {
                 continue;
             }
-            let spec = viewport_to_spec(v);
+            let spec = spec_of(m, v);
             match crate::draft::sheet::draw_viewports(m, &bm, std::slice::from_ref(&spec), &pens, sh, Some(&self.drawings), None).pop().unwrap_or_else(|| Err(anyhow::anyhow!("not drawn"))) {
                 Ok(prims) => {
                     let mut flat: Vec<linework::Curve> = Vec::new();

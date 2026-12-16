@@ -5,6 +5,8 @@
 import { useSyncExternalStore } from "react";
 
 let picked: number[] = [];
+/** the selection a rubber-band picked them along with, if it did: any other selection lets go of them */
+let along: unknown = null;
 const listeners = new Set<() => void>();
 const subscribe = (f: () => void) => {
   listeners.add(f);
@@ -15,9 +17,10 @@ const same = (a: number[], b: number[]) => a.length === b.length && a.every((x, 
 /** The picked dimension ids (a stable array between changes, for useSyncExternalStore). */
 export const pickedDimensions = (): number[] => picked;
 
-/** Pick exactly these dimensions (deduped); [] clears. */
-export function pickDimensions(ids: number[]) {
+/** Pick exactly these dimensions (deduped); [] clears. `withSel`: the selection a rubber-band made at the same time. */
+export function pickDimensions(ids: number[], withSel: unknown = null) {
   const next = [...new Set(ids)];
+  along = next.length ? withSel : null;
   if (same(picked, next)) return;
   picked = next;
   listeners.forEach((f) => f());
@@ -27,6 +30,16 @@ export function pickDimensions(ids: number[]) {
 export const pickDimension = (id: number | null) => pickDimensions(id == null ? [] : [id]);
 
 export const subscribeDimension = subscribe;
+
+/**
+ * The selection changed to `sel`: picked dimensions stay only beside the selection the rubber-band that picked them
+ * made. Anything else that selects (the Outliner, Select All, an agent, Undo, another document) lets go of them, so
+ * Delete never takes a dimension picked earlier.
+ */
+export function selectionChanged(sel: unknown, empty: boolean) {
+  if (!picked.length || empty || sel === along) return;
+  pickDimensions([]);
+}
 
 /** The picked dimension ids, kept up to date. */
 export const usePickedDimensions = (): number[] => useSyncExternalStore(subscribe, pickedDimensions);

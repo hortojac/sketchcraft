@@ -194,8 +194,8 @@ struct Inner {
     /// the model's world geometry, for the model as it is now (dropped with any change that reaches a drawing)
     world: Option<Arc<World>>,
     /// the model as each saved view shows it, for viewports that follow one (#769), kept with the epoch it was made
-    /// in and dropped with any change that reaches a drawing
-    scenes: HashMap<String, (u64, Arc<SceneModel>)>,
+    /// in and when it was last used, and dropped with any change that reaches a drawing. At most `SCENES_KEPT`.
+    scenes: HashMap<String, (u64, u64, Arc<SceneModel>)>,
 }
 
 impl Default for Inner {
@@ -227,7 +227,7 @@ impl Drawings {
     }
     pub fn is_empty(&self) -> bool {
         let g = self.lock();
-        g.map.is_empty() && g.world.is_none() && self.hatches.is_empty()
+        g.map.is_empty() && g.world.is_none() && g.scenes.is_empty() && self.hatches.is_empty()
     }
 
     /// The world geometry of the model as it is now, shared by the drawings until it changes.
@@ -235,19 +235,37 @@ impl Drawings {
         self.lock().world.get_or_insert_with(Default::default).clone()
     }
 
+    /// How many scene copies of the model are kept (at most `SCENES_KEPT`).
+    pub fn scenes_kept(&self) -> usize {
+        self.lock().scenes.len()
+    }
+
     /// `m` as the saved view `name` shows it (`SceneModel::of`), made once per scene and shared until the model
     /// changes: a sheet's viewports that follow it, and every frame of moving inside one. `epoch` is the one `m` was
     /// read at; a copy made from an older model is neither handed out nor kept.
     pub fn scene_model(&self, m: &Model, name: &str, epoch: u64) -> Option<Arc<SceneModel>> {
-        if let Some((e, s)) = self.lock().scenes.get(name) {
-            if *e == epoch {
-                return Some(s.clone());
+        {
+            let mut g = self.lock();
+            g.clock += 1;
+            let now = g.clock;
+            if let Some((e, used, s)) = g.scenes.get_mut(name) {
+                if *e == epoch {
+                    *used = now;
+                    return Some(s.clone());
+                }
             }
         }
         let made = Arc::new(SceneModel::of(m, name)?);
         let mut g = self.lock();
         if g.epoch == epoch {
-            g.scenes.insert(name.to_string(), (epoch, made.clone()));
+            // each is a whole copy of the model: only the few used last are kept
+            while g.scenes.len() >= SCENES_KEPT {
+                let Some(k) = g.scenes.iter().min_by_key(|(_, (_, used, _))| *used).map(|(k, _)| k.clone()) else { break };
+                g.scenes.remove(&k);
+            }
+            g.clock += 1;
+            let now = g.clock;
+            g.scenes.insert(name.to_string(), (epoch, now, made.clone()));
         }
         Some(made)
     }
@@ -415,6 +433,9 @@ fn evict(g: &mut Inner) {
 }
 
 // ---- a scene's view of the model ----------------------------------------------------------------------------
+
+/// How many scene copies of the model are kept between drawings (each is as big as the model).
+pub const SCENES_KEPT: usize = 2;
 
 /// The model as a saved view shows it: the scene's tags, and what it hides or shows alone, applied to a copy (#769).
 /// A viewport that follows a scene is drawn from this, so what the 3D view shows now (another scene, something

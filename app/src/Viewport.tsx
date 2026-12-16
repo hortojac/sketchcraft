@@ -5826,7 +5826,8 @@ export default function Viewport(props: Props) {
           if (!op.before && op.mode === "replace") L.setSel(EMPTY);
           return;
         }
-        L.setSel(combine(op.before ?? selNow(), boxSelect(op), op.mode));
+        const boxed = combine(op.before ?? selNow(), boxSelect(op), op.mode);
+        L.setSel(boxed);
         // dimensions are notes beside the selection, not in it: the same rubber-band picks the ones it covers, so
         // Delete takes them along with whatever geometry it caught (#445)
         const hitDims = boxDimensions(op);
@@ -5837,6 +5838,7 @@ export default function Viewport(props: Props) {
             : op.mode === "subtract" ? without(wasDims, hitDims)
               : op.mode === "toggle" ? [...without(wasDims, hitDims), ...without(hitDims, wasDims)]
                 : hitDims,
+          boxed,
         );
       }
     };
