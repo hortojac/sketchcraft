@@ -8,6 +8,7 @@
 
 pub mod brush;
 pub mod curve;
+pub mod lay;
 pub mod marquee;
 pub mod opening;
 pub mod paper;
