@@ -2,6 +2,7 @@
 //! passes where they are, and reads the answer from the room it set aside. All numbers are f64, points three in a row.
 
 use crate::brush::{self, Disc, Painted, Tri};
+use crate::lay::{self, Affine, Op, Pin, Pins};
 use crate::marquee::{Mark, Marquee};
 use crate::smooth;
 use crate::snap::{self, Ask, Edge, Guide, Hit, Plane, Ray, Recent, Scene, View};
@@ -621,4 +622,135 @@ pub unsafe extern "C" fn photo_sizes(given: *const [f64; 35], lines: *const [f64
         Err(photo::Wrong::NoPerspective) => 2,
         Err(photo::Wrong::OffFace) => 3,
     }
+}
+
+// ---- how a picture lies on a face ----
+
+/// `m`, in place, after `first`.
+///
+/// # Safety
+/// Each pointer holds one.
+#[no_mangle]
+pub unsafe extern "C" fn lay_after(m: *mut Affine, first: *const Affine) {
+    *m = (*m).after(&*first);
+}
+
+/// The `n` points at `points`, in place, through `m`.
+///
+/// # Safety
+/// `points` holds `n`, apart from `m`.
+#[no_mangle]
+pub unsafe extern "C" fn lay_apply(m: *const Affine, points: *mut lay::P, n: usize) {
+    for p in std::slice::from_raw_parts_mut(points, n) {
+        *p = (*m).apply(*p);
+    }
+}
+
+/// The turn by `degrees` and scale by (sx, sy) about (x, y), to `out`.
+///
+/// # Safety
+/// `out` has room for a map.
+#[no_mangle]
+pub unsafe extern "C" fn lay_turn(x: f64, y: f64, degrees: f64, sx: f64, sy: f64, out: *mut Affine) {
+    *out = Affine::turn(degrees, [sx, sy]).around([x, y]);
+}
+
+/// Whether a map is no use as a change (1).
+///
+/// # Safety
+/// `m` holds one.
+#[no_mangle]
+pub unsafe extern "C" fn lay_flat(m: *const Affine) -> u32 {
+    u32::from((*m).is_flat())
+}
+
+/// Write what there is to `out`, and say whether there was any.
+unsafe fn give<T>(it: Option<T>, out: *mut T) -> u32 {
+    let Some(it) = it else { return 0 };
+    *out = it;
+    1
+}
+
+/// The plane of a face: its normal, the `n` points of its outline (used up) and their places in picture space. 0: none.
+///
+/// # Safety
+/// `points` and `picture` hold `n`, `out` has room for a plane, apart from each other.
+#[no_mangle]
+pub unsafe extern "C" fn lay_plane(normal: *const DVec3, points: *mut DVec3, picture: *const lay::P, n: usize, out: *mut lay::Plane) -> u32 {
+    give(lay::Plane::of(*normal, std::slice::from_raw_parts_mut(points, n), std::slice::from_raw_parts(picture, n)), out)
+}
+
+/// The pins of the `w` x `h` picture under the middle of the `n` corners at `picture`. 0: none.
+///
+/// # Safety
+/// `picture` holds `n` and `out` has room for the four.
+#[no_mangle]
+pub unsafe extern "C" fn lay_pins(plane: *const lay::Plane, picture: *const lay::P, n: usize, w: f64, h: f64, out: *mut Pins) -> u32 {
+    give((*plane).pins(std::slice::from_raw_parts(picture, n), [w, h]), out)
+}
+
+/// Where the ray `ray` (from, way) meets the plane. 0: nowhere.
+///
+/// # Safety
+/// `ray` holds two points and `out` has room for a flat one.
+#[no_mangle]
+pub unsafe extern "C" fn lay_hit(plane: *const lay::Plane, ray: *const [DVec3; 2], out: *mut lay::P) -> u32 {
+    let [from, way] = *ray;
+    give((*plane).hit(from, way), out)
+}
+
+/// The point (x, y) of the face, in the model.
+///
+/// # Safety
+/// `out` has room for a point.
+#[no_mangle]
+pub unsafe extern "C" fn lay_world(plane: *const lay::Plane, x: f64, y: f64, out: *mut DVec3) {
+    *out = (*plane).to_world([x, y]);
+}
+
+/// The change a pin dragged by (dx, dy) makes. `pin`: 0 red, 1 green, 2 blue, 3 yellow.
+///
+/// # Safety
+/// `out` has room for a map.
+#[no_mangle]
+pub unsafe extern "C" fn lay_drag(pins: *const Pins, pin: u32, dx: f64, dy: f64, out: *mut Affine) {
+    let pin = match pin {
+        0 => Pin::Red,
+        1 => Pin::Green,
+        2 => Pin::Blue,
+        _ => Pin::Yellow,
+    };
+    *out = (*pins).drag(pin, [dx, dy]);
+}
+
+/// The change a flip (0 across, 1 up and down) or a turn (2, by `degrees`) makes. 0: the picture is flat.
+///
+/// # Safety
+/// `out` has room for a map.
+#[no_mangle]
+pub unsafe extern "C" fn lay_op(pins: *const Pins, op: u32, degrees: f64, out: *mut Affine) -> u32 {
+    let op = match op {
+        0 => Op::FlipH,
+        1 => Op::FlipV,
+        _ => Op::Turn(degrees),
+    };
+    give((*pins).op(op), out)
+}
+
+/// The change `m` of the picture on the face, in place, as `texture_position` takes it. 0: it has none.
+///
+/// # Safety
+/// `m` holds a map.
+#[no_mangle]
+pub unsafe extern "C" fn lay_picture(plane: *const lay::Plane, m: *mut Affine) -> u32 {
+    give((*plane).in_picture(&*m), m)
+}
+
+/// The CSS `matrix3d` that puts a `w` x `h` box on the four screen points at `to`. 0: they are on a line.
+///
+/// # Safety
+/// `out` has room for 16 numbers.
+#[no_mangle]
+pub unsafe extern "C" fn lay_perspective(w: f64, h: f64, to: *const [lay::P; 4], out: *mut [f64; 16]) -> u32 {
+    give(lay::perspective(w, h, *to), out)
 }

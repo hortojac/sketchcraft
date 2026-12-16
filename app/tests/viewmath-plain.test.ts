@@ -3,7 +3,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { OrthographicCamera } from "three";
 import type { Scene } from "../src/engine";
 import { forgetRecent, guideAt, infer, type InferEnv } from "../src/inference";
-import { arcThrough, brushTexels, dimOffsetAt, dimSpans, lengthLabel, loadViewMath, openingSpot, poseAfter, smoothCage, splinePoints, splitTransform, titleBlock, turnBetween, typedLength, typedLengths, type P3 } from "../src/viewmath";
+import { arcThrough, boxOnScreen, brushTexels, dimOffsetAt, dimSpans, dragPin, facePlane, hitPlane, lengthLabel, loadViewMath, mapInPicture, openingSpot, pictureOp, pinsFor, poseAfter, smoothCage, splinePoints, splitTransform, titleBlock, turnBetween, typedLength, typedLengths, type Frame, type P3 } from "../src/viewmath";
 
 const pts: P3[] = [[0, 0, 0], [4, 3, 0], [8, 0, 1], [9.5, -2.25, 3]];
 const wall: P3[] = [[0, -0.1, 0], [6, -0.1, 0], [6, -0.1, 2.7], [0, -0.1, 2.7]];
@@ -31,6 +31,15 @@ const texels = (tris: Float64Array | null, dabs: number[][]) => {
   brushTexels(tris, dabs, 0.4, 0.5, 16, 16, (at, weight) => out.push([at, weight]));
   return out;
 };
+/** A picture on a leaning face: its pins, each dragged, and what the engine is told. */
+function lay() {
+  const frame: Frame = { tile: [2, 1], normal: [0.8, -0.6, 0], points: [[[0, 0, 0], [3, 4, 0], [3, 4, 2], [0, 0, 3]]], picture: [[[0.1, 0.2], [4, 1], [3.5, 3.2], [-0.5, 3]]] };
+  const plane = facePlane(frame)!;
+  const pins = pinsFor(plane, frame)!;
+  const drags = (["move", "red", "green", "blue", "yellow"] as const).map((k) => dragPin(k, pins, [0, 0], [0.3, -0.2]));
+  const ops = (["flipH", "flipV", "rot90", "rot180", "rot270"] as const).map((op) => pictureOp(op, pins)!);
+  return [plane, pins, ...[...drags, ...ops].map((m) => [m, mapInPicture(plane, m)]), hitPlane(plane, [5, -5, 1], [-1, 1, 0.1]), boxOnScreen(100, 100, [[10, 20], [210, 30], [190, 140], [0, 120]])];
+}
 const answers = () => [
   snaps(),
   splinePoints(pts, false, 12),
@@ -56,6 +65,7 @@ const answers = () => [
   turnBetween([10, -20, 300], [1e5, 45, 0]),
   splitTransform([0, 2, 0, 0, -1, 0, 0.5, 0, 0, 0, 1, 0, 5, 6, 7, 1]),
   poseAfter({ position: [1, 2, 3], rotation: [10, 20, 30], scale: [1, 2, 1], pivot: [0, 1, 0] }, { cmd: "rotate", center: [4, 4, 4], axis: [1, 1, 0], angle: 33 }),
+  lay(),
 ];
 
 describe("the view's maths without WebAssembly", () => {

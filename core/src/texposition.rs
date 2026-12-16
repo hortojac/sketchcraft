@@ -10,51 +10,17 @@ use anyhow::{bail, Result};
 use glam::DVec3;
 use std::collections::HashMap;
 
-/// An affine map of the picture plane: p' = [a c; b d] p + [e f].
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Affine(pub [f64; 6]);
+/// An affine map of the picture plane: the same code the pins' preview runs.
+pub use viewmath::lay::Affine;
 
-impl Affine {
-    pub const IDENTITY: Affine = Affine([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
-
-    pub fn apply(&self, p: [f64; 2]) -> [f64; 2] {
-        let [a, b, c, d, e, f] = self.0;
-        [a * p[0] + c * p[1] + e, b * p[0] + d * p[1] + f]
+fn check(a: &Affine) -> Result<()> {
+    if a.0.iter().any(|v| !v.is_finite()) {
+        bail!("the transform has a value that isn't a number");
     }
-
-    pub fn det(&self) -> f64 {
-        self.0[0] * self.0[3] - self.0[1] * self.0[2]
+    if a.is_flat() {
+        bail!("the transform squashes the picture flat (a scale of 0)");
     }
-
-    /// `self` after `first`.
-    pub fn after(&self, first: &Affine) -> Affine {
-        let [a, b, c, d, e, f] = self.0;
-        let [a2, b2, c2, d2, e2, f2] = first.0;
-        Affine([a * a2 + c * b2, b * a2 + d * b2, a * c2 + c * d2, b * c2 + d * d2, a * e2 + c * f2 + e, b * e2 + d * f2 + f])
-    }
-
-    /// Scale by `s`, shear by `skew` (degrees: x is the u axis leaning along v, y the v axis leaning along u), turn by
-    /// `rotation` degrees, all about `pivot`, then move by `offset`.
-    pub fn about(pivot: [f64; 2], offset: [f64; 2], rotation: f64, s: [f64; 2], skew: [f64; 2]) -> Affine {
-        let (sin, cos) = rotation.to_radians().sin_cos();
-        let rot = Affine([cos, sin, -sin, cos, 0.0, 0.0]);
-        let shear = Affine([1.0, skew[1].to_radians().tan(), skew[0].to_radians().tan(), 1.0, 0.0, 0.0]);
-        let scale = Affine([s[0], 0.0, 0.0, s[1], 0.0, 0.0]);
-        let lin = rot.after(&shear).after(&scale);
-        // p' = pivot + offset + lin (p - pivot)
-        let [a, b, c, d, ..] = lin.0;
-        Affine([a, b, c, d, pivot[0] + offset[0] - (a * pivot[0] + c * pivot[1]), pivot[1] + offset[1] - (b * pivot[0] + d * pivot[1])])
-    }
-
-    pub fn check(&self) -> Result<()> {
-        if self.0.iter().any(|v| !v.is_finite()) {
-            bail!("the transform has a value that isn't a number");
-        }
-        if self.det().abs() < 1e-9 {
-            bail!("the transform squashes the picture flat (a scale of 0)");
-        }
-        Ok(())
-    }
+    Ok(())
 }
 
 /// A material's lay of the picture, without the picture itself.
@@ -131,7 +97,7 @@ impl Model {
             let n = pic.iter().map(Vec::len).sum::<usize>().max(1) as f64;
             let mid = pic.iter().flatten().fold([0.0, 0.0], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n]);
             let a = m(mid);
-            a.check()?;
+            check(&a)?;
             let back = |r: &Vec<[f64; 2]>| r.iter().map(|p| a.apply(*p)).map(|p| crate::model::uv32([p[0] / w, p[1] / h])).collect::<Result<Vec<_>>>();
             let mut rings = pic.iter().map(back);
             let outer = rings.next().transpose()?.unwrap_or_default();
@@ -160,52 +126,10 @@ impl Model {
 mod tests {
     use super::*;
 
-    fn close(a: [f64; 2], b: [f64; 2]) -> bool {
-        (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9
-    }
-
-    #[test]
-    fn move_adds_the_offset() {
-        let a = Affine::about([0.3, 0.4], [1.0, -2.0], 0.0, [1.0, 1.0], [0.0, 0.0]);
-        assert!(close(a.apply([5.0, 5.0]), [6.0, 3.0]));
-    }
-
-    #[test]
-    fn rotate_turns_about_the_pivot_and_leaves_it_put() {
-        let a = Affine::about([1.0, 1.0], [0.0, 0.0], 90.0, [1.0, 1.0], [0.0, 0.0]);
-        assert!(close(a.apply([1.0, 1.0]), [1.0, 1.0]));
-        assert!(close(a.apply([2.0, 1.0]), [1.0, 2.0]));
-    }
-
-    #[test]
-    fn scale_grows_away_from_the_pivot() {
-        let a = Affine::about([1.0, 0.0], [0.0, 0.0], 0.0, [2.0, 3.0], [0.0, 0.0]);
-        assert!(close(a.apply([2.0, 1.0]), [3.0, 3.0]));
-    }
-
-    #[test]
-    fn skew_leans_one_axis_along_the_other() {
-        let a = Affine::about([0.0, 0.0], [0.0, 0.0], 0.0, [1.0, 1.0], [45.0, 0.0]);
-        assert!(close(a.apply([0.0, 2.0]), [2.0, 2.0]));
-        assert!(close(a.apply([3.0, 0.0]), [3.0, 0.0]));
-    }
-
-    #[test]
-    fn compose_and_flip() {
-        let flip = Affine::about([0.5, 0.0], [0.0, 0.0], 0.0, [-1.0, 1.0], [0.0, 0.0]);
-        assert!(close(flip.apply([0.0, 1.0]), [1.0, 1.0]));
-        let twice = flip.after(&flip);
-        assert!(close(twice.apply([0.2, 0.7]), [0.2, 0.7]));
-        let t = Affine::about([0.0; 2], [1.0, 0.0], 0.0, [1.0; 2], [0.0; 2]);
-        let r = Affine::about([0.0; 2], [0.0; 2], 90.0, [1.0; 2], [0.0; 2]);
-        // rotate then move
-        assert!(close(t.after(&r).apply([1.0, 0.0]), [1.0, 1.0]));
-    }
-
     #[test]
     fn a_flat_or_broken_map_is_refused() {
-        assert!(Affine::about([0.0; 2], [0.0; 2], 0.0, [0.0, 1.0], [0.0; 2]).check().is_err());
-        assert!(Affine([f64::NAN, 0.0, 0.0, 1.0, 0.0, 0.0]).check().is_err());
-        assert!(Affine::IDENTITY.check().is_ok());
+        assert!(check(&Affine::about([0.0; 2], [0.0; 2], 0.0, [0.0, 1.0], [0.0; 2])).is_err());
+        assert!(check(&Affine([f64::NAN, 0.0, 0.0, 1.0, 0.0, 0.0])).is_err());
+        assert!(check(&Affine::IDENTITY).is_ok());
     }
 }

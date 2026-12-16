@@ -1,9 +1,11 @@
 // The UV editor's 2D math: the view (UV space to the screen and back), picking (vertex, edge, island), marquee, the
-// transforms the person applies (move, rotate, scale, flip) and how an edit goes back to the engine. No drawing and no
+// changes the person makes (move, rotate, scale, flip: viewmath/src/lay.rs) and how an edit goes back to the engine. No drawing and no
 // React here, so it is all tested on its own (tests/uveditor.test.ts).
 //
 // Coordinates: (u, v) in tiles, v up (the engine's convention). The screen has y down; `View` does the flip.
 // A "corner" is one corner of one face's outline (the engine keeps UVs per corner, so a seam has two values at one vertex).
+
+import { mapPoints, turnMap, type Aff } from "./viewmath";
 
 export type V2 = [number, number];
 
@@ -216,38 +218,10 @@ export function marqueeIslands(info: UvInfo, v: View, a: V2, b: V2): number[] {
 
 // ---- transforms ----------------------------------------------------------------------------------------------------------
 
-/** p' = [a c; b d] p + [e f], the engine's matrix order. */
-export type Aff = [number, number, number, number, number, number];
-export const IDENT: Aff = [1, 0, 0, 1, 0, 0];
-
-export const apply = (m: Aff, p: V2): V2 => [m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]];
-
-/** `second` after `first`. */
-export function after(second: Aff, first: Aff): Aff {
-  const [a, b, c, d, e, f] = second;
-  const [a2, b2, c2, d2, e2, f2] = first;
-  return [a * a2 + c * b2, b * a2 + d * b2, a * c2 + c * d2, b * c2 + d * d2, a * e2 + c * f2 + e, b * e2 + d * f2 + f];
-}
-
 export const translation = (dx: number, dy: number): Aff => [1, 0, 0, 1, dx, dy];
 
-/** Turn by `deg` (counter-clockwise in UV space, which is what the eye sees: v is up) and scale by (sx, sy), about `pivot`. */
-export function about(pivot: V2, deg: number, sx = 1, sy = sx): Aff {
-  const r = (deg * Math.PI) / 180;
-  const [c, s] = [Math.cos(r), Math.sin(r)];
-  const a = c * sx;
-  const b = s * sx;
-  const cc = -s * sy;
-  const d = c * sy;
-  return [a, b, cc, d, pivot[0] - (a * pivot[0] + cc * pivot[1]), pivot[1] - (b * pivot[0] + d * pivot[1])];
-}
-
 export type FlipAxis = "h" | "v";
-export const flip = (pivot: V2, axis: FlipAxis): Aff => (axis === "h" ? about(pivot, 0, -1, 1) : about(pivot, 0, 1, -1));
-
-export function isFlat(m: Aff): boolean {
-  return !m.every(Number.isFinite) || Math.abs(m[0] * m[3] - m[1] * m[2]) < 1e-9;
-}
+export const flip = (pivot: V2, axis: FlipAxis): Aff => (axis === "h" ? turnMap(pivot, 0, -1, 1) : turnMap(pivot, 0, 1, -1));
 
 /** The middle of the selected corners' bounding box (the pivot of a turn or a scale); null for none. */
 export function pivotOf(info: UvInfo, sel: Set<string>): V2 | null {
@@ -279,10 +253,10 @@ export function boxOf(info: UvInfo, sel: Set<string> | null): Box | null {
 
 /** A copy of the faces with the selected corners moved by `m`. */
 export function transformed(info: UvInfo, sel: Set<string>, m: Aff): UvInfo {
-  return {
-    ...info,
-    faces: info.faces.map((f) => (f.uv.some((_, c) => sel.has(cornerKey(f.id, c))) ? { ...f, uv: f.uv.map((p, c) => (sel.has(cornerKey(f.id, c)) ? apply(m, p) : p)) } : f)),
-  };
+  const chosen = info.faces.map((f) => f.uv.map((_, c) => sel.has(cornerKey(f.id, c))));
+  const moved = mapPoints(m, info.faces.flatMap((f, i) => f.uv.filter((_, c) => chosen[i][c])));
+  let k = 0;
+  return { ...info, faces: info.faces.map((f, i) => (chosen[i].includes(true) ? { ...f, uv: f.uv.map((p, c) => (chosen[i][c] ? moved[k++] : p)) } : f)) };
 }
 
 /** What `uv_set` takes after an edit: the faces whose corners moved, each with all its corners. */

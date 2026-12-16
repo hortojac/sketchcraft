@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
-  about, after, apply, area, boxOf, cornerKey, coverage, edgeIdsFor, fitView, flip, fromScreen, hitEdge, hitIsland, hitVertex, IDENT, indexOf, inPolygon, islandCorners, islandFaces, islandPaths, islandsSelected, isFlat, livePins, marquee, marqueeIslands, nudge, outside, panBy,
+  area, boxOf, cornerKey, coverage, edgeIdsFor, fitView, flip, fromScreen, hitEdge, hitIsland, hitVertex, indexOf, inPolygon, islandCorners, islandFaces, islandPaths, islandsSelected, livePins, marquee, marqueeIslands, nudge, outside, panBy,
   pictureMaterial, pinList, pivotOf, segDistance, selectedEdges, setCommand, together, toScreen, translation, transformed, wholeIslandsCommand, zoomAt,
   type UvFace, type UvInfo, type V2, type View,
 } from "../src/uveditor";
+import { IDENT, mapAfter, mapIsFlat, mapPoints, turnMap, type Aff } from "../src/viewmath";
+
+const apply = (m: Aff, p: V2) => mapPoints(m, [p])[0];
 
 const close = (a: V2, b: V2, eps = 1e-9) => expect(Math.abs(a[0] - b[0]) < eps && Math.abs(a[1] - b[1]) < eps, `${a} vs ${b}`).toBe(true);
 
@@ -147,14 +150,14 @@ describe("transforms", () => {
   });
 
   it("turns counter-clockwise about a pivot and leaves the pivot put", () => {
-    const m = about([0.5, 0.5], 90);
+    const m = turnMap([0.5, 0.5], 90);
     close(apply(m, [0.5, 0.5]), [0.5, 0.5]);
     close(apply(m, [1, 0.5]), [0.5, 1]);
   });
 
   it("scales about a pivot, evenly or per axis", () => {
-    close(apply(about([1, 1], 0, 2), [2, 2]), [3, 3]);
-    close(apply(about([0, 0], 0, 2, 3), [1, 1]), [2, 3]);
+    close(apply(turnMap([1, 1], 0, 2), [2, 2]), [3, 3]);
+    close(apply(turnMap([0, 0], 0, 2, 3), [1, 1]), [2, 3]);
   });
 
   it("flips a pivot's two sides over", () => {
@@ -164,17 +167,17 @@ describe("transforms", () => {
 
   it("composes: the second after the first", () => {
     const t = translation(1, 0);
-    const r = about([0, 0], 90);
-    close(apply(after(t, r), [1, 0]), [1, 1]);
-    close(apply(after(r, t), [1, 0]), [0, 2]);
-    expect(after(IDENT, t)).toEqual(t);
+    const r = turnMap([0, 0], 90);
+    close(apply(mapAfter(t, r), [1, 0]), [1, 1]);
+    close(apply(mapAfter(r, t), [1, 0]), [0, 2]);
+    expect(mapAfter(IDENT, t)).toEqual(t);
   });
 
   it("calls a squashed or broken matrix flat", () => {
-    expect(isFlat(about([0, 0], 0, 0, 1))).toBe(true);
-    expect(isFlat([NaN, 0, 0, 1, 0, 0])).toBe(true);
-    expect(isFlat(about([0, 0], 30, 2))).toBe(false);
-    expect(isFlat(flip([0, 0], "h"))).toBe(false);
+    expect(mapIsFlat(turnMap([0, 0], 0, 0, 1))).toBe(true);
+    expect(mapIsFlat([NaN, 0, 0, 1, 0, 0])).toBe(true);
+    expect(mapIsFlat(turnMap([0, 0], 30, 2))).toBe(false);
+    expect(mapIsFlat(flip([0, 0], "h"))).toBe(false);
   });
 
   it("finds the middle of the chosen corners' box", () => {

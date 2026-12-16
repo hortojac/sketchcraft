@@ -35,6 +35,18 @@ interface Exports {
   length_label(m: number, units: number, out: number): number;
   length_typed(text: number, n: number, units: number): number;
   lengths_typed(text: number, n: number, units: number, out: number, room: number): number;
+  lay_after(m: number, first: number): void;
+  lay_apply(m: number, points: number, n: number): void;
+  lay_turn(x: number, y: number, degrees: number, sx: number, sy: number, out: number): void;
+  lay_flat(m: number): number;
+  lay_plane(normal: number, points: number, picture: number, n: number, out: number): number;
+  lay_pins(plane: number, picture: number, n: number, w: number, h: number, out: number): number;
+  lay_hit(plane: number, ray: number, out: number): number;
+  lay_world(plane: number, x: number, y: number, out: number): void;
+  lay_drag(pins: number, pin: number, dx: number, dy: number, out: number): void;
+  lay_op(pins: number, op: number, degrees: number, out: number): number;
+  lay_picture(plane: number, m: number): number;
+  lay_perspective(w: number, h: number, to: number, out: number): number;
   closest(ox: number, oy: number, oz: number, rx: number, ry: number, rz: number, x: number, y: number, z: number, dx: number, dy: number, dz: number): number;
 }
 
@@ -456,7 +468,7 @@ export function smoothCage(points: readonly ArrayLike<number>[], faces: readonly
 
 // ---- sheets of paper (viewmath/src/paper.rs): millimetres from the top left -
 
-type P2 = [number, number];
+export type P2 = [number, number];
 function put2(f64: Float64Array, ptr: number, pts: readonly P2[]) {
   pts.forEach((p, i) => {
     f64[ptr / 8 + i * 2] = p[0];
@@ -574,4 +586,166 @@ export function photoSizes(p: { width: number; height: number; red: [PhotoLine, 
   const why = wasm.photo_sizes(base, base + 35 * 8, n, from * 8, out * 8);
   if (why) return why === 1 ? "parallel" : why === 2 ? "flat" : "offFace";
   return { distance: f64[out], lengths: Array.from(f64.subarray(from, from + n)) };
+}
+
+// ---- how a picture lies on a face (viewmath/src/lay.rs): the UV editor's and Position Texture's changes ----------------
+
+/** p' = [a c; b d] p + [e f], the engine's matrix order */
+export type Aff = [number, number, number, number, number, number];
+export const IDENT: Aff = [1, 0, 0, 1, 0, 0];
+const MAP = 48; // six f64
+
+const takeMap = (f64: Float64Array, ptr: number): Aff => {
+  const [a, b, c, d, e, f] = f64.subarray(ptr / 8, ptr / 8 + 6);
+  return [a, b, c, d, e, f];
+};
+const take2 = (f64: Float64Array, ptr: number, n: number): P2[] => Array.from({ length: n }, (_, i) => [f64[ptr / 8 + i * 2], f64[ptr / 8 + i * 2 + 1]]);
+
+/** `m` after `first` */
+export function mapAfter(m: Aff, first: Aff): Aff {
+  if (!wasm) return m;
+  const { base, f64 } = room(wasm, 4);
+  f64.set([...m, ...first], base / 8);
+  wasm.lay_after(base, base + MAP);
+  return takeMap(f64, base);
+}
+
+/** The points, each through `m` */
+export function mapPoints(m: Aff, pts: readonly P2[]): P2[] {
+  if (!wasm) return [...pts];
+  const { base, f64 } = room(wasm, 2 + pts.length);
+  f64.set(m, base / 8);
+  put2(f64, base + MAP, pts);
+  wasm.lay_apply(base, base + MAP, pts.length);
+  return take2(f64, base + MAP, pts.length);
+}
+
+/** Turn by `degrees` (counter-clockwise where v is up) and scale by (sx, sy), about `pivot` */
+export function turnMap(pivot: P2, degrees: number, sx = 1, sy = sx): Aff {
+  if (!wasm) return IDENT;
+  const { base, f64 } = room(wasm, 2);
+  wasm.lay_turn(pivot[0], pivot[1], degrees, sx, sy, base);
+  return takeMap(f64, base);
+}
+
+/** True when the engine would refuse it: it squashes the picture flat, or isn't all numbers */
+export function mapIsFlat(m: Aff): boolean {
+  if (!wasm) return true;
+  const { base, f64 } = room(wasm, 2);
+  f64.set(m, base / 8);
+  return wasm.lay_flat(base) !== 0;
+}
+
+/** What `texture_frame` gives: the tile's width and height in metres and, per loop (outer first), the corners' points and
+ *  their places in picture space (texture coordinates times the tile). */
+export interface Frame {
+  tile: P2;
+  normal: P3;
+  points: P3[][];
+  picture: P2[][];
+}
+/** The face's plane, with two axes on it, and the map from metres along those to picture space */
+export interface FacePlane {
+  origin: P3;
+  e1: P3;
+  e2: P3;
+  l: Aff;
+}
+const PLANE = 3 * POINT + MAP;
+const putPlane = (f64: Float64Array, ptr: number, p: FacePlane) => f64.set([...p.origin, ...p.e1, ...p.e2, ...p.l], ptr / 8);
+
+/** Null when the corners don't fix one (all on a line). */
+export function facePlane(f: Frame): FacePlane | null {
+  const [pts, pic] = [f.points[0] ?? [], f.picture[0] ?? []];
+  const n = pts.length;
+  if (!wasm || n < 3 || pic.length !== n) return null;
+  const { base, f64 } = room(wasm, 6 + 2 * n);
+  const [points, picture] = [base + PLANE + POINT, base + PLANE + POINT + n * POINT];
+  put(f64, base + PLANE, [f.normal, ...pts]);
+  put2(f64, picture, pic);
+  if (!wasm.lay_plane(base + PLANE, points, picture, n, base)) return null;
+  const [origin, e1, e2] = take(f64, base, 3);
+  return { origin, e1, e2, l: takeMap(f64, base + 3 * POINT) };
+}
+
+/** The four pins, on the face: red (the picture's corner), green (along its width), blue (up its height), yellow (the far corner) */
+export interface Pins {
+  red: P2;
+  green: P2;
+  blue: P2;
+  yellow: P2;
+}
+const pinsOf = ([red, green, blue, yellow]: P2[]): Pins => ({ red, green, blue, yellow });
+const pinList = (p: Pins) => [p.red, p.green, p.blue, p.yellow];
+
+/** The whole picture (one tile) that lies under the middle of the face, with the pins on its corners */
+export function pinsFor(plane: FacePlane, f: Frame): Pins | null {
+  if (!wasm) return null;
+  const pic = f.picture.flat();
+  const { base, f64 } = room(wasm, 5 + 3 + pic.length);
+  putPlane(f64, base, plane);
+  const at = base + PLANE;
+  put2(f64, at + 64, pic);
+  return wasm.lay_pins(base, at + 64, pic.length, f.tile[0], f.tile[1], at) ? pinsOf(take2(f64, at, 4)) : null;
+}
+
+export const mapPins = (m: Aff, p: Pins): Pins => pinsOf(mapPoints(m, pinList(p)));
+
+/** Where a ray meets the face's plane, as a point on it (null: along it, or behind) */
+export function hitPlane(plane: FacePlane, from: P3, way: P3): P2 | null {
+  if (!wasm) return null;
+  const { base, f64 } = room(wasm, 8);
+  putPlane(f64, base, plane);
+  put(f64, base + PLANE, [from, way]);
+  return wasm.lay_hit(base, base + PLANE, base) ? take2(f64, base, 1)[0] : null;
+}
+
+/** A point of the face's plane, in the model */
+export function toWorld(plane: FacePlane, s: P2): P3 {
+  if (!wasm) return plane.origin;
+  const { base, f64 } = room(wasm, 6);
+  putPlane(f64, base, plane);
+  wasm.lay_world(base, s[0], s[1], base + PLANE);
+  return take(f64, base + PLANE, 1)[0];
+}
+
+export type PinKind = keyof Pins | "move";
+const PINS: PinKind[] = ["red", "green", "blue", "yellow"];
+/** The change of the picture, on the face, for a pin grabbed at `from` and now at `to` (`move`: the picture itself). Red
+ *  moves it, green turns and scales it, blue stretches or leans its height, yellow skews it. */
+export function dragPin(kind: PinKind, pins: Pins, from: P2, to: P2): Aff {
+  if (!wasm) return IDENT;
+  const { base, f64 } = room(wasm, 3);
+  put2(f64, base, pinList(pins));
+  wasm.lay_drag(base, kind === "move" ? 0 : PINS.indexOf(kind), to[0] - from[0], to[1] - from[1], base);
+  return takeMap(f64, base);
+}
+
+export type PictureOp = "flipH" | "flipV" | "rot90" | "rot180" | "rot270";
+/** The change a right-click item makes, about the middle of the picture */
+export function pictureOp(op: PictureOp, pins: Pins): Aff | null {
+  if (!wasm) return null;
+  const { base, f64 } = room(wasm, 3);
+  put2(f64, base, pinList(pins));
+  const kind = op === "flipH" ? 0 : op === "flipV" ? 1 : 2;
+  return wasm.lay_op(base, kind, kind === 2 ? Number(op.slice(3)) : 0, base) ? takeMap(f64, base) : null;
+}
+
+/** A change of the picture on the face, as `texture_position` takes it (in picture space) */
+export function mapInPicture(plane: FacePlane, change: Aff): Aff | null {
+  if (!wasm) return null;
+  const { base, f64 } = room(wasm, 7);
+  putPlane(f64, base, plane);
+  f64.set(change, (base + PLANE) / 8);
+  return wasm.lay_picture(base, base + PLANE) ? takeMap(f64, base + PLANE) : null;
+}
+
+/** The CSS `matrix3d` that puts a w x h box (x right, y down) on four screen points: where its corners (0, 0), (w, 0),
+ *  (w, h) and (0, h) go */
+export function boxOnScreen(w: number, h: number, to: [P2, P2, P2, P2]): number[] | null {
+  if (!wasm) return null;
+  const { base, f64 } = room(wasm, 9);
+  put2(f64, base, to);
+  const out = base + 64;
+  return wasm.lay_perspective(w, h, base, out) ? Array.from(f64.subarray(out / 8, out / 8 + 16)) : null;
 }
