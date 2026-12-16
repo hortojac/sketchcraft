@@ -156,6 +156,41 @@ check(c4 && c4.points.length === 8 && c4.faces.length === 6, `it is a cube cage 
 check(s4.faces.length > 6, `with a smooth surface (${s4.faces.length} faces)`);
 await wait(600);
 await p.screenshot({ path: path.join(shots, 'subd-box.png') });
+
+// drag a corner: the surface follows live, with the corner's mirror partner, and letting go keeps both
+const partner = c4.mirror?.findIndex((j, i) => j !== i);
+const top = c4.points.findIndex((q, i) => q[2] === Math.max(...c4.points.map((r) => r[2])) && c4.mirror?.[i] !== i);
+check(partner === 0 && top >= 0, 'the box is symmetric, and the window knows which corners go together');
+const at = await screen(c4.points[top]);
+const surface = () => p.evaluate(() => Array.from(window.__cage.o.root.children[0].geometry.getAttribute('position').array));
+const before = await surface();
+await p.mouse.move(...at);
+await p.mouse.down();
+await p.mouse.move(at[0] + 30, at[1] - 40, { steps: 5 });
+await p.mouse.move(at[0] + 60, at[1] - 80, { steps: 5 });
+await wait(200);
+const during = await surface();
+const live = await p.evaluate(() => window.__cage.pts);
+const moved = (q, i) => Math.hypot(...q.map((v, k) => v - c4.points[i][k])) > 1e-3;
+check(during.length === before.length && during.some((v, i) => Math.abs(v - before[i]) > 1e-3), 'the smooth surface follows the drag');
+check(live.filter(moved).length === 2 && moved(live[c4.mirror[top]], c4.mirror[top]), 'the corner and its mirror partner move, nothing else');
+await p.screenshot({ path: path.join(shots, 'subd-drag.png') });
+await p.mouse.up();
+const kept = async () => Object.values((await scene()).cages ?? {})[0].points;
+check(await until(async () => (await kept()).filter(moved).length === 2), 'letting go keeps both');
+check((await kept()).every((q, i) => q.every((v, k) => Math.abs(v - live[i][k]) < 1e-6)), 'where the preview showed them');
+// and the surface made is the one shown: the same triangles, once the page has the new model
+await wait(400);
+const made = (await scene()).positions;
+const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 1e-4);
+const tri = (list) => { const out = []; for (let i = 0; i < list.length; i += 9) out.push([0, 3, 6].map((k) => [...list].slice(i + k, i + k + 3)).sort((x, y) => x[0] - y[0] || x[1] - y[1] || x[2] - y[2]).flat()); return out; };
+if (c4.levels <= 3) {
+  const [shown, real] = [tri(during), tri(made)];
+  const missing = shown.filter((s) => !real.some((r) => near(s, r))).length;
+  check(shown.length === real.length && missing === 0, `the surface made is the one the drag showed (${shown.length} triangles, ${missing} not)`);
+}
+await p.keyboard.press('Control+z');
+check(await until(async () => !(await kept()).some(moved)), 'one Undo puts them back');
 await leave();
 await p.keyboard.press('Control+z');
 check(await until(async () => (await cages()) === 0), 'Undo takes the SubD box away');

@@ -7,6 +7,23 @@ use super::*;
 const MAX_SCENES_UNTRUSTED: usize = 500;
 const MAX_SCENE_IDS_UNTRUSTED: usize = 20_000;
 
+/// A group in `info`: its id and name, and what is out of the ordinary about it (the group around it, its tag, hidden, locked).
+fn group_info(id: Id, g: &crate::model::Group) -> Value {
+    let mut o = json!({"id": id, "name": g.name});
+    if let Some(p) = g.parent {
+        o["parent"] = json!(p);
+    }
+    if let Some(t) = &g.tag {
+        o["tag"] = json!(t);
+    }
+    for (k, on) in [("hidden", g.hidden), ("locked", g.locked)] {
+        if on {
+            o[k] = json!(true);
+        }
+    }
+    o
+}
+
 impl Engine {
     pub(super) fn run_annotate(&mut self, cmd: Command) -> Result<Value> {
         // the laid-out view is the session's, not the model's (and always of the whole model, never inside `edit`)
@@ -188,15 +205,46 @@ impl Engine {
                 m.views.push(crate::model::View { name, eye, target, fov, photo, style, tags, hidden, section, only });
                 json!({})
             }
-            Command::MatchPhoto { name, width, height, red, green, origin, distance, photo } => {
+            Command::MatchPhoto { name, width, height, red, green, blue, origin, distance, photo, known, measure } => {
                 // the picture is looked at before any work is done on it
                 if let Some(p) = &photo {
                     crate::safety::check_picture(p).map_err(|e| anyhow::anyhow!("photo: {e}"))?;
                 }
-                let cam = crate::matchphoto::solve(width, height, red, green, origin, distance)?;
+                if measure.len() > 100 {
+                    bail!("at most 100 sizes on one photo");
+                }
+                let why = |w: viewmath::photo::Wrong| anyhow::anyhow!(w.says());
+                let cam = viewmath::photo::solve(width, height, red, green, blue, origin).map_err(why)?;
+                let distance = match &known {
+                    None => distance.max(0.01),
+                    Some(k) if !(k.length.is_finite() && k.length > 0.0) => bail!("the known size has to be a length over 0"),
+                    Some(k) => cam.distance_for(k.line, k.face.into(), k.length).map_err(why)?,
+                };
+                let mut sizes = Vec::new();
+                for (i, l) in measure.iter().enumerate() {
+                    let Some(ends) = cam.ends(l.line, l.face.into(), distance) else { bail!("size {} isn't on the face it is said to be on", i + 1) };
+                    sizes.push((ends, viewmath::photo::Face::from(l.face)));
+                }
+                // with the dot on a top corner, what was measured would hang under the ground: stand it on it
+                let low = sizes.iter().flat_map(|((a, b), _)| [a.z, b.z]).fold(0.0, f64::min);
+                let up = DVec3::Z * (0.0 - low);
+                let (eye, target) = (cam.eye(distance) + up, cam.target(distance) + up);
+                let mut measured = Vec::new();
+                for ((a, b), face) in sizes {
+                    let (a, b) = (a + up, b + up);
+                    for p in [a, b] {
+                        if !m.guides.iter().any(|g| g.dir.is_none() && g.p.distance(p) < 1e-3) {
+                            let id = m.new_id();
+                            m.guides.push(crate::model::Guide { id, p, dir: None });
+                        }
+                    }
+                    let id = m.new_id();
+                    m.annotations.push(crate::model::Annotation::Dimension { id, a, b, offset: DVec3::ZERO, anchors: Box::new([None, None]), plane: Some(face.normal()), gap: None, over: None });
+                    measured.push(json!({"dimension": id, "length": round(a.distance(b)), "from": a.to_array().map(round), "to": b.to_array().map(round)}));
+                }
                 m.views.retain(|v| v.name != name);
-                m.views.push(crate::model::View { name: name.clone(), eye: cam.eye.to_array(), target: cam.target.to_array(), fov: cam.fov, photo, style: None, tags: None, hidden: None, section: None, only: None });
-                json!({"view": name, "eye": cam.eye.to_array(), "target": cam.target.to_array(), "fov": cam.fov})
+                m.views.push(crate::model::View { name: name.clone(), eye: eye.to_array(), target: target.to_array(), fov: cam.fov, photo, style: None, tags: None, hidden: None, section: None, only: None });
+                json!({"view": name, "eye": eye.to_array(), "target": target.to_array(), "fov": cam.fov, "distance": round(distance), "measured": measured, "raised": round(up.z)})
             }
             Command::DeleteView { name } => {
                 m.views.retain(|v| v.name != name);
@@ -211,7 +259,7 @@ impl Engine {
                     "vertices": m.vertices.len(),
                     "edges": m.edges.len(),
                     "faces": m.faces.len(),
-                    "groups": m.groups.iter().map(|(id, g)| json!({"id": id, "name": g.name})).collect::<Vec<_>>(),
+                    "groups": m.groups.iter().map(|(id, g)| group_info(*id, g)).collect::<Vec<_>>(),
                     "materials": m.materials.keys().collect::<Vec<_>>(),
                     "active_group": m.active_group,
                     "editing": ctx,

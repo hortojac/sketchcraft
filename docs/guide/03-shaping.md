@@ -18,7 +18,7 @@ distances work as for one face.
 | --- | --- | --- |
 | Move | M | Option/Ctrl makes a copy; type `x5` after for five copies |
 | Rotate | Q | click the center, a start direction, then the angle (snaps to 15°) |
-| Scale | S | drag a handle; type `2` for twice the size |
+| Scale | S | drag a handle: corners keep the proportions, the others stretch one or two ways. **Shift** keeps the proportions, **Option/Ctrl** scales about the middle; type `2` for twice the size, or `2m` for that size |
 | Offset | F | a face's outline, moved in or out |
 | Follow Me | J | sweep (extrude) a shape along a path: trim, cornices, gutters, pipes (see below) |
 
@@ -283,5 +283,49 @@ map imagery.
 Match two photos of the same building, mark the same corners in both, and
 SketchCraft works out where they are in 3D. Views › Match photo…, then Model
 from photos…
+
+## Measure from one photo
+
+![Measure furniture from a photo](../demos/measure-from-photo.gif)
+
+One photo and one size you know are enough to measure a piece of furniture, a window or a wall. Take the photo from a corner,
+so that two sides show. Then, in **Previz**, choose **Views › Match photo…** and pick it.
+
+1. Drag the **yellow dot** to the nearest corner, where the faces you want to measure meet.
+2. Drag the two **red** lines along edges of the front, and the two **green** ones along edges of the side, all starting at the
+   corner. A magnifier shows what is under the handle you drag.
+3. Choose **Add blue lines** and put them on two upright edges. You can leave them out, but sizes come out about twice as exact
+   with them.
+4. Drag the **purple** line along the size you know, type its real length (`36in`, `90cm`) and say which face it is on.
+5. **Measure another size** adds a line. Put it on an edge, pick its face, and read its length.
+
+**Done** saves the photo as a scene to model over, and adds the sizes to the model as dimensions with points to snap to.
+
+A line can be measured on the three faces that meet at the yellow dot: the **front** (red and blue), the **side** (green and
+blue), and the **top or floor** (red and green). Something that stands out from its face, like a knob, reads a little large.
+With the lines placed to within a pixel, sizes are usually within one or two percent. Wide-angle photos that bend straight
+edges are less exact.
+
+## Photo scan
+
+![Photo scan](../demos/photo-scan.gif)
+
+Photograph a piece of furniture from every side and SketchCraft makes it into a model, on your own computer: nothing is
+uploaded, and there is no account. In **Previz**, choose **Views › Photo scan…**.
+
+1. Walk round the thing and take 40 photos or more: some from low down, some level with it and some from above. Each photo
+   should show much of what the one before showed. Matte things work best. Shiny, plain white and see-through ones don't.
+2. Put the photos in a folder of their own, choose it, and press **Make the scan**. It takes a few minutes, and the very first
+   one a few minutes more. You can go on modeling meanwhile.
+3. Photos don't say how big a thing is. Measure one side with a tape and type it.
+4. **Tip over** and **Turn** stand it the right way.
+5. Choose what to bring in: the **points** (the scan itself, in color, to trace and snap to), the **flat faces** (a clean model
+   to push, pull and measure), or both.
+
+The flat faces suit things with straight sides at right angles: chests, cabinets, shelves, tables. Small steps show only if the
+scan shows them, so narrow gaps between drawers are usually yours to draw, over the points. Round things are better traced.
+
+Making a scan from photos needs a Mac with macOS 13 or newer for now. On Windows and Linux (or if you used a scanning app on your
+phone), press **Open a scan (.obj)…** and go on from step 3.
 
 Next: [Organizing](04-organizing.md)

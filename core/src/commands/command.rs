@@ -209,6 +209,11 @@ pub enum Command {
         /// also give each face's outline (`outer`) and hole outlines (`inner`) as points in meters
         #[serde(default)]
         outlines: bool,
+        /// also list the edges (`group`'s, or all): `id`, its corners' ids `a` and `b` and where they are (`from`, `to`),
+        /// its `group`, and `soft` and `hidden` when they are set. Positions are then exact (not rounded to the
+        /// millimeter), and with `outlines` each face has its corners' ids: `corners`, the outline's, then each hole's
+        #[serde(default)]
+        edges: bool,
     },
     /// The shown faces of groups and component placements as world-space triangles (a group's nested groups too), for
     /// a plugin that needs their shape (what cloth falls on): `triangles`, each a flat [x, y, z, x, y, z, x, y, z] in
@@ -268,7 +273,17 @@ pub enum Command {
         #[serde(default)] lengths_by_size: Option<Value>,
         #[serde(default)] currency: Option<String>,
         #[serde(default)] materials: Option<Value>,
+        #[serde(default)] bands: Option<Value>,
         #[serde(default)] reset: bool,
+    },
+    /// How the cut plan cuts these parts (groups, or components: every placement of one). What is given changes, the rest
+    /// stays. `edges`: the banding by name (null: none) on the two long edges, then the two short ones; `turn`: "along" the
+    /// sheet's length, "across" it, "any", or "material" (as its material says); `skip`: leave it out.
+    CutPart {
+        ids: Vec<Id>,
+        #[serde(default)] edges: Option<[Option<String>; 4]>,
+        #[serde(default)] turn: Option<String>,
+        #[serde(default)] skip: Option<bool>,
     },
     /// Read-only: the parts packed onto sheets and boards by the model's stock (`kerf` and `trim` may be tried without
     /// saving): what is placed where, waste, and what it costs. `ids` (groups or components), or every part.
@@ -289,6 +304,11 @@ pub enum Command {
         path: String,
         #[serde(default)] ids: Vec<Id>,
         #[serde(default)] paper: Option<String>,
+    },
+    /// Write the parts list as a .csv for a spreadsheet: counts, sizes, what to cut to, banding, board feet and weight.
+    ExportCutList {
+        path: String,
+        #[serde(default)] ids: Vec<Id>,
     },
     /// Write one DXF per part for a CNC router, numbered as the cut plan numbers them (docs/dev/woodworker.md): `path` a .zip
     /// (or a .dxf when there is one part), or `dir` (the person only) a folder. `tool_diameter` in meters (default 6 mm),
@@ -747,6 +767,13 @@ pub enum Command {
         #[serde(default)]
         clear_crop: bool,
     },
+    /// Move the model inside a viewport: orbit, then pan, then zoom. The frame and everything else on the page stay. One
+    /// undo step. An orbited plan, elevation or section becomes a 3D view (parallel, to the same scale).
+    ViewportLook {
+        id: Id,
+        #[serde(flatten)]
+        args: LookArgs,
+    },
     /// Delete things on sheets (viewports, dimensions, text, lines...) by id.
     SheetItemDelete { ids: Vec<Id> },
     /// A dimension on a sheet, attached to the model: two anchors make one, more make a chain. Each anchor is
@@ -1153,17 +1180,27 @@ pub enum Command {
     /// Match Photo: solve the camera from two red and two green lines drawn
     /// along a photo's edges (pixels, first line of each pair toward +axis)
     /// and the origin's spot; saves it as a view that keeps the photo.
+    /// `known`: a line of known length on a face that meets the origin sets the
+    /// scale, instead of `distance`. `measure`: lines to take the size of; each
+    /// is put in the model as a dimension, with guide points at its ends.
     MatchPhoto {
         name: String,
         width: f64,
         height: f64,
         red: [[f64; 4]; 2],
         green: [[f64; 4]; 2],
+        /// two lines along upright edges, for a more exact camera
+        #[serde(default)]
+        blue: Option<[[f64; 4]; 2]>,
         origin: [f64; 2],
         #[serde(default = "photo_distance")]
         distance: f64,
         #[serde(default)]
         photo: Option<String>,
+        #[serde(default)]
+        known: Option<KnownSize>,
+        #[serde(default)]
+        measure: Vec<PhotoLine>,
     },
     /// Dynamic Component attributes on a placement (or defaults on a
     /// component, by its component id). An empty value removes one.
@@ -1177,6 +1214,45 @@ pub enum Command {
         #[serde(default = "cloud_budget")]
         max_points: usize,
     },
+    /// A scan of a thing (a textured mesh, .obj) made into something to edit: squared up and stood on the ground, then
+    /// `clean` flat faces that follow it (a group) and / or its `points` (a cloud to trace). `up`: which way of the file's is up;
+    /// `turn`: quarter turns about the upright; `size`: one real length, along the width (x), depth (y) or height (z); `detail`: the
+    /// smallest step kept, as a share of its largest side. Without a `path`: the scan `photo_scan` made. Replies {size, covers (how much of
+    /// the scan the faces follow, 0 to 1), group, faces, cloud, points}.
+    ImportScan {
+        #[serde(default)]
+        path: Option<String>,
+        #[serde(default = "y_up")]
+        up: String,
+        #[serde(default)]
+        turn: u8,
+        #[serde(default)]
+        size: Option<ScanSize>,
+        #[serde(default = "yes")]
+        clean: bool,
+        #[serde(default = "yes")]
+        points: bool,
+        #[serde(default = "scan_detail")]
+        detail: f64,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// Whether this computer can make photos into a scan: {can, missing: "system" | "helper" | "mac"}, and with a `folder`
+    /// how many `photos` are in it.
+    PhotoScanInfo {
+        #[serde(default)]
+        folder: Option<String>,
+    },
+    /// Make the photos in a folder (taken all the way round a thing) into a scan, on this computer. `detail`: preview,
+    /// reduced (default) or medium. `photo_scan_status` follows it; `import_scan` brings it in. The person's own command.
+    PhotoScan {
+        folder: String,
+        #[serde(default)]
+        detail: Option<String>,
+    },
+    /// How the scan is going: {running, progress (0 to 1), seconds, photos, skipped}, then {scan: true} or {error}.
+    PhotoScanStatus,
+    PhotoScanStop,
     /// A cloud's points for showing: base64 little-endian f32 x, y, z and
     /// u8 r, g, b (empty when uncolored), at most `max` points.
     CloudData {
@@ -1599,6 +1675,9 @@ pub enum Command {
         end: Option<usize>,
         #[serde(default)]
         fps: Option<f64>,
+        /// stay with one camera (the options') even when the camera has keys
+        #[serde(default)]
+        fixed_camera: bool,
         #[serde(flatten)]
         opts: RenderOpts,
     },
@@ -1638,6 +1717,9 @@ pub enum Command {
         /// changing the camera, size, light or model starts over
         #[serde(default)]
         progressive: bool,
+        /// progressive: false when more passes follow, so the grain is only taken out of this one if that is worth the wait
+        #[serde(default = "yes")]
+        last_pass: bool,
         #[serde(default = "pt_sun")]
         sun_strength: f32,
         #[serde(default = "yes")]
@@ -1749,7 +1831,21 @@ pub enum Command {
     /// everything as it is now (Set Key). Values are changes on top of the model; the model itself isn't moved.
     /// `interp` (linear, stepped, auto, flat) and `ease` (none, in, out, in_out) shape the curve leaving the key.
     AnimKey {
+        #[serde(default)]
         ids: Vec<Id>,
+        /// key the camera (the id 0): where it stands (`eye`), what it looks at (`target`) and its `fov`, degrees. What
+        /// is left out is keyed as the animation has it at that time
+        #[serde(default)]
+        camera: bool,
+        /// the camera where this saved view (scene) has it
+        #[serde(default)]
+        view: Option<String>,
+        #[serde(default)]
+        eye: Option<[f64; 3]>,
+        #[serde(default)]
+        target: Option<[f64; 3]>,
+        #[serde(default)]
+        fov: Option<f64>,
         #[serde(default)]
         time: Option<f64>,
         #[serde(default)]
@@ -1778,6 +1874,9 @@ pub enum Command {
         ids: Option<Vec<Id>>,
         #[serde(default)]
         all: bool,
+        /// the camera's keys (the id 0)
+        #[serde(default)]
+        camera: bool,
         #[serde(default)]
         channels: Option<Vec<String>>,
         #[serde(default)]
@@ -1818,18 +1917,21 @@ pub enum Command {
         samples: usize,
     },
     /// Render the animation to `path` (.gif or .mp4, the latter needs ffmpeg): every frame of the range at `fps`
-    /// (default the animation's), the model posed at its time. Render options apply (camera, width, height...). The
+    /// (default the animation's), the model posed at its time, seen through the keyed camera if there is one. Render options apply (camera, width, height...). The
     /// person's alone, like `animate`.
     AnimExport {
         path: String,
         #[serde(default)]
         fps: Option<f64>,
+        /// stay with one camera (the options') even when the camera has keys
+        #[serde(default)]
+        fixed_camera: bool,
         #[serde(flatten)]
         opts: RenderOpts,
     },
     /// Render the animation as a video, in the background (#412): each frame of `start`..`end` (numbered from the start of the
     /// animation's range; default all of it) at `fps` (default the animation's), the model posed at its time, drawn with the
-    /// photoreal path tracer from one camera, joined by ffmpeg into an H.264 .mp4 at `path`. `anim_render_status` follows
+    /// photoreal path tracer through the keyed camera (one camera when it has no keys), joined by ffmpeg into an H.264 .mp4 at `path`. `anim_render_status` follows
     /// it. The look options are `photoreal`'s. Never touches the model. The person's alone (it writes a file and starts
     /// ffmpeg).
     AnimRender {
@@ -1870,6 +1972,9 @@ pub enum Command {
         ground_color: Option<String>,
         #[serde(default)]
         warmth: f32,
+        /// stay with one camera (the options') even when the camera has keys
+        #[serde(default)]
+        fixed_camera: bool,
         #[serde(flatten)]
         opts: RenderOpts,
     },
@@ -2702,6 +2807,36 @@ pub struct ViewportArgs {
     pub tags: Option<std::collections::BTreeMap<String, crate::drafting::TagOverride>>,
 }
 
+/// What `viewport_look` does.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct LookArgs {
+    /// degrees: the viewer's way around the model (counter-clockwise from above), and up
+    pub orbit: Option<[f64; 2]>,
+    /// how far the picture moves on the paper, mm: right, down. A view to scale keeps its scale
+    pub pan_mm: Option<[f64; 2]>,
+    /// a factor: 2 shows things twice as big. A view to scale gets a new scale
+    pub zoom: Option<f64>,
+    /// the point on the sheet a zoom keeps in place (default: the middle of the viewport)
+    pub at_mm: Option<[f64; 2]>,
+    /// start from this look (the reply's `look`) instead of the saved one
+    pub from: Option<Look>,
+    /// back to the view it had before it was first moved
+    pub reset: bool,
+    /// change nothing; answer with the drawing it would have (as `sheet_ir`, this viewport only) and its `look`
+    pub preview: bool,
+    /// preview: how fine a perspective picture is, 0.5 to 6 pixels per paper mm (default 6, as printed)
+    pub px_per_mm: Option<f64>,
+}
+
+/// What a viewport shows of the model, in full.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Look {
+    pub view: crate::drafting::ViewKind,
+    pub anchor: [f64; 3],
+    pub scale: f64,
+}
+
 /// One entry of `export_sheets`' `pages`: a saved sheet's id, or a page description.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
@@ -2854,6 +2989,10 @@ fn one() -> f64 {
     1.0
 }
 
+fn scan_detail() -> f64 {
+    0.02
+}
+
 fn y_up() -> String {
     "y".into()
 }
@@ -2972,4 +3111,53 @@ pub struct PlaceSpot {
     pub rotate: f64,
     #[serde(default = "one_f")]
     pub scale: f64,
+}
+
+/// A line on a photo, and the face it lies on: `front` (red and blue), `side` (green and blue) or `flat` (red and green).
+#[derive(Clone, Debug, Deserialize)]
+pub struct PhotoLine {
+    pub line: [f64; 4],
+    #[serde(default)]
+    pub face: PhotoFace,
+}
+
+/// One real length of a scanned thing.
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct ScanSize {
+    #[serde(deserialize_with = "axis_xyz")]
+    pub along: u8,
+    pub length: f64,
+}
+
+fn axis_xyz<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<u8, D::Error> {
+    let s = String::deserialize(d)?;
+    "xyz".find(s.as_str()).filter(|_| s.len() == 1).map(|i| i as u8).ok_or_else(|| serde::de::Error::custom("along must be x (width), y (depth) or z (height)"))
+}
+
+/// A line on a photo whose real length is known, in metres.
+#[derive(Clone, Debug, Deserialize)]
+pub struct KnownSize {
+    pub line: [f64; 4],
+    #[serde(default)]
+    pub face: PhotoFace,
+    pub length: f64,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PhotoFace {
+    #[default]
+    Front,
+    Side,
+    Flat,
+}
+
+impl From<PhotoFace> for viewmath::photo::Face {
+    fn from(f: PhotoFace) -> Self {
+        match f {
+            PhotoFace::Front => Self::Front,
+            PhotoFace::Side => Self::Side,
+            PhotoFace::Flat => Self::Flat,
+        }
+    }
 }

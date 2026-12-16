@@ -146,7 +146,7 @@ fn drawing_stops_at_the_depth_limit_instead_of_overflowing() {
     let mut inner = sketchcraft::model::Model::default();
     let iid = 6;
     inner.instances.insert(iid, sketchcraft::model::Instance { parent: None, def: id, name: "me".into(), transform: glam::DMat4::IDENTITY, tag: None, hidden: false, attrs: Default::default() });
-    m.definitions.insert(id, sketchcraft::model::Definition { name: "loop".into(), model: std::sync::Arc::new(inner), attrs: Default::default(), source: None, cuts: false, face_me: false });
+    m.definitions.insert(id, sketchcraft::model::Definition { name: "loop".into(), model: std::sync::Arc::new(inner), attrs: Default::default(), source: None, cuts: false, face_me: false, cut: None });
     let at = 7;
     m.instances.insert(at, sketchcraft::model::Instance { parent: None, def: id, name: "p".into(), transform: glam::DMat4::IDENTITY, tag: None, hidden: false, attrs: Default::default() });
     assert!(m.expanded_count().is_err());

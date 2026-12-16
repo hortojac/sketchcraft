@@ -24,6 +24,7 @@ const SUITES = [
   ['gestures-and-escape', 'tools/ui-tests/gestures-and-escape.mjs', 240],
   ['right-click', 'tools/ui-tests/right-click.mjs', 240],
   ['overlay-layout', 'tools/ui-tests/overlay-layout.mjs', 300],
+  ['editing-button', 'tools/ui-tests/editing-button.mjs', 420],
   ['side-tabs', 'tools/ui-tests/side-tabs.mjs', 300],
   ['classic-tray', 'tools/ui-tests/classic-tray.mjs', 300],
   ['outliner', 'tools/ui-tests/outliner.mjs', 300],
@@ -33,6 +34,8 @@ const SUITES = [
   ['cut-priority', 'tools/ui-tests/cut-priority.mjs', 300],
   ['layout-workspace', 'tools/ui-tests/layout-workspace.mjs', 300],
   ['sheet-editor', 'tools/ui-tests/sheet-editor.mjs', 420],
+  ['dockable', 'tools/ui-tests/dockable.mjs', 300],
+  ['viewport-look', 'tools/ui-tests/viewport-look.mjs', 240],
   ['sheet-tables', 'tools/ui-tests/sheet-tables.mjs', 300],
   ['subdivide', 'tools/ui-tests/subdivide.mjs', 300],
   ['wall-pull', 'tools/ui-tests/wall-pull.mjs', 300],
@@ -83,6 +86,9 @@ const SUITES = [
   ['strip-steady', 'tools/ui-tests/strip-steady.mjs', 120],
   ['copy-along-path', 'tools/ui-tests/copy-along-path.mjs', 300],
   ['animation', 'tools/ui-tests/animation.mjs', 300],
+  ['photo-scan', 'tools/ui-tests/photo-scan.mjs', 300],
+  ['photo-measure', 'tools/ui-tests/photo-measure.mjs', 300],
+  ['camera-keys', 'tools/ui-tests/camera-keys.mjs', 300],
   ['render-video', 'tools/ui-tests/render-video.mjs', 420],
   ['channel-box', 'tools/ui-tests/channel-box.mjs', 300],
   ['zoom-and-tags', 'tools/ui-tests/zoom-and-tags.mjs', 300],
@@ -104,10 +110,14 @@ const SUITES = [
   ['feel-drafter', 'tools/ui-tests/feel-drafter.mjs', 300],
   ['feel-sheeter', 'tools/ui-tests/feel-sheeter.mjs', 300],
   ['feel-small-lengths', 'tools/ui-tests/feel-small-lengths.mjs', 300],
+  ['select-scale-move', 'tools/ui-tests/select-scale-move.mjs', 240],
+  ['render-clean', 'tools/ui-tests/render-clean.mjs', 240],
+  ['guide-snap-delete', 'tools/ui-tests/guide-snap-delete.mjs', 240],
   ['move-corner-hover', 'tools/ui-tests/move-corner-hover.mjs', 240],
   ['android-keyboard', 'tools/ui-tests/android-keyboard.mjs', 300],
   ['plugin-sandbox', 'tools/security-tests/plugin-sandbox.mjs', 240],
   ['ruby', 'tools/ruby-tests/run.mjs', 300],
+  ['ruby-tools', 'tools/ui-tests/ruby-tools.mjs', 300],
   ['visual', 'tools/ui-tests/visual.mjs', 600],
 ];
 const args = process.argv.slice(2);
@@ -161,8 +171,9 @@ const env = {
   HOME: path.join(scratch, 'home'),
   XDG_CACHE_HOME: path.join(scratch, 'cache'),
   SKETCHCRAFT_DOC: path.join(scratch, 'live.sketchcraft'),
+  SKETCHCRAFT_PHOTOSCAN: path.join(ROOT, 'tools/photoscan/pretend.mjs'), // photos into a scan, without a Mac or the minutes it takes
   // the downloads' plugin.json "requires" the coming release (Play mode's game needs 0.3.18); the source tree's version moves at the release
-  SKETCHCRAFT_APP_VERSION: process.env.SKETCHCRAFT_APP_VERSION ?? '0.3.18',
+  SKETCHCRAFT_APP_VERSION: process.env.SKETCHCRAFT_APP_VERSION ?? '0.3.20',
   // a folder standing in for trysketchcraft.com/warehouse/ (never the network)
   SKETCHCRAFT_WAREHOUSE: process.env.SKETCHCRAFT_WAREHOUSE ?? path.join(ROOT, 'tools/ui-tests/fixtures/warehouse'),
   SKETCHCRAFT_DEV_PORT: devPort,

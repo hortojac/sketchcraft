@@ -43,7 +43,7 @@ function Field({ label, value, onCommit, hint, multiline, placeholder }: { label
 
 const SCALES = ["1:1", "1:5", "1:10", "1:20", "1:25", "1:50", "1:100", "1:200", "1:500", "1/4\"=1'-0\"", "1/8\"=1'-0\"", "3/16\"=1'-0\"", "1/2\"=1'-0\""];
 
-function ViewportInspector({ v, scene, run, onDone }: { v: ViewportItem; scene: Scene; run: Run; onDone: () => void }) {
+function ViewportInspector({ v, scene, run, onDone, goInside }: { v: ViewportItem; scene: Scene; run: Run; onDone: () => void; goInside?: (id: number) => void }) {
   const { t: tr } = useLocale();
   const [pct, setPct] = useState(percentOf(v));
   const [scaleErr, setScaleErr] = useState("");
@@ -76,6 +76,17 @@ function ViewportInspector({ v, scene, run, onDone }: { v: ViewportItem; scene: 
             </option>
           ))}
         </select>
+        <span />
+        <span className="row gap view-moves">
+          <button className="btn small" title={tr("paper.insp.adjustTip")} onClick={() => goInside?.(v.id)}>
+            {tr("paper.insp.adjust")}
+          </button>
+          {v.home && (
+            <button className="btn small ghost" title={tr("paper.insp.resetTip")} onClick={() => void run({ cmd: "viewport_look", id: v.id, reset: true })}>
+              {tr("paper.insp.reset").replace("{name}", () => viewName({ ...v, view: v.home!.view, home: undefined }, tr))}
+            </button>
+          )}
+        </span>
         <span>{tr("paper.insp.scale")}</span>
         <span className="scale-field">
           <input
@@ -372,7 +383,7 @@ function PageInspector({ s, scene, run }: { s: SheetInfo; scene: Scene; run: Run
   );
 }
 
-export function LayoutInspector({ page, viewport, item, scene, run, setViewport, setItem }: { page: SheetInfo | undefined; viewport: number | null; item?: number | null; scene: Scene; run: Run; setViewport: (id: number | null) => void; setItem?: (id: number | null) => void }) {
+export function LayoutInspector({ page, viewport, item, scene, run, setViewport, setItem, goInside }: { page: SheetInfo | undefined; viewport: number | null; item?: number | null; scene: Scene; run: Run; setViewport: (id: number | null) => void; setItem?: (id: number | null) => void; goInside?: (viewport: number) => void }) {
   const { t: tr } = useLocale();
   if (!page)
     return (
@@ -385,7 +396,7 @@ export function LayoutInspector({ page, viewport, item, scene, run, setViewport,
   if (!v && it) return <ItemInspector key={it.id} it={it} run={run} onDone={() => setItem?.(null)} />;
   return (
     <>
-      {v ? <ViewportInspector key={v.id} v={v} scene={scene} run={run} onDone={() => setViewport(null)} /> : <PageInspector s={page} scene={scene} run={run} />}
+      {v ? <ViewportInspector key={v.id} v={v} scene={scene} run={run} onDone={() => setViewport(null)} goInside={goInside} /> : <PageInspector s={page} scene={scene} run={run} />}
       <details className="section model-paint layout-lines">
         <summary className="section-title">{tr("paper.insp.lineStyles")}</summary>
         <p className="hint-text">{tr("paper.insp.lineStylesHint")}</p>

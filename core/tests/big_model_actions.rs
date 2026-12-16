@@ -154,3 +154,24 @@ fn a_waiting_big_model_change_is_written_when_the_document_goes_away() {
     assert_eq!(faces_in_file(&doc), n + 2, "dropping the document writes the waiting change");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// #732: deleting or clearing a guide changes no id and no count of the model's geometry, but the viewport must draw it
+/// gone: that scene is never taken for the same drawing, and it carries the guides left.
+#[test]
+fn deleting_or_clearing_a_guide_is_a_change_of_the_drawing() {
+    let (mut live, _, _) = with_groups();
+    let a = run(&mut live, json!({"cmd": "guide", "point": [3, 0, 0], "direction": [0, 1, 0]}))["guide"].as_u64().unwrap();
+    run(&mut live, json!({"cmd": "guide", "point": [0, 4, 0], "direction": [1, 0, 0]}));
+    let seq = head(&live.scene_binary_since(None))["srev"].as_u64().unwrap();
+
+    run(&mut live, json!({"cmd": "delete", "ids": [a]}));
+    let s = head(&live.scene_binary_since(Some(seq)));
+    assert!(s.get("same").is_none(), "a guide gone is a change of the drawing");
+    assert_eq!(s["guides"].as_array().unwrap().len(), 1);
+    let seq = s["srev"].as_u64().unwrap();
+
+    run(&mut live, json!({"cmd": "clear_guides"}));
+    let s = head(&live.scene_binary_since(Some(seq)));
+    assert!(s.get("same").is_none(), "so is clearing them all");
+    assert!(s["guides"].as_array().unwrap().is_empty());
+}

@@ -4,7 +4,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import vm, { type Context } from "node:vm";
+import { withStandIns } from "../../src/rubylibs";
 import { RUBY_SHIMS } from "../../src/rubyshims";
+import { fullRuby, plainRuby, RUBY_COMPILER, RUBY_DRIVER } from "../../src/rubydriver";
 
 const root = path.resolve(__dirname, "../..");
 const read = (p: string) => fs.readFileSync(path.join(root, p), "utf8");
@@ -15,7 +17,7 @@ function compiler(): Context {
   const ctx = vm.createContext({ console });
   vm.runInContext(read("public/ruby/opal.js"), ctx);
   vm.runInContext(read("public/ruby/opal-compiler.js"), ctx);
-  vm.runInContext(`Opal.require("corelib/string/unpack"); Opal.require("opal/compiler");`, ctx);
+  vm.runInContext(RUBY_COMPILER, ctx);
   compilerCtx = ctx;
   return ctx;
 }
@@ -26,9 +28,9 @@ export function compile(name: string, src: string): string {
   const hit = compiled.get(key);
   if (hit) return hit;
   const ctx = compiler();
-  ctx.__src = src;
+  ctx.__src = plainRuby(src);
   ctx.__name = name;
-  const js = vm.runInContext(`Opal.Opal.Compiler.$new(__src, Opal.hash({ file: __name, requirable: true })).$compile()`, ctx) as string;
+  const js = fullRuby(vm.runInContext(`Opal.Opal.Compiler.$new(__src, Opal.hash({ file: __name, requirable: true })).$compile()`, ctx) as string);
   compiled.set(key, js);
   return js;
 }
@@ -42,15 +44,23 @@ export interface Ran {
   status: string | null;
   error?: string;
   need?: unknown;
+  tool?: boolean;
+  draw?: { from: number[]; to: number[]; color?: string }[];
+  vcb?: string | null;
+  attrs?: string;
+  defaults?: string;
 }
 
 export interface RunOpts {
   /** the menu item to run (its label); without one the extension is only loaded */
   item?: string;
-  events?: Record<string, unknown>[];
+  events?: object[];
   model?: unknown;
   selection?: unknown[];
-  answers?: string[][];
+  answers?: (string[] | null)[];
+  saved?: { attrs?: string; defaults?: string };
+  runId?: string;
+  applied?: number;
   /** the extension's files, by name (with or without .rb) */
   files: Record<string, string>;
   /** which of them are required at load, in order (default: all) */
@@ -58,48 +68,30 @@ export interface RunOpts {
 }
 
 export function runRuby(o: RunOpts): Ran {
+  return openRuby(o, false).first;
+}
+
+/** The sandbox kept open, as ruby.ts's openRuby: send it events one message at a time. */
+export function openRuby(o: RunOpts, live = true): { first: Ran; send: (msg: unknown) => Ran } {
   const ctx = vm.createContext({ console });
   vm.runInContext(read("public/ruby/opal.js"), ctx);
   const mods = [
     compile("sketchup_api", read("src/ruby/sketchup.rb")),
     compile("sketchup_tools", read("src/ruby/sketchup_tools.rb")),
-    ...Object.entries(o.files).map(([n, s]) => compile(n.replace(/\.rb$/i, ""), s)),
+    compile("sketchup_model", read("src/ruby/sketchup_model.rb")),
+    ...Object.entries(withStandIns(o.files)).map(([n, s]) => compile(n.replace(/\.rb$/i, ""), s)),
   ];
-  for (const js of mods) vm.runInContext(js, ctx);
-  // the same name shims as ruby.ts
+  // strict, as in the app's sandbox
+  for (const js of mods) vm.runInContext(`"use strict";\n${js}`, ctx);
   vm.runInContext(RUBY_SHIMS, ctx);
+  vm.runInContext(RUBY_DRIVER, ctx);
+  vm.runInContext(`globalThis.__debug = ${!!process.env.RUBY_DEBUG}`, ctx);
+  // values go in and out as text: those made inside the vm have its own prototypes
+  const send = (msg: unknown): Ran => {
+    ctx.__in = JSON.stringify(msg);
+    return JSON.parse(vm.runInContext("JSON.stringify(globalThis.__ruby(JSON.parse(__in)))", ctx) as string) as Ran;
+  };
   const entries = (o.entry ?? Object.keys(o.files)).map((e) => e.replace(/\.rb$/i, ""));
-  ctx.process_debug = !!process.env.RUBY_DEBUG; ctx.__dj = JSON.stringify({ entries, item: o.item ?? null, answers: o.answers ?? [], selection: o.selection ?? [], model: o.model ?? null, events: o.events ?? [] });
-  const out = vm.runInContext(
-    `(function () {
-  const d = JSON.parse(__dj);
-  globalThis.__runId = "t"; globalThis.__debug = !!process_debug;
-  globalThis.__journal = []; globalThis.__menu = []; globalThis.__out = []; globalThis.__toasts = [];
-  globalThis.__answers = d.answers; globalThis.__askCount = 0; globalThis.__need = null;
-  globalThis.__selection = d.selection; globalThis.__model = d.model; globalThis.__dialogs = []; globalThis.__status = null;
-  const reply = (extra) => Object.assign({ journal: globalThis.__journal, menu: globalThis.__menu, out: globalThis.__out.join(""), toasts: globalThis.__toasts, dialogs: globalThis.__dialogs, status: globalThis.__status }, extra);
-  const msg = (err) => { const m = err.$message ? err.$message() : err.message; const cls = err.$class ? err.$class().$name() : ""; return (cls && cls !== "RuntimeError" ? cls + ": " : "") + String(m || err); };
-  try {
-    Opal.require("sketchup_api"); Opal.require("sketchup_tools");
-    for (const name of d.entries) Opal.require(name);
-    if (d.item != null) {
-      const items = Opal.UI.$items();
-      const it = items.find((x) => x[0] === d.item);
-      if (!it) return reply({ error: "no menu item " + d.item + " (has " + items.map((x) => x[0]).join(", ") + ")" });
-      it[1].$call();
-      Opal.SC.$dispatch(d.events);
-      Opal.SC.$end_tool();
-      Opal.SC.$report();
-      Opal.SC.$finish();
-    }
-    return reply({});
-  } catch (err) {
-    if (globalThis.__need) return reply({ need: globalThis.__need, journal: [] });
-    return reply({ error: msg(err) + (globalThis.__debug ? " " + err.stack : ""), journal: [] });
-  }
-})()`,
-    ctx,
-  ) as Ran;
-  // values made inside the vm have its own prototypes: copy them out
-  return JSON.parse(JSON.stringify(out)) as Ran;
+  const first = send({ runId: o.runId ?? "t", entries, live, item: o.item ?? null, answers: o.answers ?? [], selection: o.selection ?? [], model: o.model ?? null, events: o.events ?? [], applied: o.applied ?? 0, saved: o.saved ?? {} });
+  return { first, send };
 }

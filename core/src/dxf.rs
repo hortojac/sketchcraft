@@ -1939,13 +1939,8 @@ fn wallish(name: &str) -> bool {
 
 /// Walls from a plan: the flat, thin faces of a drawing (bands between the two
 /// lines of a wall, `max_thickness` across at most) pulled up `height`. Looks
-/// in the group's wall layers when it has any, else in the whole group.
-pub fn raise_walls(m: &mut Model, group: Id, height: f64, max_thickness: f64) -> Result<Raised> {
-    raise_walls_with(m, group, height, max_thickness, 0.9, 2.1)
-}
-
-/// `raise_walls`, with the window sill and head heights (windows found on
-/// the plan get a wall below the sill and above the head, open between).
+/// in the group's wall layers when it has any, else in the whole group. Windows
+/// found on the plan get a wall below the `sill` and above the `head`, open between.
 pub fn raise_walls_with(m: &mut Model, group: Id, height: f64, max_thickness: f64, sill: f64, head: f64) -> Result<Raised> {
     if !m.groups.contains_key(&group) {
         anyhow::bail!("no group {group}");

@@ -4,12 +4,17 @@
 //
 // Mouse: click a viewport to pick it (the inspector shows it), click the paper to pick the page; drag to pan (or
 // middle-drag, or hold Space); scroll to zoom at the cursor (pinch on a trackpad; two-finger scroll pans).
+// Double-click a viewport (or Enter) to go inside it: the mouse then moves the model in it (look.tsx, #628).
 // Keys, with the paper focused: + and - zoom, 0 fits the page, arrows pan.
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { drawPage, IrCache, PAPER_FONT, type Ir } from "./draw";
+import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
+import { drawItems, drawPage, IrCache, PAPER_FONT, type Ir } from "./draw";
 import { scaleText, viewName, type ViewportItem } from "./pages";
 import { fit, hitRect, panBy, tilesFor, toPaper, toScreen, zoomAt, zoomPercent, zoomStepUp, type PaperCam } from "./view";
+import { LookBar, useLook } from "./look";
+import { firstTool, isPerspective, ORBIT_PER_PX, type LookTool } from "./lookmoves";
+import { buttonAction, loadPrefs, wheelGesture } from "../viewport/mouseprefs";
+import { newWheelMemory, wheelKind } from "../viewport/wheel";
 import { focusNext, useEditor, type EditorProps } from "./editor";
 import { useLocale } from "../locale";
 
@@ -20,6 +25,8 @@ const fitBeside = (w: number, h: number, bw: number, bh: number) => {
   const c = fit(w, h, Math.max(1, bw - TOOLS_W), bh);
   return { ...c, ox: c.ox + TOOLS_W };
 };
+/** how far under its frame a viewport's caption and scale bar reach (mm) */
+const CAPTION_MM = 10;
 const MAX_TILES = 40;
 /** most tiles drawn in one frame (the rest come on the next frames, so the view never stalls) */
 const TILES_PER_FRAME = 6;
@@ -33,13 +40,14 @@ interface Props {
   onPick: (viewport: number | null) => void;
   drawing: boolean;
   error: string;
+  goInside: MutableRefObject<((viewport: number) => void) | null>;
   /** names the sheet for screen readers */
   title: string;
   /** the sheet editor (#9): the page, its items, the tool and what it sends */
   edit: Omit<EditorProps, "cam" | "size" | "viewports" | "picked" | "onPick">;
 }
 
-export function PaperView({ ir, paper, viewports, picked, onPick, drawing, error, title, edit }: Props) {
+export function PaperView({ ir, paper, viewports, picked, onPick, drawing, error, goInside, title, edit }: Props) {
   const { t: tr } = useLocale();
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -91,6 +99,26 @@ export function PaperView({ ir, paper, viewports, picked, onPick, drawing, error
     tiles.current.clear();
     cache.current = new IrCache();
   }, [ir]);
+
+  const look = useLook({ page: edit.page.id, viewports, run: edit.run, scene: edit.scene, ir });
+  const { inside, picture, enter, leave } = look;
+  const insideId = inside?.id ?? null;
+  useEffect(() => {
+    goInside.current = (id) => {
+      const v = viewports.find((x) => x.id === id);
+      if (!v) return;
+      enter(v);
+      host.current?.focus({ preventScroll: true });
+    };
+    return () => {
+      goInside.current = null;
+    };
+  }, [goInside, viewports, enter]);
+
+  // a sheet tool picked while inside: out again, and on with the tool
+  useEffect(() => {
+    if (edit.tool !== "select") leave();
+  }, [edit.tool, leave]);
 
   // draw: the desk, the page's shadow, then the tiles of the page at this zoom step
   useEffect(() => {
@@ -159,6 +187,25 @@ export function PaperView({ ir, paper, viewports, picked, onPick, drawing, error
         const snap = (v: number) => Math.round(v * dpr) / dpr;
         g.drawImage(t, snap(ax), snap(ay), snap(bx) - snap(ax), snap(by) - snap(ay));
       }
+      // inside a viewport: the rest of the page fades back, and its drawing as it stands goes over the saved one
+      const paperColor = ir.bg ?? "#ffffff";
+      if (insideId != null) {
+        g.save();
+        g.globalAlpha = 0.6;
+        g.fillStyle = paperColor;
+        g.fillRect(x0, y0, pwPx, phPx);
+        g.restore();
+      }
+      if (picture) {
+        const [rx, ry, rw, rh] = picture.rect;
+        g.save();
+        g.translate(x0, y0);
+        g.scale(cam.k, cam.k);
+        g.fillStyle = paperColor;
+        g.fillRect(rx, ry, rw, rh + CAPTION_MM);
+        drawItems(g, picture.ir.items, picture.cache, cam.k);
+        g.restore();
+      }
       if (missing) frame.current = requestAnimationFrame(draw);
     };
     if (frame.current) cancelAnimationFrame(frame.current);
@@ -167,7 +214,7 @@ export function PaperView({ ir, paper, viewports, picked, onPick, drawing, error
       if (frame.current) cancelAnimationFrame(frame.current);
       frame.current = 0;
     };
-  }, [cam, ir, size, pw, ph, fontTick]);
+  }, [cam, ir, size, pw, ph, fontTick, picture, insideId]);
 
   // ---- pan and zoom -------------------------------------------------------------------------------------------------
   const drag = useRef<{ x: number; y: number; moved: boolean; button: number } | null>(null);
@@ -185,12 +232,74 @@ export function PaperView({ ir, paper, viewports, picked, onPick, drawing, error
   const zoomBy = (f: number, at?: [number, number]) => setCam((c) => (c ? zoomAt(c, at ?? [size.w / 2, size.h / 2], f) : c));
   const fitPage = () => size.w && setCam(fitBeside(pw, ph, size.w, size.h));
 
+  // ---- inside a viewport --------------------------------------------------------------------------------------------
+  const lookDrag = useRef<{ x: number; y: number; tool: LookTool; at: [number, number] } | null>(null);
+  const wheelMem = useRef(newWheelMemory());
+  const overInside = (s: [number, number]) => !!cam && !!inside && hitRect([inside.rect_mm], toPaper(cam, s)) === 0;
+  const prefs = () => loadPrefs((k) => localStorage.getItem(k));
+  /** a drag of dx, dy screen pixels with `tool` */
+  const lookBy = (tool: LookTool, dx: number, dy: number, at: [number, number]) => {
+    if (!cam) return;
+    if (tool === "orbit") look.move({ orbit: [-dx * ORBIT_PER_PX, dy * ORBIT_PER_PX] });
+    else if (tool === "pan") look.move({ pan_mm: [dx / cam.k, dy / cam.k] });
+    else look.move({ zoom: Math.exp(-dy * 0.01), at_mm: toPaper(cam, at) });
+  };
+  /** true when the press was for the model inside the viewport (or ended the visit) */
+  const lookDown = (e: React.PointerEvent): boolean => {
+    if (!inside || space) return false;
+    const at = local(e);
+    if (!overInside(at)) {
+      if (e.button !== 0) return false;
+      look.leave();
+      return true;
+    }
+    const action = e.button === 0 ? (e.shiftKey ? "pan" : look.tool) : buttonAction(prefs(), e.button === 1 ? 1 : 2, e.shiftKey);
+    if (action !== "none") lookDrag.current = { x: e.clientX, y: e.clientY, tool: action, at };
+    return true;
+  };
+  /** true when the wheel moved the model; the page's own zoom and pan take the rest */
+  const lookWheel = (e: WheelEvent, at: [number, number]): boolean => {
+    if (!cam || !overInside(at)) return false;
+    const p = prefs();
+    const g = wheelGesture(e, wheelKind(e, p.device, performance.now(), wheelMem.current), p);
+    if (!g) return true;
+    if (g.type === "zoom") {
+      // a view to scale keeps its scale unless you picked Zoom: the wheel zooms the page, as it does outside
+      if (!isPerspective(look.look?.view) && look.tool !== "zoom") return false;
+      look.move({ zoom: Math.exp(-g.amount), at_mm: toPaper(cam, at) });
+    } else if (g.type === "orbit" && (look.tool === "orbit" || firstTool(look.look?.view) === "orbit")) lookBy("orbit", g.dx, g.dy, at);
+    else look.move({ pan_mm: [-g.dx / cam.k, -g.dy / cam.k] });
+    return true;
+  };
+  const lookKey = (e: React.KeyboardEvent): boolean => {
+    if (!inside || !cam) return false;
+    const k = e.key;
+    if ((e.metaKey || e.ctrlKey) && k.toLowerCase() === "z" && !e.shiftKey && look.moved) {
+      look.revert();
+      return true;
+    }
+    if (e.metaKey || e.ctrlKey || e.altKey || k === " " || k === "0" || k === "Tab") return false;
+    // (a button of the bar takes its own Enter)
+    if (k === "Enter" && (e.target as Element).closest?.("button")) return false;
+    const pick = ({ o: "orbit", h: "pan", z: "zoom" } as Record<string, LookTool>)[k.toLowerCase()];
+    const dir = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, [number, number]>)[k];
+    if (k === "Escape" || k === "Enter") look.leave();
+    else if (pick) look.setTool(pick);
+    else if (k === "+" || k === "=") look.move({ zoom: 1.1 });
+    else if (k === "-" || k === "_") look.move({ zoom: 1 / 1.1 });
+    else if (dir && look.tool === "orbit" && !e.shiftKey) look.move({ orbit: [-dir[0] * 5, dir[1] * 5] });
+    else if (dir) look.move({ pan_mm: [dir[0] * 2, dir[1] * 2] });
+    // the sheet's tools wait until you are out
+    return true;
+  };
+
   useEffect(() => {
     const el = host.current;
     if (!el) return;
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
       const at = local(e);
+      if (lookWheel(e, at)) return;
       // a pinch (ctrl) or a mouse wheel's notch zooms; a trackpad's two-finger scroll pans
       const notch = e.deltaMode !== 0 || (e.deltaX === 0 && Math.abs(e.deltaY) >= 50 && Number.isInteger(e.deltaY));
       if (e.ctrlKey || notch) setCam((c) => (c ? zoomAt(c, at, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015))) : c));
@@ -201,8 +310,13 @@ export function PaperView({ ir, paper, viewports, picked, onPick, drawing, error
   });
 
   const selectTool = edit.tool === "select";
-  const cursor = panning ? "grabbing" : space ? "grab" : E.cursor ?? (hover != null ? "pointer" : "grab");
-  const hint = space ? tr("paper.view.pan") : !selectTool || E.busy ? E.hint : hover != null ? tr("paper.view.hoverVp") : E.hoverItem != null ? tr("paper.view.hoverItem") : tr("paper.view.hoverPaper");
+  const cursor = insideId != null && !space && !panning ? (look.tool === "zoom" ? "ns-resize" : "move") : panning ? "grabbing" : space ? "grab" : E.cursor ?? (hover != null ? "pointer" : "grab");
+  const lookHint = () => {
+    const what = tr(`paper.look.${look.tool}.hint`);
+    const end = isPerspective(look.look?.view) ? tr("paper.look.hintPersp") : look.tool === "zoom" ? "" : tr("paper.look.hintScale").replace("{scale}", () => scaleText(look.look?.scale ?? 1));
+    return [what, end, tr("paper.look.hintOut")].filter(Boolean).join(" · ");
+  };
+  const hint = space ? tr("paper.view.pan") : insideId != null ? lookHint() : !selectTool || E.busy ? E.hint : hover != null ? tr("paper.view.hoverVp") : E.hoverItem != null ? tr("paper.view.hoverItem") : tr("paper.view.hoverPaper");
 
   return (
     <div
@@ -216,6 +330,10 @@ export function PaperView({ ir, paper, viewports, picked, onPick, drawing, error
       onPointerDown={(e) => {
         host.current?.focus({ preventScroll: true });
         (e.target as Element).setPointerCapture?.(e.pointerId);
+        if (lookDown(e)) {
+          e.preventDefault();
+          return;
+        }
         // the editor's tools first (a left press, not panning with Space)
         if (!space && E.down(e, local(e))) {
           // the paper keeps the keys (Enter, Escape, arrows), not the frame or item that was clicked
@@ -225,8 +343,24 @@ export function PaperView({ ir, paper, viewports, picked, onPick, drawing, error
         drag.current = { ...{ x: e.clientX, y: e.clientY }, moved: false, button: e.button };
         if (e.button === 1 || space) setPanning(true);
       }}
-      onDoubleClick={(e) => E.dbl(e, local(e))}
+      onDoubleClick={(e) => {
+        if (insideId != null || E.dbl(e, local(e)) || !selectTool) return;
+        const v = viewports.find((x) => x.id === vpAt(local(e)));
+        if (v) {
+          onPick(v.id);
+          look.enter(v);
+        }
+      }}
+      onContextMenu={(e) => insideId != null && e.preventDefault()}
       onPointerMove={(e) => {
+        const ld = lookDrag.current;
+        if (ld) {
+          lookBy(ld.tool, e.clientX - ld.x, e.clientY - ld.y, ld.at);
+          ld.x = e.clientX;
+          ld.y = e.clientY;
+          return;
+        }
+        if (insideId != null && !drag.current) return;
         const d = drag.current;
         if (!d && !space && E.move(e, local(e))) {
           setHover(selectTool ? vpAt(local(e)) : null);
@@ -248,7 +382,15 @@ export function PaperView({ ir, paper, viewports, picked, onPick, drawing, error
         }
         setHover(vpAt(local(e)));
       }}
+      onPointerCancel={() => {
+        lookDrag.current = null;
+      }}
       onPointerUp={(e) => {
+        if (lookDrag.current) {
+          lookDrag.current = null;
+          return;
+        }
+        if (insideId != null && !drag.current) return;
         if (!drag.current && E.up(e, local(e))) return;
         const d = drag.current;
         drag.current = null;
@@ -260,7 +402,12 @@ export function PaperView({ ir, paper, viewports, picked, onPick, drawing, error
         const step = 60;
         const k = e.key;
         let used = true;
-        if (k !== " " && E.key(e)) {
+        if (lookKey(e)) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+        if (k !== " " && insideId == null && E.key(e)) {
           e.preventDefault();
           e.stopPropagation();
           return;
@@ -272,6 +419,7 @@ export function PaperView({ ir, paper, viewports, picked, onPick, drawing, error
         else if (k === "ArrowRight") setCam((c) => (c ? panBy(c, -step, 0) : c));
         else if (k === "ArrowUp") setCam((c) => (c ? panBy(c, 0, step) : c));
         else if (k === "ArrowDown") setCam((c) => (c ? panBy(c, 0, -step) : c));
+        else if (k === "Enter" && picked != null && selectTool && insideId == null) goInside.current?.(picked);
         else if (k === " ") setSpace(true);
         else if (k === "Escape" && picked != null) onPick(null);
         else used = false;
@@ -295,7 +443,7 @@ export function PaperView({ ir, paper, viewports, picked, onPick, drawing, error
             const on = v.id === picked;
             const name = `${v.label || viewName(v, tr)}, ${scaleText(v.scale)}${(v.opacity ?? 1) < 1 ? tr("paper.view.opacityNote").replace("{pct}", () => String(String(Math.round((v.opacity ?? 1) * 100)))) : ""}`;
             return (
-              <g key={v.id} className={`vp ${on ? "on" : ""} ${hover === v.id ? "hover" : ""}`} data-viewport={v.id}>
+              <g key={v.id} className={`vp ${on ? "on" : ""} ${hover === v.id ? "hover" : ""} ${insideId === v.id ? "inside" : ""}`} data-viewport={v.id}>
                 <rect
                   className="vp-frame"
                   x={x}
@@ -313,7 +461,8 @@ export function PaperView({ ir, paper, viewports, picked, onPick, drawing, error
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
                       e.stopPropagation();
-                      onPick(on ? null : v.id);
+                      if (on && e.key === "Enter" && selectTool) goInside.current?.(v.id);
+                      else onPick(on ? null : v.id);
                     } else if (!on && e.key.startsWith("Arrow")) {
                       e.preventDefault();
                       e.stopPropagation();
@@ -335,7 +484,7 @@ export function PaperView({ ir, paper, viewports, picked, onPick, drawing, error
                     [x, y + h],
                     [x, y + h / 2],
                   ].map(([hx, hy], i) => <rect key={i} className="vp-handle" x={hx - 4} y={hy - 4} width={8} height={8} aria-hidden="true" />)}
-                {on && (
+                {on && insideId !== v.id && (
                   <text className="vp-tag" x={x + 6} y={Math.max(14, y - 6)} aria-hidden="true">
                     {name}
                   </text>
@@ -343,10 +492,11 @@ export function PaperView({ ir, paper, viewports, picked, onPick, drawing, error
               </g>
             );
           })}
-          {E.overlay}
+          {insideId == null && E.overlay}
         </svg>
       )}
-      {E.html}
+      {insideId == null && E.html}
+      {cam && inside && <LookBar L={look} at={toScreen(cam, [inside.rect_mm[0], inside.rect_mm[1]])} />}
       <div className="paper-bar" role="toolbar" aria-label={tr("paper.view.barAria")} onPointerDown={(e) => e.stopPropagation()}>
         <button title={tr("paper.view.zoomOut.tip")} aria-label={tr("paper.view.zoomOut")} onClick={() => zoomBy(0.8)}>
           −
@@ -364,9 +514,9 @@ export function PaperView({ ir, paper, viewports, picked, onPick, drawing, error
           {hint}
         </span>
       </div>
-      {(drawing || error || ir?.truncated) && (
-        <div className={`paper-status ${error ? "bad" : ""}`} role="status">
-          {error ? error : drawing && !ir ? tr("paper.view.drawing") : drawing ? tr("paper.view.updating") : tr("paper.view.truncated")}
+      {(drawing || error || look.error || ir?.truncated) && (
+        <div className={`paper-status ${error || look.error ? "bad" : ""}`} role="status">
+          {error || look.error ? error || look.error : drawing && !ir ? tr("paper.view.drawing") : drawing ? tr("paper.view.updating") : tr("paper.view.truncated")}
         </div>
       )}
     </div>

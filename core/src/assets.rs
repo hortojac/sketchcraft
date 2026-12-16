@@ -139,6 +139,6 @@ pub fn definition(m: &mut Model, key: &str) -> Result<Id> {
         None => build(asset)?,
     };
     let id = m.new_id();
-    m.definitions.insert(id, Definition { name: asset.name.to_string(), model: std::sync::Arc::new(model), attrs: Default::default(), source: Some(src), cuts, face_me: asset.face_me });
+    m.definitions.insert(id, Definition { name: asset.name.to_string(), model: std::sync::Arc::new(model), attrs: Default::default(), source: Some(src), cuts, face_me: asset.face_me, cut: None });
     Ok(id)
 }

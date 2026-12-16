@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { guide } from "../src/guide";
 import { translate } from "../src/locale";
 import { TOOL_INFO } from "../src/workspace";
-import { areaText, dragLabel, fillRects, gridStep, inPoly, insideOf, labelPoint, modeLabel, rectBetween, roomLabel, roomMode, roomModeKey, snapGrid, type Pt } from "../src/viewport/rooms";
+import { areaText, dragLabel, fillRects, gridStep, modeLabel, roomLabel, roomMode, roomModeKey, snapGrid, type Pt } from "../src/viewport/rooms";
 
 it("snaps to 0.1 m in metric and 6 in in feet and inches", () => {
   expect(gridStep("m")).toBe(0.1);
@@ -20,16 +20,6 @@ it("reports areas in the document's units", () => {
   expect(areaText(120, "m")).toBe("120 m²");
   expect(areaText(10.0, "ft")).toBe("108 ft²");
   expect(areaText(30, "ft")).toBe("323 ft²");
-});
-
-it("works out the inside of a room from its wall centre lines", () => {
-  const r = rectBetween([4, 3], [0, 0]);
-  expect(r).toEqual([0, 0, 4, 3]);
-  const i = insideOf(r, 0.2);
-  expect(i.width).toBeCloseTo(3.8, 9);
-  expect(i.depth).toBeCloseTo(2.8, 9);
-  expect(i.area).toBeCloseTo(10.64, 9);
-  expect(insideOf([0, 0, 0.1, 5], 0.2).area).toBe(0);
 });
 
 it("labels a room by name and area, and a drag by size and area", () => {
@@ -62,16 +52,6 @@ it("has a toolbar entry with a tooltip in both languages", () => {
 const L: Pt[] = [[0, 0], [4, 0], [4, 2], [2, 2], [2, 4], [0, 4]];
 // a U: 9 x 6 with a 3-wide slot open to the north
 const U: Pt[] = [[0, 0], [9, 0], [9, 6], [6, 6], [6, 2], [3, 2], [3, 6], [0, 6]];
-
-it("puts a label inside an L or a U, not at the bounding box's middle", () => {
-  expect(labelPoint([[0, 0], [4, 0], [4, 2], [0, 2]])).toEqual([2, 1]); // a rectangle: its centre
-  const l = labelPoint(L);
-  expect(inPoly(L, l)).toBe(true);
-  expect(inPoly(L, [2.5, 2.5])).toBe(false); // the bounding box's middle (2, 2) sits on the notch's corner: not a safe spot
-  const u = labelPoint(U); // the centroid of a U is in its slot
-  expect(inPoly(U, u)).toBe(true);
-  expect(inPoly(U, [4.5, 4])).toBe(false); // the centroid, (4.5, 2.7), is in the slot: the label moved into the largest part
-});
 
 it("fills an outline with grid cells that add up to its area", () => {
   const area = (cs: number[][]) => cs.reduce((a, c) => a + (c[2] - c[0]) * (c[3] - c[1]), 0);

@@ -12,6 +12,8 @@ type Run = (c: Record<string, unknown>) => Promise<Reply>;
 /** a channel's name for people: "Rotate X", "Visibility" */
 export function chName(c: ChannelId, t: (id: string) => string): string {
   if (c === "vis") return t("cb.visibility");
+  if (c === "fov") return t("anim.fov");
+  if (c[0] === "e" || c[0] === "t") return `${t(c[0] === "e" ? "anim.eye" : "anim.target")} ${c[1].toUpperCase()}`;
   return `${t(c[0] === "p" ? "cb.translate" : c[0] === "r" ? "cb.rotate" : "cb.scale")} ${c[1].toUpperCase()}`;
 }
 

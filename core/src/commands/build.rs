@@ -91,7 +91,7 @@ impl Engine {
                 let list: Vec<Value> = m
                     .rooms()
                     .iter()
-                    .map(|r| json!({"id": r.id, "name": r.name, "floor": r.floor, "inside": r.inside, "outline": r.outline, "z": r.z, "thickness": r.thickness, "area": r.area, "center": [r.label[0], r.label[1], r.z]}))
+                    .map(|r| json!({"id": r.id, "name": r.name, "floor": r.floor, "inside": r.inside, "outline": r.outline, "centre_outline": r.centre_poly(), "z": r.z, "thickness": r.thickness, "area": r.area, "center": [r.label[0], r.label[1], r.z]}))
                     .collect();
                 json!({"rooms": list})
             }

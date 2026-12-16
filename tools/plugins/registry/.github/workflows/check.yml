@@ -1,0 +1,58 @@
+# Checks the plugins a pull request adds or changes. It runs on code from strangers, so the job has a read-only token, no
+# secrets, and nothing is kept from it. The answer is the job's summary (Details › Summary).
+name: check
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: registry, fetch-depth: 0, persist-credentials: false }
+      - name: The registry before this change
+        working-directory: registry
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            git worktree add --detach ../base "$BASE"
+            git diff --name-only "$BASE...HEAD" > ../changed.txt
+          else # the first push: there is nothing before it
+            mkdir ../base; git ls-files > ../changed.txt
+          fi
+      - name: Only entries and pictures
+        if: github.event_name == 'pull_request' && !contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association)
+        run: |
+          if grep -vE '^(plugins/[a-z0-9-]+\.json|pictures/[a-z0-9-]+\.(jpg|jpeg|png|webp))$' changed.txt > other.txt; then
+            echo "A pull request for a plugin changes only plugins/<id>.json and pictures/<id>-<n>.jpg." >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::This changes other files too. A plugin needs only plugins/<id>.json and pictures/<id>-<n>.jpg."
+            exit 1
+          fi
+      - name: The newest SketchCraft release, and its checker
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release view --repo jasonsutter87/sketchcraft --json tagName -q .tagName)
+          git clone --quiet --depth 1 --branch "$tag" https://github.com/jasonsutter87/sketchcraft.git sketchcraft
+          gh release download "$tag" --repo jasonsutter87/sketchcraft --pattern sketchcraft-cli-linux-x64.zip --pattern SHA256SUMS.txt
+          grep ' \*\?sketchcraft-cli-linux-x64.zip$' SHA256SUMS.txt | sha256sum --check --strict
+          unzip -q sketchcraft-cli-linux-x64.zip -d cli
+          bin=$(find "$PWD/cli" -type f -name sketchcraft | head -1)
+          chmod +x "$bin"
+          echo "SKETCHCRAFT_BIN=$bin" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: Check the plugins
+        run: |
+          code=0
+          node sketchcraft/tools/plugins/check-community.mjs check registry --base base --report report.md || code=$?
+          if [ -f report.md ]; then cat report.md >> "$GITHUB_STEP_SUMMARY"; fi
+          exit $code

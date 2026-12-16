@@ -60,4 +60,21 @@ painting.
 **…** next to the tabs (Customize) picks which tools are on the tool bar and
 which panels show.
 
+## Moving tools and panels
+
+On a desktop, every set of tools on the tool bar can be pulled off it. Point at the bar and a dotted handle shows at the
+start of each set. Drag it out and the set floats where you let go. Drag it to an edge of the model and that edge lights
+up: let go and the set docks there, in a strip beside the model. Drop it back on the bar to put it back. **Esc** while
+dragging leaves it where it was.
+
+- The first handle on the bar moves the **whole bar**.
+- The **side panels** have a handle at the top, in the middle. They float (drag a corner to resize) or change sides.
+- **Click** a handle instead of dragging it for the same choices as a menu: **Float**, **Dock at the left** (right, top,
+  bottom), **Back to its usual place**.
+- **Window › Lock tools and panels** takes the handles away, so nothing moves by accident.
+- **Window › Reset arrangement** puts this layout and workspace back as it came.
+
+Each layout and workspace keeps its own arrangement. In the Web layout, tool sets float but don't dock, and its panels stay
+where they are. Phones and tablets keep their layout.
+
 Next: [Plugins](08-plugins.md)

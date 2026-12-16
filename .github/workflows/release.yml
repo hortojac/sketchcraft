@@ -537,7 +537,9 @@ jobs:
         run: |
           mkdir dist extras
           cp target/release/${{ matrix.bin }} dist/
-          cd dist && 7z a ../extras/${{ matrix.name }}.zip ${{ matrix.bin }} >/dev/null || zip ../extras/${{ matrix.name }}.zip ${{ matrix.bin }}
+          # the denoiser's network is Intel's work, under the Apache License 2.0: its notice goes along
+          cp app/src/licenses/open-image-denoise.txt dist/THIRD-PARTY-LICENSES.txt
+          cd dist && 7z a ../extras/${{ matrix.name }}.zip ${{ matrix.bin }} THIRD-PARTY-LICENSES.txt >/dev/null || zip ../extras/${{ matrix.name }}.zip ${{ matrix.bin }} THIRD-PARTY-LICENSES.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: extras-${{ matrix.name }}

@@ -230,7 +230,7 @@ export interface Scene {
   photoPoints?: { name: string; marks: Record<string, [number, number]> }[];
   photoEdges?: [number, number][];
   /** subdivision objects' editable cages, by group id */
-  cages?: Record<string, { points: number[][]; faces: number[][]; materials: (string | null)[]; creases: number[][]; levels: number; symmetry: { axis: number; center: number } | null }>;
+  cages?: Record<string, { points: number[][]; faces: number[][]; materials: (string | null)[]; creases: number[][]; levels: number; symmetry: { axis: number; center: number } | null; mirror?: (number | null)[] }>;
   /** texture coordinates, two per vertex */
   uvs: Float32Array;
   /** per triangle: 1 when its face holds its own texture coordinates (an unwrap); the checker shows those; empty when none do */

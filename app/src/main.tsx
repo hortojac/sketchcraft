@@ -14,6 +14,7 @@ import "./styles/main.scss";
 import { onMobileApp } from "./engine";
 import { applyUiSize, loadUiSize } from "./uiscale";
 import { keepFocusedFieldInView } from "./keyboard";
+import { loadViewMath } from "./viewmath";
 
 // phones: the interface size the person chose, before the first layout (uiscale.ts)
 if (onMobileApp) {
@@ -21,18 +22,26 @@ if (onMobileApp) {
   keepFocusedFieldInView();
 }
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <ErrorBoundary
-      fallback={() => (
-        <div style={{ padding: 32, font: "15px system-ui, sans-serif" }}>
-          <b>{staticT("main.problem")}</b>
-          <p>{staticT("main.problemBody")}</p>
-        </div>
-      )}
-    >
-      <App />
-      <ReadOnlyBanner />
-    </ErrorBoundary>
-  </StrictMode>
-);
+const start = () =>
+  createRoot(document.getElementById("root")!).render(
+    <StrictMode>
+      <ErrorBoundary
+        fallback={() => (
+          <div style={{ padding: 32, font: "15px system-ui, sans-serif" }}>
+            <b>{staticT("main.problem")}</b>
+            <p>{staticT("main.problemBody")}</p>
+          </div>
+        )}
+      >
+        <App />
+        <ReadOnlyBanner />
+      </ErrorBoundary>
+    </StrictMode>
+  );
+
+// The view's maths (Rust, as WebAssembly: viewmath.ts) is ready before the first frame: a few kilobytes that are already
+// here, so there is nothing to wait for. The window opens without it too: only what it previews is missing.
+loadViewMath().then(start, (e) => {
+  console.error("the view's maths did not start:", e);
+  start();
+});

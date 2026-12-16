@@ -52,12 +52,7 @@ impl<'a> Mesh<'a> {
         id
     }
 
-    /// A loose line (kept, e.g. soft seams or wires).
-    pub fn line(&mut self, a: DVec3, b: DVec3, soft: bool) {
-        self.line_flagged(a, b, soft, false);
-    }
-
-    /// As `line`, hidden when the source hides it (also a face's own edge: the line then hides that edge).
+    /// A loose line (kept, e.g. soft seams or wires), hidden when the source hides it (also a face's own edge: the line then hides that edge).
     pub fn line_flagged(&mut self, a: DVec3, b: DVec3, soft: bool, hidden: bool) {
         let (va, vb) = (self.vertex(a), self.vertex(b));
         if va != vb {

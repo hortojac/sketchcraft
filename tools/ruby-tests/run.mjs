@@ -31,18 +31,21 @@ const check = (ok, what) => {
 async function runItem(id, label, selection = [], events = []) {
   return p.evaluate(async ({ id, label, selection, events, BRIDGE, HDR }) => {
     const { runRuby, modelForRuby } = await import('/src/ruby.ts');
+    const { librariesFor } = await import('/src/rubylibs.ts');
     const call = async (c, as) => (await fetch(BRIDGE + '/exec' + (as ? '?as=plugin' : ''), { method: 'POST', headers: HDR, body: JSON.stringify(c) })).json();
     const list = await call({ cmd: 'plugins' });
     const pl = list.plugins.find((x) => x.id === id);
     if (!pl) return { error: 'not installed' };
-    const menu = (await runRuby(pl, {})).menu;
+    const { libs, clash } = librariesFor(pl, list.plugins);
+    if (clash) return { error: clash };
+    const menu = (await runRuby(pl, { libs })).menu;
     const item = menu.indexOf(label);
     if (item < 0) return { error: `no menu item ${label} (has ${menu.join(', ')})` };
     const answers = [];
     // the script reads the model as the app gives it (faces with their corners, groups)
-    const model = modelForRuby(await call({ cmd: 'faces', outlines: true }, 'plugin'), await call({ cmd: 'info' }, 'plugin'));
+    const model = modelForRuby(await call({ cmd: 'faces', outlines: true, edges: true }, 'plugin'), await call({ cmd: 'info' }, 'plugin'));
     for (let k = 0; k < 6; k++) {
-      const r = await runRuby(pl, { item, answers, selection, events, model });
+      const r = await runRuby(pl, { item, libs, answers, selection, events, model });
       if (r.need) { answers.push(r.need.defaults.map((d, i) => (r.need.lists[i] && r.need.lists[i].includes('|') ? d || r.need.lists[i].split('|')[0] : d))); continue; }
       if (r.error) return { error: r.error, menu };
       for (const cmd of r.journal) {
@@ -59,7 +62,7 @@ async function runItem(id, label, selection = [], events = []) {
 const parts = async () => (await X({ cmd: 'parts' })).parts;
 const inch = (m) => Math.round(m / 0.0254);
 
-for (const f of ['stairs.rb', 'fence_posts.rb', 'selection.rb', 'unsupported.rb', 'ext/bezier_tool.rb', 'ext/make_face_tool.rb', 'ext/observers_dialog.rb', 'ext/datum_height.rb']) check((await X({ cmd: 'install_plugin', data: b64(path.join(dir, f)), name: path.basename(f), replace: true })).ok, `install ${f}`);
+for (const f of ['stairs.rb', 'fence_posts.rb', 'selection.rb', 'unsupported.rb', 'ext/bezier_tool.rb', 'ext/make_face_tool.rb', 'ext/observers_dialog.rb', 'ext/datum_height.rb', 'ext/edge_tools.rb', 'ext/edge_lib.rb']) check((await X({ cmd: 'install_plugin', data: b64(path.join(dir, f)), name: path.basename(f), replace: true })).ok, `install ${f}`);
 check((await X({ cmd: 'install_plugin', data: b64(rbz), name: 'house_kit.rbz', replace: true })).ok, 'install house_kit.rbz');
 
 await X({ cmd: 'new' });
@@ -121,7 +124,43 @@ r = await runItem('observers-dialog', 'Textured');
 check(r.ok && /texture 8/.test(r.out), `texture material (${r.error ?? r.out.trim()})`);
 check((await X({ cmd: 'info' })).materials.includes('Brick'), 'the Brick material is in the model');
 
-for (const id of ['stairs', 'fence-posts', 'selection', 'unsupported', 'house-kit', 'bezier-tool', 'make-face-tool', 'observers-dialog', 'datum-height']) await X({ cmd: 'remove_plugin', id });
+// ---- what is already in the model, erased and merged (edge_tools.rb, with its helpers in edge_lib.rb) ----
+const counts = async () => { const m = await X({ cmd: 'faces', edges: true }); return `${m.faces.length} faces, ${m.edges.length} edges`; };
+await X({ cmd: 'new' });
+await X({ cmd: 'rect', from: [0, 0, 0], to: [2, 2, 0] });
+await X({ cmd: 'line', points: [[1, 0, 0], [1, 2, 0]] });
+await X({ cmd: 'line', points: [[0, 1, 0], [2, 1, 0]] });
+await X({ cmd: 'line', points: [[5, 0, 0], [6, 0, 0]] });
+check((await X({ cmd: 'faces' })).faces.length === 4, 'a square in four, and a stray line');
+r = await runItem('edge-tools', 'Erase stray lines');
+check(r.ok && (await counts()) === r.out.trim() && r.out.trim() === '4 faces, 12 edges', `the stray line is gone, the square is not (${r.error ?? r.out.trim()})`);
+r = await runItem('edge-tools', 'Merge flat faces');
+check(r.ok && (await counts()) === '1 faces, 4 edges', `its four faces are one, with four sides (${r.error ?? (await counts())}; the script says ${r.out?.trim()})`);
+
+// random models, random edits: the script's own copy of the model stays the model
+let random = 11;
+const upTo = (n) => (random = (random * 48271) % 2147483647) % n;
+let wrong = '';
+for (let k = 0; k < 25 && !wrong; k++) {
+  await X({ cmd: 'new' });
+  for (const inGroup of [false, true]) {
+    if (inGroup) await X({ cmd: 'begin_group', name: 'G' });
+    const face = (await X({ cmd: 'rect', from: [0, 0, 0], to: [4, 4, 0] })).face;
+    if (upTo(2)) await X({ cmd: 'pushpull', face, distance: 2, toward: [0, 0, 1] });
+    for (let n = 0; n < 2 + upTo(5); n++) {
+      const [a, c] = [[upTo(5), upTo(5), 0], [upTo(5), upTo(5), 0]];
+      if (String(a) !== String(c)) await X({ cmd: 'line', points: [a, c] });
+    }
+    if (inGroup) await X({ cmd: 'end_group' });
+  }
+  const before = await counts();
+  r = await runItem('edge-tools', 'Random edits');
+  const now = await counts();
+  if (!r.ok || now !== r.out.trim()) wrong = `model ${k} (${before}): ${r.error ?? `the script has ${r.out.trim()}, the model ${now}`}`;
+}
+check(!wrong, `25 random models edited, and the script always knew what was left ${wrong}`);
+
+for (const id of ['stairs', 'fence-posts', 'selection', 'unsupported', 'house-kit', 'bezier-tool', 'make-face-tool', 'observers-dialog', 'datum-height', 'edge-tools', 'edge-lib']) await X({ cmd: 'remove_plugin', id });
 fs.rmSync(rbz, { force: true });
 await b.close();
 console.log(failed ? `\n${failed} failed` : '\nall passed');

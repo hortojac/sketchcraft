@@ -73,6 +73,13 @@ export async function pickFolder(title: string): Promise<string | null> {
   return typeof r === "string" ? r : null;
 }
 
+/** A scan made elsewhere (a textured .obj). */
+export async function pickScan(title: string): Promise<string | null> {
+  if (!inTauri) return nonEmpty(await ask(title, "", "The full path on this computer, ending in .obj."));
+  const r = await open({ multiple: false, title, filters: [{ name: "OBJ", extensions: ["obj"] }] });
+  return typeof r === "string" ? r : null;
+}
+
 export async function pickBlender(kind: "file" | "folder"): Promise<string | null> {
   if (!inTauri) return nonEmpty(await ask("Where is Blender?", "", "The full path of blender.exe (or Blender.app, or the blender program), or of the folder it's in."));
   const r = await open({ multiple: false, directory: kind === "folder", title: kind === "folder" ? "The folder Blender is in" : "Blender (blender.exe)" });

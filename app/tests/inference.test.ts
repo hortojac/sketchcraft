@@ -3,11 +3,11 @@
 import { OrthographicCamera, PerspectiveCamera, Vector3, type Camera } from "three";
 import { beforeEach, expect, it } from "vitest";
 import type { Scene } from "../src/engine";
-import { crossing, forgetRecent, infer, type InferEnv, type Pick } from "../src/inference";
+import { forgetRecent, infer, type InferEnv, type Pick } from "../src/inference";
 
 const W = 800, H = 600;
 type Seg = [number, number, number, number, number, number];
-const scene = (segs: Seg[]): Scene => ({ edges: segs.flat(), guides: [], edgeList: [] }) as unknown as Scene;
+const scene = (segs: Seg[]): Scene => ({ edges: new Float32Array(segs.flat()), guides: [], edgeList: [] }) as unknown as Scene;
 
 /** Straight down on the ground, 100 pixels to the metre (`span` metres across the window). */
 function topView(span = 8): Camera {
@@ -131,9 +131,6 @@ it("two hovered points lined up along the same axis have no crossing: one line, 
   hover(E, front);
   hover(E, back);
   // their green lines are one and the same line, their red lines never meet
-  const green = new Vector3(0, 1, 0), red = new Vector3(1, 0, 0);
-  expect(crossing(front, green, back, green)).toBeNull();
-  expect(crossing(front, red, back, red)).toBeNull();
   const sn = infer(E, over(E.camera, middle, 3, -2));
   expect(sn.label).toBe("From Point");
   expect(sn.p.toArray()).toEqual([2, expect.closeTo(1.52, 9), 0]);
@@ -179,13 +176,13 @@ it("a crossing hidden behind the surface under the cursor is ignored", () => {
 });
 
 it("an endpoint next to the crossing still wins", () => {
-  // a line ending four pixels from the middle of the board
-  const E = env(topView(), [...board, [2.04, 1.5, 0, 2.04, 2.2, 0]]);
+  // a line ending three pixels from the middle of the board
+  const E = env(topView(), [...board, [2.03125, 1.5, 0, 2.03125, 2.25, 0]]);
   hover(E, front);
   hover(E, left);
   const sn = infer(E, over(E.camera, middle));
   expect(sn.kind).toBe("endpoint");
-  expect(sn.p.toArray()).toEqual([2.04, 1.5, 0]);
+  expect(sn.p.toArray()).toEqual([2.03125, 1.5, 0]);
 });
 
 // Tracing a see-through picture (a GIF board standing on the X-Z plane, seen from the front): the frame before,
@@ -196,7 +193,7 @@ it("keeps points on a see-through picture under the cursor", () => {
   c.position.set(0, -6, 1);
   c.lookAt(0, 0, 1);
   c.updateMatrixWorld();
-  const near = new Vector3(0.3, -1, 1.2); // off the board, toward the camera
+  const near = new Vector3(0.25, -1, 1.25); // off the board, toward the camera
   const onBoard = (e: { clientX: number; clientY: number }) => {
     const r = { origin: c.position.clone(), dir: new Vector3() };
     const ndc = new Vector3(((e.clientX / W) * 2 - 1), -((e.clientY / H) * 2 - 1), 0.5).unproject(c);

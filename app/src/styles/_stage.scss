@@ -253,7 +253,7 @@
 
 /* the Vertical layout's view bar sits at the bottom between the tool strip and the Value box (_workspaces.scss), a
    narrower space, so it folds sooner there */
-@container (max-width: 1100px) {
+@container (max-width: 1270px) {
   @media (pointer: fine) {
     .app.dock-left:not(.web-layout) .views {
       flex-wrap: nowrap;

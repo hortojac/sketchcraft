@@ -15,7 +15,7 @@ impl Engine {
                     None => json!({"found": false, "error": crate::blender::not_found_message(blender.as_deref()), "get": "https://www.blender.org/download/"}),
                 });
             }
-            Command::RenderBlender { blender, samples, mut sun_azimuth, mut sun_altitude, date, time, utc_offset, sun_strength, sky_strength, exposure, warmth, haze, denoise, ground, ground_color, background, video, start, end, fps, opts } => {
+            Command::RenderBlender { blender, samples, mut sun_azimuth, mut sun_altitude, date, time, utc_offset, sun_strength, sky_strength, exposure, warmth, haze, denoise, ground, ground_color, background, video, start, end, fps, fixed_camera, opts } => {
                 let Some(path) = crate::blender::find(blender.as_deref()) else {
                     bail!("{}", crate::blender::not_found_message(blender.as_deref()));
                 };
@@ -29,7 +29,12 @@ impl Engine {
                     sun_azimuth = Some(s.azimuth);
                     sun_altitude = s.altitude;
                 }
-                let camera = crate::pt::camera(model, &opts);
+                let mut camera = crate::pt::camera(model, &opts);
+                // a video through the keyed camera: the one picture's camera is where it starts (the light is set from it)
+                let keyed = video.is_some() && !fixed_camera && model.anim.camera.has_keys();
+                if keyed {
+                    camera = crate::anim::camera_at(model, model.anim.range().0).unwrap_or(camera);
+                }
                 let az = sun_azimuth.unwrap_or_else(|| {
                     // the photoreal render's three-quarter light: over the camera's right shoulder
                     let back = glam::DVec3::from(camera.eye) - glam::DVec3::from(camera.target);
@@ -53,7 +58,7 @@ impl Engine {
                 let animation = match &video {
                     Some(v) => {
                         if !model.anim.has_keys() {
-                            bail!("there is nothing animated: key a group or a component first");
+                            bail!("{}", crate::anim::NOTHING_KEYED);
                         }
                         if !v.to_ascii_lowercase().ends_with(".mp4") {
                             bail!("a video goes to an .mp4");
@@ -66,7 +71,8 @@ impl Engine {
                         if b > u32::MAX as usize {
                             bail!("those frame numbers are too large");
                         }
-                        Some(crate::blender::Animation { start: a as u32, end: b as u32, fps, shift: rs * fps, path: std::path::PathBuf::from(v) })
+                        let cameras = if keyed { (a..=b).filter_map(|k| crate::anim::camera_at(model, k as f64 / fps)).collect() } else { Vec::new() };
+                        Some(crate::blender::Animation { start: a as u32, end: b as u32, fps, shift: rs * fps, path: std::path::PathBuf::from(v), cameras })
                     }
                     None => None,
                 };
@@ -128,10 +134,10 @@ impl Engine {
                 }
                 return Ok(json!({}));
             }
-            Command::AnimRender { path, start, end, fps, samples, bounces, mut sun_azimuth, mut sun_altitude, date, time, utc_offset, sun_strength, denoise, exposure, sky_strength, background, ground, ground_color, warmth, opts } => {
+            Command::AnimRender { path, start, end, fps, samples, bounces, mut sun_azimuth, mut sun_altitude, date, time, utc_offset, sun_strength, denoise, exposure, sky_strength, background, ground, ground_color, warmth, fixed_camera, opts } => {
                 let model = self.model.clone();
                 if !model.anim.has_keys() {
-                    bail!("there is nothing animated: key a group or a component first");
+                    bail!("{}", crate::anim::NOTHING_KEYED);
                 }
                 if date.is_some() || time.is_some() {
                     let s = sun_at(&model, date.as_deref(), time.as_deref(), utc_offset)?;
@@ -144,8 +150,9 @@ impl Engine {
                 let fps = fps.unwrap_or(model.anim.fps).clamp(1.0, 60.0);
                 let (rs, re) = model.anim.range();
                 let first = (rs * fps).round() as usize;
-                // one camera for every frame: the one asked for, else the one that frames the model at rest
-                let camera = crate::pt::camera(&model, &opts);
+                // the keyed camera; else one for every frame: the one asked for, or the one that frames the model at rest
+                let at_start = if fixed_camera { None } else { crate::anim::camera_at(&model, rs) };
+                let camera = at_start.unwrap_or_else(|| crate::pt::camera(&model, &opts));
                 let az = sun_azimuth.unwrap_or_else(|| {
                     let back = glam::DVec3::from(camera.eye) - glam::DVec3::from(camera.target);
                     back.x.atan2(back.y).to_degrees() + 45.0
@@ -173,7 +180,7 @@ impl Engine {
                 let total = crate::animrender::frame_count(a, b)?;
                 // a new render replaces the last (stopping it if it's still going)
                 self.video_job = None;
-                self.video_job = Some(crate::animrender::start(crate::animrender::Params { model, path: path.clone(), start: a, end: b, fps, opts: po.clone() })?);
+                self.video_job = Some(crate::animrender::start(crate::animrender::Params { model, path: path.clone(), start: a, end: b, fps, opts: po.clone(), fixed_camera })?);
                 return Ok(json!({"started": true, "path": path, "frames": total, "fps": fps, "width": po.width, "height": po.height}));
             }
             Command::AnimRenderStatus { have } => {
@@ -217,7 +224,7 @@ impl Engine {
     fn run_rendering_model(&mut self, cmd: Command) -> Result<Value> {
         let m: &mut Model = active_model!(self);
         Ok(match cmd {
-            Command::Photoreal { out, samples, bounces, mut sun_azimuth, mut sun_altitude, sun_strength, denoise, exposure, sky_strength, background, ground, ground_color, warmth, date, time, utc_offset, progressive, opts } => {
+            Command::Photoreal { out, samples, bounces, mut sun_azimuth, mut sun_altitude, sun_strength, denoise, exposure, sky_strength, background, ground, ground_color, warmth, date, time, utc_offset, progressive, last_pass, opts } => {
                 // laid out, the photoreal picture shows what the view shows (an owned copy: `self.pt` changes below)
                 let laid = self.display_override();
                 let model: &Model = laid.as_ref().unwrap_or(&self.model);
@@ -267,7 +274,7 @@ impl Engine {
                     // same picture as last time? keep adding to it
                     // switching to or from the laid-out parts changes the picture, though not the model
                     let key = format!("{}{}|{:?}|{:?}|{}|{}|{}|{}|{}", self.revision, self.laid_out.as_ref().map(|r| format!("L{:?}{:?}", r.ids, r.gap)).unwrap_or_default() + &format!("A{:?}", self.anim_at), po.camera.eye, po.camera.target, po.camera.fov, po.width, po.height, po.sun, po.bounces) + &format!("|{}|{}|{}|{:?}|{}|{:?}|{}", po.sun_strength, po.exposure, po.sky_strength, po.background, po.ground, po.ground_color, po.warmth);
-                    let (p, img) = crate::pt::progressive(self.pt.take(), key, model, &po);
+                    let (p, img) = crate::pt::progressive(self.pt.take(), key, model, &po, last_pass);
                     spp = p.spp;
                     self.pt = Some(p);
                     img

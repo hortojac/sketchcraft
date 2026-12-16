@@ -1,0 +1,3 @@
+# a maintainer says which versions are Reviewed, and what the bot does
+/reviewed.json @jasonsutter87
+/.github/ @jasonsutter87

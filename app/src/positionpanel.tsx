@@ -1,5 +1,5 @@
 // Position Texture: the picture on a face shown whole and see-through, with four pins on its corners. Drag a pin (or the
-// picture itself) and the face follows live; Enter keeps it, Esc takes it back. The pin math is positiontexture.ts; the
+// picture itself) and the face follows live; Enter keeps it, Esc takes it back. The pin math is viewmath/src/lay.rs; the
 // engine's `texture_position` does the rewrite. Each change takes the one before it back first (`undo`), so a whole
 // session is one undo step however long it dragged.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -7,12 +7,12 @@ import { ContextMenu, type MenuItem } from "./contextmenu";
 import { exec, type Scene } from "./engine";
 import { useLocale } from "./locale";
 import type { Run } from "./panelkit";
-import { after, dragDelta, hitPlane, homography, IDENT, mapPins, opDelta, pictureMatrix, pinsFor, planeOf, toWorld, type Aff, type Frame, type MenuOp, type PinKind, type Pins, type Plane, type V2, type V3 } from "./positiontexture";
+import { boxOnScreen, dragPin, facePlane, hitPlane, IDENT, mapAfter, mapInPicture, mapPins, pictureOp, pinsFor, toWorld, type Aff, type FacePlane, type Frame, type P2, type P3, type PictureOp, type PinKind, type Pins } from "./viewmath";
 import type { ViewportApi } from "./Viewport";
 
 interface Base {
   frame: Frame;
-  plane: Plane;
+  plane: FacePlane;
   pins: Pins;
 }
 
@@ -21,8 +21,8 @@ const PIN_COLOR: Record<"red" | "green" | "blue" | "yellow", string> = { red: "#
 async function readBase(face: number, fresh: boolean, t: (id: string) => string): Promise<Base | string> {
   const r = await exec({ cmd: "texture_frame", face, default: fresh });
   if (!r.ok) return r.error ?? t("pos.err.nopicture");
-  const frame: Frame = { tile: r.tile as V2, normal: r.normal as V3, points: r.points as V3[][], picture: r.picture as V2[][] };
-  const plane = planeOf(frame);
+  const frame: Frame = { tile: r.tile as P2, normal: r.normal as P3, points: r.points as P3[][], picture: r.picture as P2[][] };
+  const plane = facePlane(frame);
   const pins = plane && pinsFor(plane, frame);
   return plane && pins ? { frame, plane, pins } : t("pos.err.thin");
 }
@@ -41,7 +41,7 @@ export function PositionPanel({ scene, face, run, api, onClose, onToast }: { sce
   baseRef.current = base;
   const apiRef = useRef(api);
   apiRef.current = api;
-  const drag = useRef<{ kind: PinKind; from: V2; pins: Pins; d0: Aff } | null>(null);
+  const drag = useRef<{ kind: PinKind; from: P2; pins: Pins; d0: Aff } | null>(null);
   const finished = useRef(false);
   const menuOpen = useRef(false);
 
@@ -84,7 +84,7 @@ export function PositionPanel({ scene, face, run, api, onClose, onToast }: { sce
       if (isIdent(next)) {
         pending.current = resetFirst.current ? { cmd: "texture_position", face, reset: true } : "none";
       } else {
-        const m = pictureMatrix(b.plane, next);
+        const m = mapInPicture(b.plane, next);
         if (!m) return;
         pending.current = { cmd: "texture_position", face, matrix: m, ...(resetFirst.current ? { reset: true } : {}) };
       }
@@ -160,12 +160,12 @@ export function PositionPanel({ scene, face, run, api, onClose, onToast }: { sce
   menuOpen.current = menu != null;
   const pins = useMemo(() => (base ? mapPins(d, base.pins) : null), [base, d]);
   if (!base || !pins) return null;
-  const toScreen = (s: V2) => api.toClient(toWorld(base.plane, s));
-  const sc = { r: toScreen(pins.r), g: toScreen(pins.g), b: toScreen(pins.b), y: toScreen(pins.y) };
+  const toScreen = (s: P2) => api.toClient(toWorld(base.plane, s));
+  const sc = { r: toScreen(pins.red), g: toScreen(pins.green), b: toScreen(pins.blue), y: toScreen(pins.yellow) };
   const all = sc.r && sc.g && sc.b && sc.y ? { r: sc.r, g: sc.g, b: sc.b, y: sc.y } : null;
-  const H = all ? homography(100, 100, [all.b, all.y, all.g, all.r]) : null;
+  const H = all ? boxOnScreen(100, 100, [all.b, all.y, all.g, all.r]) : null;
 
-  const at = (e: { clientX: number; clientY: number }): V2 | null => {
+  const at = (e: { clientX: number; clientY: number }): P2 | null => {
     const ray = api.rayAt(e.clientX, e.clientY);
     return hitPlane(base.plane, ray.origin, ray.dir);
   };
@@ -181,7 +181,7 @@ export function PositionPanel({ scene, face, run, api, onClose, onToast }: { sce
     const g = drag.current;
     if (!g) return;
     const s = at(e);
-    if (s) push(after(dragDelta(g.kind, g.pins, g.from, s), g.d0));
+    if (s) push(mapAfter(dragPin(g.kind, g.pins, g.from, s), g.d0));
   };
   const end = () => (drag.current = null);
   const context = (e: React.MouseEvent) => {
@@ -190,9 +190,9 @@ export function PositionPanel({ scene, face, run, api, onClose, onToast }: { sce
     setMenu({ x: e.clientX, y: e.clientY });
   };
 
-  const op = (o: MenuOp) => () => {
-    const m = opDelta(o, pins);
-    if (m) push(after(m, dRef.current));
+  const op = (o: PictureOp) => () => {
+    const m = pictureOp(o, pins);
+    if (m) push(mapAfter(m, dRef.current));
   };
   const reset = async () => {
     const b = await readBase(face, true, t);

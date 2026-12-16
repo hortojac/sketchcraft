@@ -1,6 +1,6 @@
 // Tools > Cut plan: the stock form's numbers, the command it sends, and the shapes of the cutting diagram.
 import { expect, it } from "vitest";
-import { boardDiagram, formFromStock, lengthText, lengthWords, money, parsePrice, planCommand, sheetDiagram, stockCommand, stockTitle, stockUnits, type BoardPlan, type SheetPlan, type Stock } from "../src/cutplan";
+import { bandOf, boardDiagram, formFromStock, linesByStock, lengthText, lengthWords, money, parsePrice, planCommand, sheetDiagram, stockCommand, stockTitle, stockUnits, toggleEdge, type BoardPlan, type Line, type SheetPlan, type Stock } from "../src/cutplan";
 import { buildMenuActions } from "../src/menuactions";
 import { MENUS } from "../src/menumodel";
 import { EMPTY } from "../src/selection";
@@ -14,6 +14,9 @@ const STOCK: Stock = {
   currency: "$",
   materials: { "Birch ply": { grain: false, sheet_price: 60, board_price: 0, board_foot_price: 0 } },
 };
+
+/** What a material nobody has said more about sends. */
+const PLAIN = { kind: "auto", over: [0, 0, 0], sheets: [], leftovers: [], density: 0, waste: 0 };
 
 it("asks for the picked groups and components, or every part", () => {
   expect(planCommand(EMPTY)).toEqual({ cmd: "cut_plan" });
@@ -51,9 +54,10 @@ it("shows the stock as a form and sends the form back as cut_stock", () => {
       board_lengths: [2.44],
       currency: "$",
       materials: {
-        "Birch ply": { sheet_price: 60, board_price: 0, board_foot_price: 0, grain: false },
-        Maple: { sheet_price: 0, board_price: 0, board_foot_price: 9.5, grain: true },
+        "Birch ply": { sheet_price: 60, board_price: 0, board_foot_price: 0, grain: false, ...PLAIN },
+        Maple: { sheet_price: 0, board_price: 0, board_foot_price: 9.5, grain: true, ...PLAIN },
       },
+      bands: {},
     },
   });
   // inches
@@ -72,7 +76,7 @@ it("refuses what is not a length or a price, and says which", () => {
   expect(stockCommand({ ...ok, sheet: "2440" }, "mm")).toEqual({ error: "sheet" });
   expect(stockCommand({ ...ok, sheet: "2440 x 0" }, "mm")).toEqual({ error: "sheet" });
   expect(stockCommand({ ...ok, boardLengths: "" }, "mm")).toEqual({ error: "boards" });
-  expect(stockCommand({ ...ok, materials: { A: { sheetPrice: "free", boardPrice: "", boardFootPrice: "", grain: false } } }, "mm")).toEqual({ error: "price" });
+  expect(stockCommand({ ...ok, materials: { A: { ...formFromStock(STOCK, "mm", ["A"]).materials.A, sheetPrice: "free" } } }, "mm")).toEqual({ error: "price" });
   // an empty kerf or trim is none
   expect((stockCommand({ ...ok, trim: "" }, "mm") as { cmd: { trim: number } }).cmd.trim).toBe(0);
   expect(parsePrice("")).toBe(0);
@@ -132,4 +136,46 @@ it("is in the Tools menu and the menu actions", () => {
   walk(MENUS as unknown as unknown[]);
   expect(ids).toContain("tools.cutplan");
   expect(typeof buildMenuActions).toBe("function");
+});
+
+it("takes other sheet sizes, leftovers, allowances and banding as they are typed, and shows them the same way", () => {
+  const form = formFromStock({ ...STOCK, bands: { PVC: { thickness: 0.001, price: 1.5, reduce: true, over: 0.05 }, Oak: { thickness: 0.02, price: 0, reduce: false, over: 0.05 } } }, "mm", []);
+  expect(form.bands).toEqual([{ name: "PVC", thickness: "1", price: "1.5", reduce: true }, { name: "Oak", thickness: "20", price: "", reduce: false }]);
+  const typed = { sizes: "3050 × 1525 × 18 = 92; 1525x1525", leftovers: "800*500*18*2; 600 x 400 x 12", over: "10, 5", density: "650", waste: "", kind: "sheet" as const };
+  const sent = { ...form, materials: { "Birch ply": { ...form.materials["Birch ply"], ...typed } }, bands: [form.bands[0]], gone: ["Oak"] };
+  const made = stockCommand(sent, "mm") as unknown as { cmd: { materials: Record<string, (typeof STOCK)["materials"][string]>; bands: unknown } };
+  expect(made.cmd.materials["Birch ply"]).toMatchObject({ kind: "sheet", over: [0.01, 0.005, 0], density: 650, sheets: [{ size: [3.05, 1.525], thickness: 0.018, price: 92 }, { size: [1.525, 1.525], price: 0 }], leftovers: [{ size: [0.8, 0.5, 0.018], count: 2 }, { size: [0.6, 0.4, 0.012], count: 1 }] });
+  expect(made.cmd.bands).toEqual({ Oak: null, PVC: { thickness: 0.001, price: 1.5, reduce: true } });
+  const again = formFromStock({ ...STOCK, materials: made.cmd.materials }, "mm", []).materials["Birch ply"];
+  expect(again).toMatchObject({ sizes: "3050 × 1525 × 18 = 92; 1525 × 1525", leftovers: "800 × 500 × 18 × 2; 600 × 400 × 12 × 1", over: "10, 5", density: "650", waste: "" });
+  // feet and pounds: a price by the foot and a density in lb/ft³ come back as they were typed
+  const inch = { ...sent, kerf: "1/8", sheet: "96 x 48", boardLengths: "96", materials: { A: { ...again, sizes: "", leftovers: "30 x 20 x 0.75", over: "1/2", density: "40.5" } } };
+  const us = stockCommand(inch, "in") as unknown as typeof made;
+  expect(us.cmd.materials.A.leftovers![0].size[2]).toBeCloseTo(0.01905, 9);
+  const back = formFromStock({ ...STOCK, materials: us.cmd.materials, bands: { PVC: { ...(us.cmd.bands as Record<string, { thickness: number; price: number; reduce: boolean }>).PVC, over: 0 } } }, "in", []);
+  expect([back.materials.A.density, back.materials.A.leftovers, back.materials.A.over, back.bands[0].price]).toEqual(["40.5", "30 × 20 × 0.75 × 1", "0.5", "1.5"]);
+});
+
+it("says which of the new fields is wrong", () => {
+  const ok = formFromStock({ ...STOCK, bands: { PVC: { thickness: 0.001, price: 0, reduce: true, over: 0 } } }, "mm", []);
+  const bad = (patch: object) => stockCommand({ ...ok, materials: { A: { ...ok.materials["Birch ply"], ...patch } } }, "mm");
+  expect(bad({ sizes: "3050" })).toEqual({ error: "sizes" });
+  expect(bad({ sizes: "3050 x 1525 = 92 = 3" })).toEqual({ error: "sizes" });
+  expect(bad({ sizes: "3050 x 1525 = cheap" })).toEqual({ error: "price" });
+  expect(bad({ leftovers: "800 x 500" })).toEqual({ error: "leftovers" });
+  expect(bad({ leftovers: "800 x 500 x 18 x 1.5" })).toEqual({ error: "leftovers" });
+  expect(bad({ over: "1, 2, 3, 4" })).toEqual({ error: "over" });
+  expect(bad({ over: "-1" })).toEqual({ error: "over" });
+  expect(bad({ density: "heavy" })).toEqual({ error: "number" });
+  expect(stockCommand({ ...ok, bands: [{ ...ok.bands[0], thickness: "thin" }] }, "mm")).toEqual({ error: "band" });
+});
+
+it("lists parts by material and stock, and bands an edge with the banding in hand", () => {
+  const line = (over: Partial<Line>): Line => ({ material: "Ply", kind: "sheet", stock: "18 mm", name: "Shelf", qty: 2, numbers: [1, 2], ids: [5, 6], size: [1, 0.4, 0.018], cut: [1, 0.4, 0.018], edges: [null, null, null, null], turn: null, skip: false, weight: 3, board_feet: 0, ...over });
+  const g = linesByStock([line({}), line({ name: "Glass", skip: true }), line({ stock: "12 mm", qty: 1 })]);
+  expect(g.map((x) => [x.stock, x.lines.length, x.qty, x.weight])).toEqual([["18 mm", 2, 2, 3], ["12 mm", 1, 1, 3]]);
+  expect(toggleEdge([null, "Oak", null, null], 0, "PVC")).toEqual(["PVC", "Oak", null, null]);
+  expect(toggleEdge(["PVC", "Oak", null, null], 0, "PVC")).toEqual([null, "Oak", null, null]);
+  expect(toggleEdge(["PVC", "Oak", null, null], 1, "PVC")).toEqual(["PVC", "PVC", null, null]);
+  expect([bandOf(" New ", "PVC", ["Oak", "PVC"], "Band"), bandOf("", "PVC", ["Oak", "PVC"], "Band"), bandOf("", "gone", ["Oak"], "Band"), bandOf("", "", [], "Band")]).toEqual(["New", "PVC", "Oak", "Band"]);
 });

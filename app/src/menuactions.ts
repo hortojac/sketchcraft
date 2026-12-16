@@ -24,6 +24,10 @@ export interface MenuAction {
 /** everything the menus read from the app, and every handler they call */
 export interface MenuCtx {
   // the state the menus look at
+  /** a dimension is picked (Delete removes it) */
+  dimensionPicked: boolean;
+  /** a guide line is picked (Delete removes just it) */
+  guidePicked: boolean;
   selection: { total: number; faces: number; edges: number; groups: number; instances: number };
   canPaste: boolean;
   /** inside a group or component that is open for editing */
@@ -106,6 +110,8 @@ export interface MenuCtx {
   /** Window › Scratchpad (#686): the drawing panel beside the model */
   scratchpad: boolean;
   toggleScratchpad: () => void;
+  /** the tool sets and panels (#627): locked where they are, moved at all, and back to how they come (absent: not movable here) */
+  arrange?: { locked: boolean; moved: boolean; lock: (on: boolean) => void; reset: () => void };
   // panels, layout
   workspaceTo: (id: string) => void;
   showTab: (tab: "outliner" | "library" | "views") => void;
@@ -127,6 +133,8 @@ export interface MenuCtx {
     available: boolean;
     autoKey: boolean;
     key: (kind: "all" | "translate" | "rotate" | "scale") => void;
+    /** key the camera where the view is */
+    keyCamera: () => void;
     toggleAuto: () => void;
     deleteKeys: () => void;
     copyKeys: () => void;
@@ -193,7 +201,7 @@ export function buildMenuActions(c: MenuCtx): Record<string, MenuAction> {
   add("edit.copy", c.edit.copy, model && has);
   add("edit.paste", () => c.edit.paste(false), model && c.canPaste);
   add("edit.pasteinplace", () => c.edit.paste(true), model && c.canPaste);
-  add("edit.delete", c.edit.delete, model && has);
+  add("edit.delete", c.edit.delete, model && (has || c.dimensionPicked || c.guidePicked));
   add("edit.selectall", c.edit.selectAll, model);
   add("edit.selectnone", c.edit.selectNone, model && has);
   add("edit.growsel", () => c.edit.grow(false), model && (sel.faces > 0 || sel.edges > 0));
@@ -305,6 +313,8 @@ export function buildMenuActions(c: MenuCtx): Record<string, MenuAction> {
   add("win.views", () => c.showTab("views"), c.leftTabs.includes("views"));
   add("win.info", c.showRightPanel);
   add("win.scratchpad", c.toggleScratchpad, true, c.scratchpad);
+  add("win.lock", () => c.arrange?.lock(!c.arrange.locked), !!c.arrange, !!c.arrange?.locked);
+  add("win.arrange", () => c.arrange?.reset(), !!c.arrange?.moved);
   add("win.graph", c.open.graphEditor);
   add("win.dopesheet", c.open.dopeSheet);
   add("win.display", c.open.displaySettings);
@@ -315,6 +325,7 @@ export function buildMenuActions(c: MenuCtx): Record<string, MenuAction> {
   const picked = sel.groups + sel.instances > 0;
   const k = c.anim;
   for (const [id, kind] of [["key.set", "all"], ["key.translate", "translate"], ["key.rotate", "rotate"], ["key.scale", "scale"]] as const) add(id, () => k.key(kind), picked);
+  add("key.camera", k.keyCamera);
   add("key.auto", k.toggleAuto, true, k.autoKey);
   add("key.delete", k.deleteKeys, picked);
   add("key.copy", k.copyKeys, picked);

@@ -17,6 +17,8 @@ export interface AnimState {
   reverse: boolean;
   loop: boolean;
   autoKey: boolean;
+  /** playing and scrubbing look through the keyed camera */
+  camView: boolean;
   picked: Picked | null;
   /** the Dope Sheet and Graph Editor windows */
   sheet: boolean;
@@ -26,7 +28,7 @@ export interface AnimState {
   viewEnd: number | null;
 }
 
-let state: AnimState = { time: 0, playing: false, reverse: false, loop: true, autoKey: false, picked: null, sheet: false, graph: false, viewStart: null, viewEnd: null };
+let state: AnimState = { time: 0, playing: false, reverse: false, loop: true, autoKey: false, camView: true, picked: null, sheet: false, graph: false, viewStart: null, viewEnd: null };
 const subs = new Set<() => void>();
 
 export const animState = () => state;
@@ -47,8 +49,10 @@ export interface AnimActions {
   goto: (t: number, keepPlaying?: boolean) => void;
   /** go back to the model as it is drawn */
   stop: () => void;
+  /** key the camera at the playhead, where the view is now */
+  keyCamera: () => void;
 }
-export const animActions: AnimActions = { goto: () => {}, stop: () => {} };
+export const animActions: AnimActions = { goto: () => {}, stop: () => {}, keyCamera: () => {} };
 
 /** one value of the state (a component that reads only that re-renders only when it changes) */
 export function useAnimPick<T>(pick: (s: AnimState) => T): T {

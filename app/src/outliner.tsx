@@ -4,7 +4,7 @@
 // renamed in place; tags get a color, a solo and a rename.
 
 import { cleanLabel } from "./pluginclean";
-import { useMemo, useRef, useState, type ReactElement } from "react";
+import { memo, useMemo, useRef, useState, type ReactElement } from "react";
 import { ask } from "./ask";
 import { useLocale } from "./locale";
 import { type Reply, type Scene } from "./engine";
@@ -16,7 +16,7 @@ import { HatchControls } from "./hatchstyle";
 import { CutStyleControls } from "./cutstyle";
 import { CutPriority } from "./cutpriorityeditor";
 import { DEFAULT_TAG_SORT, TAG_PRESETS, TAG_SORTS, loadTagSort, loadTagStyles, rememberTags, saveTagSort, saveTagStyles, sortTags, type TagSort } from "./tagsort";
-import { buildTree, flatten, matching, MAX_OUTLINE_DEPTH, type Row, type TreeNode as Node } from "./grouptree";
+import { buildTree, flatten, matching, sameRows, MAX_OUTLINE_DEPTH, type Row, type TreeNode as Node } from "./grouptree";
 
 /** Rows deeper than this are drawn at this indent (a model can be nested far deeper than the panel is wide). */
 const INDENT_LEVELS = 24;
@@ -26,7 +26,8 @@ type Run = (cmd: Record<string, unknown>) => Promise<Reply>;
 const hex = (c: number[]) => "#" + c.map((x) => Math.round(Math.min(1, Math.max(0, x)) * 255).toString(16).padStart(2, "0")).join("");
 const unhex = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
 
-export function Outliner({ scene, sel, setSel, run, byTag, setByTag }: { scene: Scene; sel: Sel; setSel: (s: Sel) => void; run: Run; byTag: boolean; setByTag: (on: boolean) => void }) {
+/** (drawn again only when the model or the selection changes: a big model has thousands of rows) */
+export const Outliner = memo(function Outliner({ scene, sel, setSel, run, byTag, setByTag }: { scene: Scene; sel: Sel; setSel: (s: Sel) => void; run: Run; byTag: boolean; setByTag: (on: boolean) => void }) {
   const { t } = useLocale();
   const [renaming, setRenaming] = useState<number | null>(null);
   const [name, setName] = useState("");
@@ -37,11 +38,16 @@ export function Outliner({ scene, sel, setSel, run, byTag, setByTag }: { scene: 
   const full = useMemo(() => buildTree(scene), [scene]);
   // searching: rows whose name or tag matches, with the groups they sit in. The rows are one flat list worked out
   // without recursion (a model nested hundreds of levels deep must not overflow the stack), indented by their depth.
-  const { rows, cut, more } = useMemo(() => {
+  const { rows: built, cut, more } = useMemo(() => {
     const searching = query.trim() !== "";
     const only = searching ? matching(full, query) : null;
     return flatten(full, (id) => searching || !closed.has(id), only);
   }, [full, query, closed]);
+  // a part moved, or a face drawn, changes none of these rows: the list they were drawn from is kept, and so are they
+  const lastRows = useRef(built);
+  if (lastRows.current !== built && !sameRows(lastRows.current, built)) lastRows.current = built;
+  const rows = lastRows.current;
+  const tagColors = JSON.stringify(scene.tagColors ?? null);
   // pointer dragging (HTML5 drag-and-drop is taken over by the desktop
   // webview for file drops, so rows move with plain pointer events)
   const press = useRef<{ x: number; y: number; ids: number[] } | null>(null);
@@ -179,6 +185,9 @@ export function Outliner({ scene, sel, setSel, run, byTag, setByTag }: { scene: 
     );
   };
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const rowEls = useMemo(() => rows.map(row), [rows, sel, setSel, run, t, renaming, name, closed, over, query, tagColors]);
+
   return (
     <>
       {(scene.editing != null || scene.activeGroup != null) && (
@@ -214,7 +223,7 @@ export function Outliner({ scene, sel, setSel, run, byTag, setByTag }: { scene: 
       )}
       <ul className="otree" role="tree" aria-label={t("outliner.hierarchy")}>
         {query.trim() && !rows.length && <li className="empty">{t("outliner.nothingNamed").replace("{q}", () => String(query.trim()))}</li>}
-        {rows.map(row)}
+        {rowEls}
         {cut > 0 && <li className="muted-row">{t(cut === 1 ? "outliner.deep.one" : "outliner.deep.many").replace("{n}", () => String(String(cut))).replace("{max}", () => String(String(MAX_OUTLINE_DEPTH)))}</li>}
         {more > 0 && <li className="muted-row" data-more-rows>{t(more === 1 ? "outliner.more.one" : "outliner.more.many").replace("{n}", () => String(String(more)))}</li>}
         {scene.loose > 0 && (
@@ -234,7 +243,7 @@ export function Outliner({ scene, sel, setSel, run, byTag, setByTag }: { scene: 
       <Tags scene={scene} sel={sel} run={run} byTag={byTag} setByTag={setByTag} />
     </>
   );
-}
+});
 
 export function Tags({ scene, sel, run, byTag, setByTag }: { scene: Scene; sel: Sel; run: Run; byTag: boolean; setByTag: (on: boolean) => void }) {
   const { t: tr } = useLocale();

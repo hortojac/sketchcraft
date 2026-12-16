@@ -23,6 +23,7 @@ The [guide](guide/README.md), in eleven short chapters:
 - [AI agents over MCP](dev/mcp.md)
 - [Bring your own AI: setup and recipes](dev/ai-recipes.md)
 - [Writing a plugin](PLUGINS.md)
+- [Write a plugin in 10 minutes, and publish it](PUBLISH-A-PLUGIN.md)
 - [SketchUp Ruby scripts](dev/sketchup-ruby.md): what runs, and how
 - [Building, running and testing](dev/building.md)
 - [How SketchCraft is built](dev/architecture.md)

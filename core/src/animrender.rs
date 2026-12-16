@@ -1,5 +1,5 @@
 //! Render the animation as a video (#412): every frame of the range, posed at its time and drawn with the photoreal path
-//! tracer from one fixed camera, then joined into an H.264 .mp4 with ffmpeg.
+//! tracer through the keyed camera (or from one fixed camera when it has no keys), then joined into an H.264 .mp4 with ffmpeg.
 //!
 //! It is a job that runs while the app goes on: `anim_render` starts it, `anim_render_status` reports how many frames
 //! are done (and the latest one, small, as a preview), `anim_render_stop` ends it. One job at a time. Nothing in it
@@ -33,6 +33,8 @@ pub struct Params {
     pub end: usize,
     pub fps: f64,
     pub opts: PtOpts,
+    /// stay with `opts.camera` even when the camera has keys
+    pub fixed_camera: bool,
 }
 
 #[derive(Default, Clone, Debug)]
@@ -110,7 +112,7 @@ pub fn start(p: Params) -> Result<VideoJob> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         if !p.model.anim.has_keys() {
-            bail!("there is nothing animated: key a group or a component first");
+            bail!("{}", crate::anim::NOTHING_KEYED);
         }
         let ext = std::path::Path::new(&p.path).extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
         if ext != "mp4" {
@@ -141,16 +143,25 @@ pub fn start(p: Params) -> Result<VideoJob> {
     }
 }
 
+/// The keyed camera at frame `k`, unless the video keeps to one.
+#[cfg(not(target_arch = "wasm32"))]
+fn camera_of(p: &Params, k: usize) -> Option<crate::render::CameraSpec> {
+    if p.fixed_camera { None } else { crate::anim::camera_at(&p.model, k as f64 / p.fps) }
+}
+
 /// Draw, then join. `Ok(Some(path))` when the video is saved, `Ok(None)` when it was stopped.
 #[cfg(not(target_arch = "wasm32"))]
 fn work(p: &Params, total: usize, dir: &crate::safety::TempDir, state: &Mutex<State>, stop: &AtomicBool) -> Result<Option<String>> {
-    let eye = glam::DVec3::from(p.opts.camera.eye);
     for i in 0..total {
         if stop.load(Ordering::SeqCst) {
             return Ok(None);
         }
-        let m = frame_model(&p.model, p.fps, p.start + i, eye);
-        let img = crate::pt::render(&m, &p.opts);
+        let opts = match camera_of(p, p.start + i) {
+            Some(camera) => PtOpts { camera, ..p.opts.clone() },
+            None => p.opts.clone(),
+        };
+        let m = frame_model(&p.model, p.fps, p.start + i, glam::DVec3::from(opts.camera.eye));
+        let img = crate::pt::render(&m, &opts);
         crate::safety::save_image(&img, dir.path().join(format!("frame_{i:05}.png")))?;
         let png = preview_png(&img);
         let mut s = state.lock().unwrap_or_else(|e| e.into_inner());

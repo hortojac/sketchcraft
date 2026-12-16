@@ -1,0 +1,15 @@
+[package]
+name = "sketchcraft-viewmath"
+version = "0.3.21"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/jasonsutter87/sketchcraft"
+description = "The maths the 3D view needs at every pointer move, shared by the engine and the window."
+publish = false
+
+[lib]
+name = "viewmath"
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+glam = "0.30"

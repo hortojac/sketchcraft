@@ -9,6 +9,7 @@ use super::ir::*;
 use crate::drafting::{DimMode, Dimension};
 use crate::model::Model;
 use glam::DVec3;
+use viewmath::paper::{DimLine, Way};
 
 /// Broken anchors and their spans.
 pub const BROKEN: Rgb = [214, 0, 143];
@@ -46,20 +47,13 @@ pub fn draw(cv: &mut Cv, pens: &Pens, d: &DimDraw) {
         return;
     }
     let pos: Vec<[f64; 2]> = (0..n).map(|i| d.pts[i].unwrap_or(d.last[i])).collect();
-    let dir = match d.mode {
-        DimMode::Horizontal => [1.0, 0.0],
-        DimMode::Vertical => [0.0, 1.0],
-        _ => {
-            let (dx, dy) = (pos[n - 1][0] - pos[0][0], pos[n - 1][1] - pos[0][1]);
-            let l = dx.hypot(dy);
-            if l < 1e-9 { [1.0, 0.0] } else { [dx / l, dy / l] }
-        }
+    let way = match d.mode {
+        DimMode::Horizontal => Way::Horizontal,
+        DimMode::Vertical => Way::Vertical,
+        _ => Way::Aligned,
     };
-    // the side a positive offset goes: up the sheet for a level line, to the right for a plumb one
-    let nrm = [dir[1], -dir[0]];
-    let dot = |p: [f64; 2], v: [f64; 2]| p[0] * v[0] + p[1] * v[1];
-    let sign = if d.offset_mm >= 0.0 { 1.0 } else { -1.0 };
-    let nref = pos.iter().map(|p| dot(*p, nrm)).fold(if sign > 0.0 { f64::MIN } else { f64::MAX }, |a, b| if sign > 0.0 { a.max(b) } else { a.min(b) });
+    let line = DimLine::new(&pos, way, d.offset_mm);
+    let DimLine { dir, nrm, sign, .. } = line;
     let h_mm = cv.h_mm;
     let to = |p: [f64; 2]| (p[0] * PT, (h_mm - p[1]) * PT);
     for (k, (i, j, value)) in d.spans.iter().enumerate() {
@@ -67,9 +61,8 @@ pub fn draw(cv: &mut Cv, pens: &Pens, d: &DimDraw) {
         let ink = if broken { BROKEN } else { pens.ink };
         let pen = |w: f64| Pen::new(w, ink);
         // a baseline set stacks one line per span
-        let c = nref + d.offset_mm + if d.mode == DimMode::Baseline { sign * 7.0 * k as f64 } else { 0.0 };
-        let on = |p: [f64; 2]| [dir[0] * dot(p, dir) + nrm[0] * c, dir[1] * dot(p, dir) + nrm[1] * c];
-        let (a, b) = (on(pos[*i]), on(pos[*j]));
+        let row = if d.mode == DimMode::Baseline { k } else { 0 };
+        let (a, b) = (line.on(pos[*i], row), line.on(pos[*j], row));
         let (pa, pb) = (to(a), to(b));
         cv.line(pa, pb, &pen(pens.thin));
         for (from, at) in [(pos[*i], a), (pos[*j], b)] {

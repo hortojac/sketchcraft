@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SPLINE_SEGMENTS, MAX_SPAN_SEGMENTS, segmentCount, splinePoints, type P3 } from "../src/curvemath";
+import { DEFAULT_SPLINE_SEGMENTS, MAX_SPAN_SEGMENTS, segmentCount, splinePoints, type P3 } from "../src/viewmath";
 
 const close = (a: P3, b: P3, tol = 1e-9) => a.every((v, i) => Math.abs(v - b[i]) < tol);
 

@@ -162,12 +162,7 @@ impl Model {
         at.iter().copied().find(|&x| x != e && t.faces_of(x).iter().all(|f| !mine.contains(f)))
     }
 
-    /// The edge ring through `edge`: the edges across from each other over strips of quads.
-    pub fn select_ring(&self, edge: Id) -> Result<Vec<Id>> {
-        Ok(self.select_ring_closed(edge)?.0)
-    }
-
-    /// The ring, in order along the strip, and whether it closes on itself (round a cylinder).
+    /// The edge ring through `edge`: the edges across from each other over strips of quads, in order, and whether it closes on itself (round a cylinder).
     pub fn select_ring_closed(&self, edge: Id) -> Result<(Vec<Id>, bool)> {
         let group = self.edge_group(edge)?;
         let t = Topo::of(self, group);

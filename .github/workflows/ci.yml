@@ -52,8 +52,12 @@ jobs:
             fi
           done
       - uses: dtolnay/rust-toolchain@263313d2989f864a2b8613f97277288638e7d8f8 # rust 1.99.1 (its version branch)
+      # each of the 160 or so test programs holds the whole engine: with full debug info they fill the runner's disk. Line
+      # tables keep the file and line in a backtrace
       - name: Engine tests
-        run: cargo test --locked -p sketchcraft-core
+        env:
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
+        run: cargo test --locked -p sketchcraft-core -p sketchcraft-viewmath
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -64,6 +68,12 @@ jobs:
       - name: Vendored Opal is the exact files we checked in
         working-directory: app/public/ruby
         run: sha256sum -c SHA256SUMS
+      # the maths the window and the engine share (viewmath/, #729): the module checked in is the one the Rust builds
+      - name: The view's WebAssembly is built from viewmath/
+        run: |
+          rustup target add wasm32-unknown-unknown
+          npm ci --ignore-scripts --prefix tools/viewmath
+          node tools/viewmath/build.mjs --check
       - name: App type check
         working-directory: app
         run: npx tsc --noEmit

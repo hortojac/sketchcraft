@@ -47,7 +47,7 @@ end
 class Array
   def pack(fmt)
     items = dup
-    out = +""
+    out = [] # (a Ruby string can't grow in place here)
     fmt.to_s.scan(/([a-zA-Z])(\*|\d+)?/).each do |d, n|
       case d
       when "a", "A"
@@ -57,6 +57,10 @@ class Array
       when "U"
         cnt = n == "*" ? items.length : (n || 1).to_i
         cnt.times { out << items.shift.chr }
+      when "P", "p"
+        # a pointer: there is none, but its size is how scripts tell 64 bits from 32
+        items.shift
+        out << "\0" * 8
       else
         size = { "C" => 1, "c" => 1, "S" => 2, "s" => 2, "v" => 2, "n" => 2, "L" => 4, "l" => 4, "V" => 4, "N" => 4 }[d]
         raise ArgumentError, "pack(#{d}) isn't supported in SketchCraft yet" unless size
@@ -69,62 +73,59 @@ class Array
         end
       end
     end
-    out
+    out.join
   end
 end
 
 module SC
   KEYS = {}
 
-  # the model's faces as they were when the run started (host sends them as meters)
-  def self.seed_model(model)
-    snap = `globalThis.__model`
-    return if `#{snap} == null`
-    in_ = 1.0 / M_PER_IN
-    verts = {}
-    edges = {}
-    etarget = {}
-    groups = {}
-    (`#{snap}.groups || []`).each do |g|
-      id = `#{g}.id`
-      groups[id] = Sketchup::Selected.new(id, `#{g}.name || ""`, `#{g}.kind || "group"`)
+  # the model changed while a tool was in use: read it again. What the script made is in it now as the model's own;
+  # the selection stays what it was.
+  def self.reseed(snap)
+    model = Sketchup.active_model
+    picked = model.selection.to_a.dup
+    `globalThis.__model = #{snap}; globalThis.__selection = []`
+    SC.seed_model(model)
+    model.selection.replace_silently(picked.map { |e| e.real_id ? entity_by_id(e.real_id) : e }.compact)
+  end
+
+  # what the script keeps between runs: attributes on the model (saved in the file), and write_default (on this computer).
+  # `saved_out` has them as JSON text when they changed, else nil
+  def self.saved(what)
+    (@saved ||= {})[what] ||= begin
+      text = `(globalThis.__saved || {})[#{what}] || ""`
+      text.empty? ? {} : JSON.parse(text)
     end
-    index = {}
-    (`#{snap}.faces || []`).each do |f|
-      id = `#{f}.id`
-      gid = `#{f}.group`
-      gid = nil if `#{gid} == null`
-      target = gid && groups[gid] ? groups[gid].entities : model.entities
-      outer = (`#{f}.outer || []`).map { |p| Geom::Point3d.new(`#{p}[0]` * in_, `#{p}[1]` * in_, `#{p}[2]` * in_) }
-      next if outer.length < 3
-      nrm = `#{f}.normal`
-      face = Sketchup::Face.new(id.to_s, outer, Geom::Vector3d.new(`#{nrm}[0]`, `#{nrm}[1]`, `#{nrm}[2]`))
-      face.instance_variable_set(:@real, true)
-      face.instance_variable_set(:@material, `#{f}.material`)
-      inner = (`#{f}.inner || []`).map { |h| h.map { |p| Geom::Point3d.new(`#{p}[0]` * in_, `#{p}[1]` * in_, `#{p}[2]` * in_) } }
-      face.instance_variable_set(:@inner, inner)
-      vs = outer.map { |p| verts[SC.key(p)] ||= Sketchup::Vertex.new(p) }
-      es = outer.each_index.map do |i|
-        a = vs[i]
-        b = vs[(i + 1) % vs.length]
-        k = [SC.key(a.position), SC.key(b.position)].sort.join("|")
-        e = (edges[k] ||= Sketchup::Edge.new(nil, a.position, b.position).tap { |x| x.link(a, b); etarget[x] = target })
-        e.add_face(face)
-        e
-      end
-      face.link(vs, es)
-      index[id] = face
-      target.keep(face)
+  end
+
+  def self.saved_out(what)
+    h = (@saved ||= {})[what]
+    return nil if h.nil?
+    now = JSON.generate(plain(h))
+    was = (@saved_was ||= {})[what] || `(globalThis.__saved || {})[#{what}] || "{}"`
+    return nil if now == was
+    @saved_was[what] = now
+    now
+  end
+
+  # only what a file can hold: numbers, text, true/false and lists of them
+  def self.plain(v)
+    case v
+    when Hash then v.each_with_object({}) { |(k, x), o| o[k.to_s] = plain(x) unless x.nil? }
+    when Array then v.map { |x| plain(x) }
+    when String, Symbol then v.to_s
+    when true, false then v
+    when Numeric then v.to_f.finite? ? (v == v.to_i ? v.to_i : v.to_f) : nil
+    when Geom::Point3d, Geom::Vector3d then v.to_a
     end
-    edges.each_value { |e| etarget[e].keep(e) }
-    @snapshot_faces = index
-    @snapshot_groups = groups
-    sel = `globalThis.__selection || []`
-    items = sel.map do |s|
-      id = `#{s}.id`
-      index[id] || groups[id] || Sketchup::Selected.new(id, `#{s}.name || ""`, `#{s}.kind`)
-    end
-    model.selection.replace_silently(items)
+  end
+
+  # what the tool draws now, as lines (metres) for the app to show
+  def self.draw_now
+    `globalThis.__draw = []`
+    t = @tool
+    t.draw(view) if t && t.respond_to?(:draw)
   end
 
   def self.key(p); "#{(p.x * 1000).round},#{(p.y * 1000).round},#{(p.z * 1000).round}"; end
@@ -138,12 +139,12 @@ module SC
   def self.status=(t); @status = t; `globalThis.__status = #{t.to_s}`; end
 
   def self.view; @view ||= Sketchup::View.new; end
-  def self.entity_by_id(i); (@snapshot_faces && @snapshot_faces[i]) || (@snapshot_groups && @snapshot_groups[i]); end
   def self.tool; @tool; end
+  def self.tool?; !@tool.nil?; end
   def self.tool=(t); @tool = t; end
   def self.dialogs; @dialogs ||= []; end
   def self.timers; @timers ||= {}; end
-  def self.defaults; @defaults ||= {}; end
+  def self.defaults; saved("defaults"); end
 
   def self.at(ev)
     a = `#{ev}.at`
@@ -155,7 +156,12 @@ module SC
   def self.dispatch(events)
     events.each do |ev|
       t = `#{ev}.type`.to_s
+      if t == "model"
+        reseed(`#{ev}.model`)
+        next
+      end
       v = view
+      v.look(`#{ev}.view`) if `#{ev}.view != null`
       v.point = SC.at(ev) if SC.at(ev)
       x = (`#{ev}.x` || 0).to_i
       y = (`#{ev}.y` || 0).to_i
@@ -179,7 +185,7 @@ module SC
       when "resume" then tl.resume(v) if tl && tl.respond_to?(:resume)
       when "selection"
         ids = (`#{ev}.ids` || [])
-        items = ids.map { |i| @snapshot_faces && @snapshot_faces[i] || @snapshot_groups && @snapshot_groups[i] || Sketchup::Selected.new(i, "", "face") }
+        items = ids.map { |i| entity_by_id(i) || Sketchup::Selected.new(i, "", "face") }
         Sketchup.active_model.selection.replace(items)
       when "dialog"
         d = dialogs[`#{ev}.id`.to_i]
@@ -191,7 +197,7 @@ module SC
       else
         raise "unknown event #{t}"
       end
-      tl.draw(v) if tl && tl.respond_to?(:draw)
+      draw_now
     end
   end
 
@@ -294,13 +300,10 @@ module Sketchup
     def edges; (@edges ||= []); end
     def faces; edges.flat_map(&:faces).uniq; end
     def link_edge(e); (@edges ||= []) << e unless (@edges ||= []).include?(e); end
-    def ==(o); o.is_a?(Vertex) && position == o.position; end
   end
 
   class Edge
-    def link(a, b); @verts = [a, b]; a.link_edge(self); b.link_edge(self); end
     def add_face(f); (@faces ||= []) << f unless (@faces ||= []).include?(f); end
-    def faces; @faces ||= []; end
     def start; @verts ? @verts[0] : Vertex.new(@points[0]); end
     def end; @verts ? @verts[1] : Vertex.new(@points[1]); end
     def all_connected; Sketchup.connected_to(self); end
@@ -312,22 +315,12 @@ module Sketchup
     def common_face(o); (faces & o.faces).first; end
     def reversed_in?(f); false; end
     def typename; "Edge"; end
-    def erase!; SC.unsupported("Edge#erase! (an edge of existing geometry)") unless @ref; super; end
   end
 
   class Face
-    def link(vs, es); @vert_objs = vs; @edge_objs = es; end
-    def vertices; @vert_objs || @outer.map { |p| Vertex.new(p) }; end
-    def edges; @edge_objs || (0...@outer.length).map { |i| Edge.new(nil, @outer[i], @outer[(i + 1) % @outer.length]) }; end
-    def loops; [LoopOf.new(self, edges, vertices)] + (@inner || []).map { |h| LoopOf.new(self, [], h.map { |p| Vertex.new(p) }) }; end
     def outer_loop; loops[0]; end
     def typename; "Face"; end
-    def parent; Sketchup.active_model; end
     def all_connected; Sketchup.connected_to(self); end
-    def classify_point(p)
-      a = Geom::Point3d.new(p)
-      Geom.point_in_polygon_2D(a, @outer) ? 1 : 16
-    end
     # sweep this face along a path of edges / a curve / points (Follow Me)
     def followme(*path)
       pts = SC.path_points(path)
@@ -340,7 +333,6 @@ module Sketchup
   class LoopOf
     attr_reader :face, :edges, :vertices
     def initialize(face, edges, vertices); @face = face; @edges = edges; @vertices = vertices; end
-    def outer?; @face.outer.length == @vertices.length && @face.vertices.zip(@vertices).all? { |a, b| a.equal?(b) || a.position == b.position }; end
     def edgeuses; @edges; end
   end
 
@@ -375,6 +367,7 @@ module Sketchup
     def typename; "Group"; end
   end
   class Selected
+    def real_id; @ref_id; end
     def vertices; []; end
     def edges; []; end
   end
@@ -450,6 +443,10 @@ module Sketchup
      ComponentObserver].each { |n| const_set(n, Class.new) unless const_defined?(n) }
 
   class Entity
+    # the model is read again after a change, so the same face can be two objects: they are the same entity
+    def ==(o); equal?(o) || (!real_id.nil? && o.is_a?(Entity) && o.real_id == real_id); end
+    def eql?(o); self == o; end
+    def hash; real_id.nil? ? super : real_id.hash; end
     def observers; @observers ||= []; end
     def add_observer(o); observers << o; true; end
     def remove_observer(o); observers.delete(o); true; end
@@ -486,9 +483,11 @@ module Sketchup
     def start_operation(*a); SC.notify(observers, :onTransactionStart, self); true; end
     def commit_operation; SC.notify(observers, :onTransactionCommit, self); true; end
     def definition_list; definitions; end
-    def get_attribute(d, k, default = nil); (@attrs ||= {}).fetch(d, {}).fetch(k, default); end
-    def set_attribute(d, k, v); ((@attrs ||= {})[d] ||= {})[k] = v; end
-    def attribute_dictionary(n, create = false); (@attrs ||= {})[n] ||= {} if create; (@attrs ||= {})[n]; end
+    # kept in the model file, for this plugin (see SC.saved)
+    def get_attribute(d, k, default = nil); (SC.saved("attrs")[d.to_s] || {}).fetch(k.to_s, default); end
+    def set_attribute(d, k, v); (SC.saved("attrs")[d.to_s] ||= {})[k.to_s] = v; end
+    def delete_attribute(d, k = nil); k.nil? ? SC.saved("attrs").delete(d.to_s) : (SC.saved("attrs")[d.to_s] || {}).delete(k.to_s); end
+    def attribute_dictionary(n, create = false); SC.saved("attrs")[n.to_s] ||= {} if create; SC.saved("attrs")[n.to_s]; end
     def modified?; false; end
     def valid?; true; end
     def guid; "sketchcraft"; end
@@ -549,15 +548,27 @@ module Sketchup
     def statusText; ""; end
   end
 
+  # the app's camera (inches), as the last event gave it
   class Camera
-    def eye; Geom::Point3d.new(100, -100, 100); end
-    def target; Geom::Point3d.new(0, 0, 0); end
-    def direction; Geom::Vector3d.new(-1, 1, -1).normalize; end
-    def up; Geom::Vector3d.new(0, 0, 1); end
-    def perspective?; true; end
-    def fov; 35.0; end
+    attr_reader :eye, :target, :fov
+    def initialize
+      @eye = Geom::Point3d.new(100, -100, 100)
+      @target = Geom::Point3d.new(0, 0, 0)
+      @up = Geom::Vector3d.new(0, 0, 1)
+      @fov = 35.0
+    end
+    def look(eye, target, up, fov, height); @eye = eye; @target = target; @up = up; @fov = fov; @height = height; end
+    def direction; (@target - @eye).normalize; end
+    # square to the direction, as SketchUp's
+    def up; xaxis.cross(direction).normalize; end
+    def perspective?; @height.nil?; end
+    # how tall the view is in the model, for a parallel view
+    def height; @height; end
     def zaxis; direction; end
-    def xaxis; Geom::Vector3d.new(1, 1, 0).normalize; end
+    def xaxis
+      x = direction.cross(@up)
+      x.length < 1e-9 ? Geom::Vector3d.new(1, 0, 0) : x.normalize
+    end
     def yaxis; up; end
   end
 
@@ -566,13 +577,14 @@ module Sketchup
     def initialize(*a); @position = a[0].is_a?(Geom::Point3d) ? a[0] : nil; @valid = !@position.nil?; end
     def pick(view, x, y, ref = nil)
       @position = view.point
+      @face = view.pick_ids.map { |i| SC.entity_by_id(i) }.find { |e| e.is_a?(Face) }
       @valid = !@position.nil?
       @valid
     end
     def valid?; @valid; end
-    def clear; @position = nil; @valid = false; end
-    def copy!(o); @position = o.position; @valid = o.valid?; self; end
-    def face; nil; end
+    def clear; @position = nil; @valid = false; @face = nil; end
+    def copy!(o); @position = o.position; @valid = o.valid?; @face = o.face; self; end
+    def face; @face; end
     def edge; nil; end
     def vertex; nil; end
     def instance_path; nil; end
@@ -608,27 +620,139 @@ module Sketchup
 
   class View
     attr_accessor :point, :cursor, :pick_ids
-    DRAW_CALLS = %w[draw draw2d draw_line draw_lines draw_points draw_polyline draw_text drawing_color= line_width=
-                    line_stipple= set_color_from_line draw_geometry].freeze
-    def initialize; @point = nil; @cursor = [0, 0]; @pick_ids = []; @camera = Camera.new; end
-    DRAW_CALLS.each { |n| define_method(n) { |*_a| nil } }
+    attr_reader :vpwidth, :vpheight, :camera
+    MAX_LINES = 5000
+    def initialize
+      @point = nil
+      @cursor = [0, 0]
+      @pick_ids = []
+      @camera = Camera.new
+      @vpwidth = 1280
+      @vpheight = 800
+      @color = nil
+    end
+
+    # the camera and the size of the view, from the app (metres)
+    def look(v)
+      at = ->(p) { [`#{p}[0]` / SC::M_PER_IN, `#{p}[1]` / SC::M_PER_IN, `#{p}[2]` / SC::M_PER_IN] }
+      tall = `#{v}.height == null ? nil : #{v}.height`
+      @camera.look(Geom::Point3d.new(*at.(`#{v}.eye`)), Geom::Point3d.new(*at.(`#{v}.target`)), Geom::Vector3d.new(`#{v}.up[0]`, `#{v}.up[1]`, `#{v}.up[2]`), `#{v}.fov`, tall.nil? ? nil : tall / SC::M_PER_IN)
+      @vpwidth = `#{v}.w`
+      @vpheight = `#{v}.h`
+    end
+
+    # ---- drawing: what a tool draws is shown as lines (a filled shape, as its outline); text is not shown
+
+    def drawing_color=(c)
+      @color = begin
+        k = c.is_a?(Color) ? c : Color.new(c)
+        "#" + [k.red, k.green, k.blue].map { |n| n.to_i.clamp(0, 255).to_s(16).rjust(2, "0") }.join
+      rescue StandardError
+        nil
+      end
+    end
+    def line_width=(w); w; end
+    def line_stipple=(s); s; end
+    # by its direction, as SketchUp's: red, green and blue along the axes
+    def set_color_from_line(a, b)
+      d = SC.vec(b) - SC.vec(a)
+      self.drawing_color = if d.length < 1e-9 then "black"
+                           elsif d.parallel?(Geom::Vector3d.new(1, 0, 0)) then [224, 57, 62]
+                           elsif d.parallel?(Geom::Vector3d.new(0, 1, 0)) then [46, 157, 91]
+                           elsif d.parallel?(Geom::Vector3d.new(0, 0, 1)) then [31, 111, 235]
+                           else "black"
+                           end
+    end
+
+    def seg(a, b)
+      return if `globalThis.__draw.length` >= MAX_LINES
+      p = SC.m(a)
+      q = SC.m(b)
+      `globalThis.__draw.push({from: #{p}, to: #{q}, color: #{@color.nil? ? `undefined` : @color}})`
+      nil
+    end
+
+    def points_in(args)
+      args = args.reject { |a| a.is_a?(Hash) }
+      args = args[0] if args.length == 1 && args[0].is_a?(Array) && !args[0][0].is_a?(Numeric)
+      args
+    end
+
+    def ring(pts); pts.each_with_index { |p, i| seg(p, pts[(i + 1) % pts.length]) } if pts.length > 1; end
+
+    def draw(mode, *args)
+      pts = points_in(args)
+      case mode
+      when 0 then draw_points(pts)
+      when 1 then pts.each_slice(2) { |a, b| seg(a, b) if b }
+      when 2, 9 then ring(pts)
+      when 3 then pts.each_cons(2) { |a, b| seg(a, b) }
+      when 4 then pts.each_slice(3) { |t| ring(t) if t.length == 3 }
+      when 5 then pts.each_cons(3) { |t| ring(t) }
+      when 6 then (1...pts.length - 1).each { |i| ring([pts[0], pts[i], pts[i + 1]]) }
+      when 7 then pts.each_slice(4) { |t| ring(t) if t.length == 4 }
+      when 8 then (0..pts.length - 4).step(2) { |i| ring([pts[i], pts[i + 1], pts[i + 3], pts[i + 2]]) } if pts.length > 3
+      end
+      self
+    end
+    def draw_line(*args); draw(1, *args); end
+    def draw_lines(*args); draw(1, *args); end
+    def draw_polyline(*args); draw(3, *args); end
+    # a small cross at each point, `size` pixels across
+    def draw_points(pts, size = 6, _style = 1, color = nil)
+      self.drawing_color = color if color
+      pts = [pts] unless pts.is_a?(Array) && !pts[0].is_a?(Numeric)
+      pts.each do |p|
+        q = Geom::Point3d.new(*SC.pt(p))
+        r = pixels_to_model(size / 2.0, q)
+        x = camera.xaxis.scale(r)
+        y = camera.yaxis.scale(r)
+        seg(q - x, q + x)
+        seg(q - y, q + y)
+      end
+      self
+    end
+    # in pixels on the screen: on the plane through what the camera looks at, so it shows where it should
+    def draw2d(mode, *args); draw(mode, points_in(args).map { |p| on_screen(SC.pt(p)) }); end
+    def draw_text(*_); self; end
+
+    # ---- the model and the screen
+
+    # pixels per inch, for something `z` inches ahead of the camera
+    def scale_at(z)
+      return @vpheight / camera.height if camera.height
+      (@vpheight / 2.0) / Math.tan(camera.fov * Math::PI / 360.0) / [z, 1e-6].max
+    end
+    def ahead(pt); (Geom::Point3d.new(*SC.pt(pt)) - camera.eye).dot(camera.direction); end
+    def on_screen(p)
+      z = camera.eye.distance(camera.target)
+      k = scale_at(z)
+      camera.eye + camera.direction.scale(z) + camera.xaxis.scale((p[0] - @vpwidth / 2.0) / k) + camera.yaxis.scale((@vpheight / 2.0 - p[1]) / k)
+    end
+    def screen_coords(pt)
+      d = Geom::Point3d.new(*SC.pt(pt)) - camera.eye
+      k = scale_at(d.dot(camera.direction))
+      Geom::Point3d.new(@vpwidth / 2.0 + d.dot(camera.xaxis) * k, @vpheight / 2.0 - d.dot(camera.yaxis) * k, 0)
+    end
+    def pickray(x = nil, y = nil)
+      x, y = x if x.is_a?(Array)
+      far = on_screen([x || @cursor[0], y || @cursor[1]])
+      return [far - camera.direction.scale(camera.eye.distance(camera.target)), camera.direction] if camera.height
+      [camera.eye, (far - camera.eye).normalize]
+    end
+    def pixels_to_model(px, pt); px / scale_at(ahead(pt)); end
+
     def invalidate; self; end
     def refresh; self; end
     def model; Sketchup.active_model; end
-    def camera; @camera; end
-    def vpwidth; 1280; end
-    def vpheight; 800; end
     def inputpoint(x = nil, y = nil, *_); InputPoint.new(@point); end
     def pick_helper(*_); PickHelper.new; end
-    def pickray(*_); [camera.eye, camera.direction]; end
-    def screen_coords(pt); Geom::Point3d.new(@cursor[0], @cursor[1], 0); end
     def guess_target_view; self; end
     def tooltip=(t); `globalThis.__tooltip = #{t.to_s}`; end
     def lock_inference(*_); end
     def zoom_extents; self; end
     def center; self; end
     def text_bounds(*_); Geom::BoundingBox.new; end
-    def pixels_to_model(px, pt); px * 0.5; end
     def remember_camera; self; end
     def add_observer(o); (@observers ||= []) << o; true; end
     def remove_observer(o); (@observers ||= []).delete(o); true; end
@@ -851,6 +975,8 @@ end
 
 module Win32; end
 
+ENV["TMPDIR"] ||= "/tmp" if defined?(ENV)
+
 # the parts of Set that Opal's lacks
 class Set
   def &(o); self.class.new(to_a.select { |x| o.include?(x) }); end unless method_defined?(:&)
@@ -877,3 +1003,45 @@ class SCConsole
   def flush; self; end
 end
 SKETCHUP_CONSOLE = SCConsole.new
+
+# The only files a script can see are its own Ruby files, by name; nothing on the disk.
+module SC
+  def self.files; `Object.keys(Opal.modules)`.map { |m| "/#{m.sub(/\A\/+/, '')}.rb" }; end
+  def self.plain_path(path); "/" + path.to_s.sub(/\A(\.?\/)+/, ""); end
+end
+
+class Dir
+  def self.glob(pattern, *_)
+    list = pattern.is_a?(Array) ? pattern : [pattern]
+    list.flat_map do |pat|
+      re = SC.plain_path(pat).gsub(/\{([^}]*)\}|\*\*\/|\*|\?|[.+^$()|\[\]\\]/) do |t|
+        if t.start_with?("{") then "(?:#{t[1..-2].split(',').join('|')})"
+        elsif t == "**/" then "(?:.*/)?"
+        elsif t == "*" then "[^/]*"
+        elsif t == "?" then "[^/]"
+        else "\\" + t
+        end
+      end
+      r = Regexp.new("^" + re + "$", Regexp::IGNORECASE)
+      SC.files.select { |f| f =~ r }
+    end.sort
+  end
+  def self.[](*pats); glob(pats); end
+  def self.exist?(path); File.directory?(path); end
+  def self.entries(path); (glob(File.join(path, "*")).map { |f| File.basename(f) }); end
+end
+
+class File
+  class << self
+    def file?(path); p = SC.plain_path(path).downcase; SC.files.any? { |f| f.downcase == p }; end
+    def directory?(path); p = SC.plain_path(path).downcase.chomp("/") + "/"; SC.files.any? { |f| f.downcase.start_with?(p) }; end
+    def exist?(path); file?(path) || directory?(path); end
+    alias readable? exist?
+    def writable?(_); false; end
+    def read(path, *_); SC.unsupported("File.read (#{File.basename(path.to_s)}: a script can't read files)"); end
+    def open(path, *_); SC.unsupported("File.open (#{File.basename(path.to_s)}: a script can't open files)"); end
+    alias write open
+    alias readlines read
+    alias delete open
+  end
+end

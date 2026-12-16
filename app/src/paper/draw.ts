@@ -42,6 +42,16 @@ export class IrCache {
     }
     return p;
   }
+  /** every picture among `items`, loaded and ready to draw (a drawing that replaces another doesn't flash an empty box) */
+  async load(items: IrItem[]): Promise<void> {
+    for (const it of items) {
+      if (it.k === "g") await this.load(it.items);
+      else if (it.k === "i" && it.png) {
+        this.image(it.png);
+        await this.images.get(it.png)!.decode().catch(() => {});
+      }
+    }
+  }
   image(png: string): HTMLImageElement | null {
     let i = this.images.get(png);
     if (!i) {

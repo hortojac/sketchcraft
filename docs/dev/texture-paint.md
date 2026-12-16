@@ -4,7 +4,7 @@ Paint straight onto a model's texture image, the way Substance or Blender's Text
 (see [uv-editor.md](uv-editor.md)), a *paint texture* (a material with an embedded PNG) is made for it, and brush strokes
 change that picture's pixels, either by dragging over the model in the 3D view or on the flat picture in the UV editor.
 Code: `core/src/texpaint.rs` (the maths and the Model methods), `core/src/commands/texpaint.rs` (the commands),
-`app/src/texturepaint.ts` (the same maths for the live preview, stroke batching, the commands),
+`app/src/texturepaint.ts` (the live preview, stroke batching, the commands),
 `app/src/texturepaintpanel.tsx` (the panel), the `tpaint` tool in `app/src/Viewport.tsx` and the Paint mode in
 `app/src/uvpanel.tsx`. Tests: the unit tests in `texpaint.rs`, `core/tests/texture_paint.rs`, `app/tests/texturepaint.test.ts`,
 `tools/ui-tests/texture-paint.mjs`.
@@ -82,7 +82,7 @@ second.
 - **3D view**: a ring follows the cursor over the surface (as for Vertex Paint); drag to paint; **Alt** held at the press erases
   back to the base colour; **Cmd / Ctrl-click** picks up the colour of the picture under the cursor (it becomes the paint colour);
   **[ ]** change the size. While dragging, the picture is drawn live: the pixels are decoded once at the press, each new
-  stroke point is painted by `Painter` (`texturepaint.ts`, the same algorithm as the engine's: the same falloff, bleed, stretch
+  stroke point is painted by `Painter` (`texturepaint.ts`, with the engine's own code, `viewmath/src/brush.rs`: the same falloff, bleed, stretch
   bound, max-weight rule) onto a canvas, and that canvas is the meshes' texture; it is re-uploaded at most once a frame.
   On mouse-up one `texture_paint_stroke` goes out (at most 1500 points, thinned evenly). The preview canvas is kept as the
   texture of the new picture when it arrives (`adoptPainted` in `viewport/materials.ts`), so the surface does not blink while

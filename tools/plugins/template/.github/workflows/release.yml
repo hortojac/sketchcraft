@@ -1,0 +1,28 @@
+# Publishes the plugin: Actions › release › Run workflow. It tests it, zips it, makes a release named after the version in
+# plugin.json, and writes the entry for the community list on the release page.
+name: release
+on:
+  workflow_dispatch:
+    inputs:
+      changes:
+        description: What's new in this version (one line)
+        required: true
+        default: First version.
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: node --test
+      - name: Zip it and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANGES: ${{ inputs.changes }}
+        run: |
+          node release.mjs
+          gh release create "v$(node -p 'require("./plugin.json").version')" dist/*.zip --target "$GITHUB_SHA" --title "$(node -p 'const p = require("./plugin.json"); p.name + " " + p.version')" --notes-file dist/notes.md
+          cat dist/notes.md >> "$GITHUB_STEP_SUMMARY"

@@ -27,6 +27,7 @@
     "backdrop-ring": { "tags": ["Concept art", "Architecture"], "summary": "A city, mountain, hill or forest skyline around the model, for renders." },
     "cloth-drape": { "tags": ["Concept art", "Architecture"], "summary": "Cloth draped over a model: tablecloths, sheets, curtains gathered into folds." },
     "turntable": { "tags": ["Utilities", "Concept art"], "summary": "Spin the model on a loop, ready for Render video." },
+    "flythrough": { "tags": ["Architecture", "Utilities"], "summary": "The camera glides through your saved views, or along a path you drew." },
     "walkers": { "tags": ["Architecture", "Game dev"], "summary": "People, or anything, walking a path, easing round corners, for animations." }
   }
 }

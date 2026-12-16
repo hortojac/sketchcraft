@@ -865,6 +865,8 @@ module UI
       raise "__sketchcraft_needs_input__"
     end
     got = `#{answers}[#{k}]`
+    # Cancel
+    return false if `#{got} == null`
     prompts.each_with_index.map do |_, i|
       v = `#{got}[#{i}]`
       d = defaults[i]

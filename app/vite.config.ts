@@ -16,7 +16,7 @@ const BRIDGE_PORT = Number(env.VITE_BRIDGE_PORT ?? 5175);
 const tombstones = env.SKETCHCRAFT_TOMB_LOG ? [(await import("../tools/tombstones/vite-plugin.mjs")).default()] : [];
 
 // The /try page's build (tools/web/build.mjs): the engine is WebAssembly in a worker, and the page gets the desktop
-// app's content security policy, plus 'wasm-unsafe-eval' so the engine can start (and framing by the site itself).
+// app's content security policy (and framing by the site itself).
 const web = env.VITE_ENGINE === "wasm";
 const webCsp = {
   name: "sketchcraft-web-csp",

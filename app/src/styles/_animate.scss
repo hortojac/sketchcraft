@@ -71,6 +71,14 @@
     height: 26px;
     background: var(--danger);
     border-radius: 1px;
+
+    // the camera's: shorter, so a key of both shows as both
+    &.cam {
+      height: 12px;
+      width: 5px;
+      margin-left: -2px;
+      background: #9a5bd6;
+    }
     pointer-events: none;
   }
 
@@ -139,6 +147,17 @@
     padding: 0 2px;
   }
 
+  .ts-keycam {
+    height: 24px;
+    min-height: 24px;
+    padding: 0 9px;
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    background: var(--panel);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
   .ts-bar {
     flex: 1;
     min-width: 120px;
@@ -166,10 +185,19 @@
     cursor: grab;
     touch-action: none;
     min-width: 14px;
+    container-type: inline-size;
 
     em {
       font-style: normal;
       pointer-events: none;
+      white-space: nowrap;
+
+      // a short range has room for its frame numbers only
+      &:nth-of-type(3) {
+        @container (max-width: 130px) {
+          display: none;
+        }
+      }
     }
 
     .grip {

@@ -1,12 +1,12 @@
-//! Photoreal renderer: a CPU path tracer.
+//! Photoreal renderer: a path tracer, on the graphics card (pt/gpu.rs) or the processor (here).
 //!
 //! - triangles from the model (components included) in a BVH (binned SAH)
 //! - materials: paint (diffuse + a GGX specular coat), metal, thin glass,
 //!   lights; picked from material names, colors and textures from the model
 //! - light: a soft sun (next-event estimation) and an analytic sky, over a
 //!   ground plane at the model's foot
-//! - paths with Russian roulette; all cores; then an edge-aware a-trous
-//!   denoiser guided by albedo and normals, and ACES tone mapping
+//! - paths with Russian roulette; all cores; then a learned denoiser
+//!   guided by albedo and normals (denoise/), and ACES tone mapping
 //!
 //! Everything is f32 inside; geometry comes in meters.
 
@@ -15,6 +15,10 @@ use crate::render::{self, CameraSpec, RenderOpts};
 use glam::{DVec3, Vec3};
 use image::{Rgb, RgbImage};
 use std::collections::HashMap;
+
+/// The same tracer on the graphics card, where there is one.
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+mod gpu;
 
 // ----- materials ------------------------------------------------------------------
 
@@ -436,6 +440,9 @@ struct Scene {
     ground_color: Vec3,
     /// the model's HDRI, when it has one
     env: Option<crate::hdri::EnvMap>,
+    /// the scene in the graphics card's memory, once it was sent (None: it doesn't fit)
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    on_card: std::sync::OnceLock<Option<gpu::Uploaded>>,
 }
 
 const DEFAULT: [f32; 3] = [0.95, 0.94, 0.91];
@@ -548,6 +555,8 @@ fn build_scene(m: &Model, o: &PtOpts) -> Scene {
             let hdr = crate::hdri::decode_data(&h.data).and_then(|b| crate::hdri::parse(&b));
             hdr.map_err(|e| crate::safety::note_skipped("HDRI", &format!("{e}; the plain sky is used"))).ok().map(|x| crate::hdri::EnvMap::new(x, h.rotation, h.strength))
         }),
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        on_card: Default::default(),
     }
 }
 
@@ -557,7 +566,12 @@ struct Rng(u64);
 
 impl Rng {
     fn new(seed: u64) -> Rng {
-        Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xD1B5_4A32_D192_ED03)
+        // splitmix64: seeds that differ by one bit give unrelated numbers. Without it pixels side by side drew nearly the
+        // same ones, and the grain was streaks, which a denoiser takes for texture.
+        let mut z = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        Rng((z ^ (z >> 31)).max(1))
     }
     #[inline]
     fn f(&mut self) -> f32 {
@@ -865,68 +879,6 @@ fn to_srgb(c: f32) -> u8 {
     (s.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
 }
 
-/// Edge-aware a-trous filter: smooths noise but keeps edges where albedo or
-/// normals change. Works on demodulated light (color / albedo).
-fn denoise(color: &[Vec3], albedo: &[Vec3], normal: &[Vec3], w: usize, h: usize) -> Vec<Vec3> {
-    let eps = Vec3::splat(0.02);
-    let mut light: Vec<Vec3> = color.iter().zip(albedo).map(|(c, a)| *c / (*a + eps)).collect();
-    const K: [f32; 5] = [1.0 / 16.0, 1.0 / 4.0, 3.0 / 8.0, 1.0 / 4.0, 1.0 / 16.0];
-    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(16);
-    let rows_per = h.div_ceil(threads).max(1);
-    for pass in 0..5 {
-        let step = 1usize << pass;
-        let src = light.clone();
-        let sigma_l = 4.0 / (1 << pass) as f32 + 0.5;
-        let src = &src;
-        // rows in parallel: each thread fills its own band of `light`
-        let lim = crate::deadline::current();
-        crate::par::scope(|s| {
-            for (band, out) in light.chunks_mut(rows_per * w).enumerate() {
-                s.spawn(move || {
-                    crate::deadline::adopt(lim);
-                    let y0 = band * rows_per;
-                    for (r, row) in out.chunks_mut(w).enumerate() {
-                        if crate::deadline::over() {
-                            return;
-                        }
-                        let y = y0 + r;
-                        for x in 0..w {
-                            let i = y * w + x;
-                            let (c0, n0, a0) = (src[i], normal[i], albedo[i]);
-                            let l0 = c0.dot(Vec3::new(0.2126, 0.7152, 0.0722));
-                            let (mut sum, mut wsum) = (Vec3::ZERO, 0.0f32);
-                            for (ky, wy) in K.iter().enumerate() {
-                                let yy = y as isize + (ky as isize - 2) * step as isize;
-                                if yy < 0 || yy >= h as isize {
-                                    continue;
-                                }
-                                for (kx, wx) in K.iter().enumerate() {
-                                    let xx = x as isize + (kx as isize - 2) * step as isize;
-                                    if xx < 0 || xx >= w as isize {
-                                        continue;
-                                    }
-                                    let j = yy as usize * w + xx as usize;
-                                    let wn = n0.dot(normal[j]).max(0.0).powi(32);
-                                    if wn < 1e-4 {
-                                        continue;
-                                    }
-                                    let lj = src[j].dot(Vec3::new(0.2126, 0.7152, 0.0722));
-                                    // albedo and brightness weights in one exp
-                                    let wt = wy * wx * wn * (-(a0 - albedo[j]).length_squared() * 60.0 - (l0 - lj).abs() / sigma_l).exp();
-                                    sum += src[j] * wt;
-                                    wsum += wt;
-                                }
-                            }
-                            row[x] = if wsum > 0.0 { sum / wsum } else { c0 };
-                        }
-                    }
-                });
-            }
-        });
-    }
-    light.iter().zip(albedo).map(|(l, a)| *l * (*a + eps)).collect()
-}
-
 /// The most work one render may ask for: pixels x samples x bounces.
 const BUDGET: u64 = 4_000_000_000;
 
@@ -972,21 +924,49 @@ pub struct Progress {
     /// samples per pixel so far
     pub spp: u32,
     passes: u32,
+    cleaning: Cleaning,
+}
+
+/// When a picture that sharpens in passes is worth cleaning: the denoiser costs a part of a second on a computer, and many
+/// in a browser tab, which has one core. In between, the last cleaned picture stays up.
+#[derive(Default)]
+struct Cleaning {
+    /// what the last cleaning took (s), and the tracing since
+    took: Option<f64>,
+    traced: f64,
+    last: Option<RgbImage>,
+}
+
+/// What cleaning takes per pixel before it has been timed (s).
+const CLEAN_SECS_PER_PIXEL: f64 = if cfg!(target_arch = "wasm32") { 2e-5 } else { 1e-6 };
+/// A first cleaning this short (s) is done right away.
+const CLEAN_AT_ONCE: f64 = 1.5;
+/// Cleaning may take this share of the time, not more (until the last pass).
+const CLEAN_SHARE: f64 = 0.33;
+
+impl Cleaning {
+    fn due(&self, pixels: usize) -> bool {
+        let cost = self.took.unwrap_or(pixels as f64 * CLEAN_SECS_PER_PIXEL);
+        (self.last.is_none() && cost <= CLEAN_AT_ONCE) || cost <= self.traced * CLEAN_SHARE
+    }
 }
 
 /// Add `o.samples` samples per pixel to `prev` (when it's of the same
-/// thing, `key`), or start over. Returns the progress and the denoised
-/// picture so far.
-pub fn progressive(prev: Option<Progress>, key: String, m: &Model, o: &PtOpts) -> (Progress, RgbImage) {
+/// thing, `key`), or start over. Returns the progress and the picture so
+/// far. The `last` pass is always cleaned (with `o.denoise`), the others
+/// when it is worth the wait (`Cleaning`).
+pub fn progressive(prev: Option<Progress>, key: String, m: &Model, o: &PtOpts, last: bool) -> (Progress, RgbImage) {
     let limited = o.limited();
     let o = &limited;
     let (w, h) = (o.width.max(16) as usize, o.height.max(16) as usize);
     let mut p = match prev {
         Some(p) if p.key == key && p.w == w && p.h == h => p,
-        _ => Progress { key, scene: build_scene(m, o), w, h, color: vec![Vec3::ZERO; w * h], albedo: vec![Vec3::ZERO; w * h], normal: vec![Vec3::ZERO; w * h], sky: vec![0.0; w * h], spp: 0, passes: 0 },
+        _ => Progress { key, scene: build_scene(m, o), w, h, color: vec![Vec3::ZERO; w * h], albedo: vec![Vec3::ZERO; w * h], normal: vec![Vec3::ZERO; w * h], sky: vec![0.0; w * h], spp: 0, passes: 0, cleaning: Cleaning::default() },
     };
     let add = o.samples.max(1);
+    let t0 = crate::clock::Instant::now();
     let (c, a, n, sk) = pass(&p.scene, o, w, h, p.passes + 1, add);
+    p.cleaning.traced += t0.elapsed().as_secs_f64();
     for i in 0..w * h {
         p.color[i] += c[i];
         p.albedo[i] += a[i];
@@ -995,22 +975,59 @@ pub fn progressive(prev: Option<Progress>, key: String, m: &Model, o: &PtOpts) -
     }
     p.spp += add;
     p.passes += 1;
-    let img = finish(&p.color, &p.albedo, &p.normal, &p.sky, p.spp, w, h, o);
+    let clean = o.denoise && (last || p.cleaning.due(w * h));
+    if let (true, false, Some(img)) = (o.denoise, clean, &p.cleaning.last) {
+        let img = img.clone();
+        return (p, img);
+    }
+    let t0 = crate::clock::Instant::now();
+    let img = finish(&p.color, &p.albedo, &p.normal, &p.sky, p.spp, w, h, &PtOpts { denoise: clean, ..o.clone() });
+    if clean {
+        p.cleaning = Cleaning { took: Some(t0.elapsed().as_secs_f64()), traced: 0.0, last: Some(img.clone()) };
+    }
     (p, img)
 }
 
-/// Sums of `spp` samples per pixel (color, albedo, normal), on all cores.
-/// `seed` makes each pass's samples different from the last.
-fn pass(scene: &Scene, o: &PtOpts, w: usize, h: usize, seed: u32, spp: u32) -> (Vec<Vec3>, Vec<Vec3>, Vec<Vec3>, Vec<f32>) {
-    let eye = DVec3::from(o.camera.eye).as_vec3();
-    let target = DVec3::from(o.camera.target).as_vec3();
-    let fwd = (target - eye).normalize();
-    let up0 = if fwd.cross(Vec3::Z).length() < 1e-3 { Vec3::Y } else { Vec3::Z };
-    let right = fwd.cross(up0).normalize();
-    let up = right.cross(fwd);
-    let tan = (o.camera.fov.to_radians() as f32 * 0.5).tan();
-    let aspect = w as f32 / h as f32;
+/// Per pixel, summed over its samples: light, albedo, normal, and how many saw the sky.
+type Sums = (Vec<Vec3>, Vec<Vec3>, Vec<Vec3>, Vec<f32>);
 
+/// The camera, ready to send rays from.
+struct View {
+    eye: Vec3,
+    fwd: Vec3,
+    right: Vec3,
+    up: Vec3,
+    /// of half the angle it sees, up and down
+    tan: f32,
+    aspect: f32,
+}
+
+impl View {
+    fn of(o: &PtOpts, w: usize, h: usize) -> View {
+        let eye = DVec3::from(o.camera.eye).as_vec3();
+        let fwd = (DVec3::from(o.camera.target).as_vec3() - eye).normalize();
+        let up0 = if fwd.cross(Vec3::Z).length() < 1e-3 { Vec3::Y } else { Vec3::Z };
+        let right = fwd.cross(up0).normalize();
+        View { eye, fwd, right, up: right.cross(fwd), tan: (o.camera.fov.to_radians() as f32 * 0.5).tan(), aspect: w as f32 / h as f32 }
+    }
+}
+
+/// Sums of `spp` samples per pixel, on the graphics card or else on all cores.
+/// `seed` makes each pass's samples different from the last.
+fn pass(scene: &Scene, o: &PtOpts, w: usize, h: usize, seed: u32, spp: u32) -> Sums {
+    let view = View::of(o, w, h);
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    if let Some(sums) = gpu::pass(scene, &view, o, w, h, seed, spp) {
+        crate::deadline::poll_now();
+        return sums;
+    }
+    let sums = pass_on_processor(scene, &view, o, w, h, seed, spp);
+    crate::deadline::poll_now();
+    sums
+}
+
+fn pass_on_processor(scene: &Scene, view: &View, o: &PtOpts, w: usize, h: usize, seed: u32, spp: u32) -> Sums {
+    let View { eye, fwd, right, up, tan, aspect } = *view;
     let mut color = vec![Vec3::ZERO; w * h];
     let mut albedo = vec![Vec3::ZERO; w * h];
     let mut normal = vec![Vec3::ZERO; w * h];
@@ -1050,7 +1067,7 @@ fn pass(scene: &Scene, o: &PtOpts, w: usize, h: usize, seed: u32, spp: u32) -> (
                             return;
                         }
                         for x in 0..w {
-                            let mut r = Rng::new(((y * w + x) as u64) << 8 | 1 ^ (seed as u64).wrapping_mul(0x2545_F491_4F6C_DD1D));
+                            let mut r = Rng::new(((seed as u64) << 32) | (y * w + x) as u64);
                             let (mut acc, mut aa, mut an, mut miss) = (Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, 0.0f32);
                             for _ in 0..spp {
                                 let px = (x as f32 + r.f()) / w as f32 * 2.0 - 1.0;
@@ -1077,7 +1094,6 @@ fn pass(scene: &Scene, o: &PtOpts, w: usize, h: usize, seed: u32, spp: u32) -> (
             });
         }
     });
-    crate::deadline::poll_now();
     (color, albedo, normal, skyc)
 }
 
@@ -1087,7 +1103,7 @@ fn finish(color: &[Vec3], albedo: &[Vec3], normal: &[Vec3], sky: &[f32], spp: u3
     let color: Vec<Vec3> = color.iter().map(|c| *c * k).collect();
     let albedo: Vec<Vec3> = albedo.iter().map(|c| *c * k).collect();
     let normal: Vec<Vec3> = normal.iter().map(|c| c.normalize_or_zero()).collect();
-    let final_color = if o.denoise { denoise(&color, &albedo, &normal, w, h) } else { color };
+    let final_color = if o.denoise { crate::denoise::clean(&color, &albedo, &normal, w, h) } else { color };
     let mut img = RgbImage::new(w as u32, h as u32);
     for (i, p) in img.pixels_mut().enumerate() {
         let c = aces(final_color[i] * o.exposure);
@@ -1145,4 +1161,34 @@ pub fn sun_dir(azimuth: f64, altitude: f64) -> DVec3 {
     let (az, al) = (azimuth.to_radians(), altitude.to_radians());
     // +Y is north, +X east
     DVec3::new(az.sin() * al.cos(), az.cos() * al.cos(), al.sin()).normalize()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pass_is_cleaned_when_it_is_worth_the_wait() {
+        let due = |took, traced, last: bool| Cleaning { took, traced, last: last.then(|| RgbImage::new(1, 1)) }.due(960 * 600);
+        assert!(due(None, 0.1, false), "a small first picture, at once");
+        assert!(!due(Some(20.0), 5.0, false), "not where it takes far longer than the pass");
+        assert!(!due(Some(1.0), 1.0, true) && due(Some(1.0), 4.0, true), "then a third of the time at most");
+    }
+
+    /// Pixels side by side must not draw alike: their grain was streaks, which no denoiser can tell from texture (#42).
+    #[test]
+    fn pixels_side_by_side_draw_unrelated_numbers() {
+        for draw in 0..6 {
+            for apart in [1u64, 8, 640, 1 << 32] {
+                let at = |seed: u64| {
+                    let mut r = Rng::new(seed);
+                    (0..draw).for_each(|_| _ = r.f());
+                    r.f() as f64 - 0.5
+                };
+                let n = 4000;
+                let corr = (0..n).map(|i| at(i) * at(i + apart)).sum::<f64>() / n as f64 * 12.0;
+                assert!(corr.abs() < 0.08, "draw {draw}, pixels {apart} apart: {corr}");
+            }
+        }
+    }
 }

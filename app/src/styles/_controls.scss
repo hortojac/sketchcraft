@@ -110,8 +110,43 @@
   font-weight: 600;
 }
 
-.editing-pill {
-  margin-left: 6px;
+/* "Editing group · Done", over the top of the model: between the tool's hint card (or its settings) and the gizmo */
+.editing-bar {
+  position: absolute;
+  top: calc(var(--below-views, 66px) - 2px);
+  left: 306px;
+  right: 130px;
+  z-index: 6;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+
+  .editing-pill {
+    min-width: 0;
+    padding: 6px 14px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+    box-shadow: var(--shadow);
+    pointer-events: auto;
+  }
+}
+
+.stage:has(.tool-settings) .editing-bar {
+  left: 528px;
+}
+
+/* a phone: the hint card takes the width, so it goes below */
+@media (max-width: 700px) {
+  .editing-bar {
+    left: 14px;
+    justify-content: flex-start;
+  }
+
+  .viewport:has(.editing-bar) .coach {
+    margin-top: 38px;
+  }
 }
 
 .tile.on .tile-art {

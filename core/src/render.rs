@@ -10,7 +10,7 @@ use glam::{DMat4, DVec3, DVec4};
 use image::{Rgb, RgbImage};
 use serde::Deserialize;
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, serde::Serialize)]
 pub struct CameraSpec {
     pub eye: [f64; 3],
     pub target: [f64; 3],

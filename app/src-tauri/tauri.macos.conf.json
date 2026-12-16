@@ -1,0 +1,13 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "beforeBundleCommand": "node ../tools/photoscan/build.mjs"
+  },
+  "bundle": {
+    "macOS": {
+      "files": {
+        "MacOS/photoscan": "bin/photoscan"
+      }
+    }
+  }
+}

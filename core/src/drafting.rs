@@ -183,17 +183,6 @@ pub enum CutFill {
     Hatch,
 }
 
-impl CutFill {
-    pub fn name(self) -> &'static str {
-        match self {
-            CutFill::Auto => "auto",
-            CutFill::None => "none",
-            CutFill::Solid => "solid",
-            CutFill::Hatch => "hatch",
-        }
-    }
-}
-
 /// The colour of a tag's solid cut fill when it has none of its own (the drawing's poché on paper).
 pub const CUT_SOLID: &str = "#292b33";
 
@@ -514,8 +503,35 @@ pub struct Viewport {
     /// who made it: "agent", "plugin ...", or empty for the person
     #[serde(skip_serializing_if = "String::is_empty")]
     pub made_by: String,
+    /// the view it was given, once the model has been moved inside it (`viewport_look`): what Reset goes back to
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub home: Option<Box<Home>>,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+/// A viewport's view before it was moved by hand.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Home {
+    pub view: ViewKind,
+    pub anchor: [f64; 3],
+    pub scale: f64,
+    /// the old-style options that went with it (`commands::sheets::viewport_to_spec`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy: Option<Value>,
+}
+
+impl ViewKind {
+    /// Every number in it is finite and sane.
+    fn sane(&self) -> bool {
+        let p3 = |p: &[f64; 3]| p.iter().all(|&x| sane(x));
+        match self {
+            ViewKind::Plan { cut_z, floor_z, depth, .. } => sane(*cut_z) && sane(*floor_z) && sane(*depth),
+            ViewKind::Elevation { dir, depth, .. } => p3(dir) && sane(*depth),
+            ViewKind::Section { origin, normal, depth, .. } => p3(origin) && p3(normal) && sane(*depth),
+            ViewKind::View3d { eye, target, fov, .. } => p3(eye) && p3(target) && sane(*fov),
+        }
+    }
 }
 
 fn is_zero_f(x: &f64) -> bool {
@@ -539,6 +555,7 @@ impl Default for Viewport {
             scene: None,
             label: String::new(),
             made_by: String::new(),
+            home: None,
             extra: Extra::new(),
         }
     }
@@ -790,12 +807,8 @@ impl ItemKind {
                     && sane(v.opacity)
                     && v.crop.as_ref().is_none_or(|c| c.iter().all(p2))
                     && v.tags.values().all(|t| t.weight_mm.is_none_or(sane))
-                    && match &v.view {
-                        ViewKind::Plan { cut_z, floor_z, depth, .. } => sane(*cut_z) && sane(*floor_z) && sane(*depth),
-                        ViewKind::Elevation { dir, depth, .. } => p3(dir) && sane(*depth),
-                        ViewKind::Section { origin, normal, depth, .. } => p3(origin) && p3(normal) && sane(*depth),
-                        ViewKind::View3d { eye, target, fov, .. } => p3(eye) && p3(target) && sane(*fov),
-                    }
+                    && v.view.sane()
+                    && v.home.as_ref().is_none_or(|h| h.view.sane() && p3(&h.anchor) && sane(h.scale) && h.scale > 0.0)
             }
             ItemKind::Dimension(d) => sane(d.offset_mm) && d.anchors.iter().all(anchors_ok),
             ItemKind::Text(t) => p2(&t.at_mm) && t.box_mm.as_ref().is_none_or(p2) && t.leader.as_ref().is_none_or(p2) && t.height_mm.is_none_or(sane),
@@ -810,7 +823,7 @@ impl ItemKind {
     pub fn text_bytes(&self) -> usize {
         let extra = |e: &Extra| e.iter().map(|(k, v)| k.len() + v.to_string().len()).sum::<usize>();
         match self {
-            ItemKind::Viewport(v) => v.scene.as_ref().map_or(0, String::len) + v.label.len() + v.made_by.len() + v.tags.keys().map(|k| k.len() + 16).sum::<usize>() + extra(&v.extra),
+            ItemKind::Viewport(v) => v.scene.as_ref().map_or(0, String::len) + v.label.len() + v.made_by.len() + v.tags.keys().map(|k| k.len() + 16).sum::<usize>() + v.home.as_ref().and_then(|h| h.legacy.as_ref()).map_or(0, |l| l.to_string().len()) + extra(&v.extra),
             ItemKind::Dimension(d) => d.text_override.as_ref().map_or(0, String::len) + d.style.as_ref().map_or(0, String::len) + d.made_by.len() + d.source.len() + d.part.len() + extra(&d.extra),
             ItemKind::Text(t) => t.paragraphs.iter().map(String::len).sum::<usize>() + t.style.as_ref().map_or(0, String::len) + t.made_by.len() + extra(&t.extra),
             ItemKind::Line(s) | ItemKind::Polyline(s) | ItemKind::Arc(s) | ItemKind::Rect(s) => s.pen.color.len() + s.made_by.len() + extra(&s.extra),

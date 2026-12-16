@@ -4,7 +4,8 @@
 /* inference marker colors */
 
 .snap-dot {
-  &.endpoint {
+  &.endpoint,
+  &.intersection {
     background: $green;
     border-color: $white;
     box-shadow: 0 0 0 1.5px $green;

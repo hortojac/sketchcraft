@@ -17,6 +17,8 @@ export function autoTagColor(tag: string): [number, number, number] {
 export const ACCENT = 0x6b5cff;
 /** The red of what would be erased, and of a selection on a locked tag */
 export const WARN_RED = 0xe5484d;
+/** the Scale tool's box and handles (SketchUp's are green) */
+export const SCALE_GREEN = 0x30a46c;
 const EDGE_COLOR = 0x23252d;
 
 /** Clear color, line color, and whether the ground grid shows, per background. */

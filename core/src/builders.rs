@@ -140,15 +140,9 @@ impl Model {
         Ok((gid, n))
     }
 
-    /// A roof over a face's outline: "gable" (ridge along the long side),
+    /// A roof over an outline: "gable" (ridge along the long side),
     /// "hip" or "shed". `pitch` in degrees, `overhang` past the walls,
     /// `thickness` of the roof slab.
-    pub fn roof(&mut self, face: Id, kind: &str, pitch: f64, overhang: f64, thickness: f64) -> Result<Id> {
-        let pts = self.pts(&self.face(face)?.outer.clone());
-        self.roof_over(&pts, kind, pitch, overhang, thickness)
-    }
-
-    /// A roof over an outline (see `roof`).
     pub fn roof_over(&mut self, pts: &[DVec3], kind: &str, pitch: f64, overhang: f64, thickness: f64) -> Result<Id> {
         if pts.len() < 3 {
             bail!("a roof needs an outline of at least three corners");

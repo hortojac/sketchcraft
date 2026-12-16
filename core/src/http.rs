@@ -114,10 +114,6 @@ pub struct Options {
     pub token: Option<String>,
 }
 
-pub fn serve(live: Live, port: u16) -> anyhow::Result<()> {
-    serve_with(live, Options { port, page: DEFAULT_PAGE.into(), token_file: None, token: std::env::var("SKETCHCRAFT_BRIDGE_TOKEN").ok().filter(|t| !t.is_empty()) })
-}
-
 /// `%20` and `+` in a query value.
 fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();

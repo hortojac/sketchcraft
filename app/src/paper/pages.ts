@@ -15,6 +15,8 @@ export interface ViewportItem {
   view?: { type?: string; [k: string]: unknown };
   scene?: string | null;
   render?: string;
+  /** the view it was given, once the model was moved inside it (`viewport_look`) */
+  home?: { view: { type?: string; [k: string]: unknown }; scale: number };
 }
 
 export interface SheetItemInfo {
@@ -143,6 +145,7 @@ export function viewName(v: ViewportItem, tr?: (id: string) => string): string {
     const en = name ? `${name[0].toUpperCase()}${name.slice(1)} elevation` : "elevation";
     return name ? T(name, en) : T("elevation", en);
   }
+  if (t === "view3d" && v.home) return T("custom", "Custom view");
   if (t === "view3d") return v.scene ? T("view3dScene", `3D view (${v.scene})`).replace("{scene}", () => String(v.scene)) : T("view3d", "3D view");
   return T("view", "View");
 }

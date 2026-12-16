@@ -285,6 +285,8 @@ pub struct Animation {
     /// the frame (at `fps`) the clip in the .glb starts on: its first key is at the animation's range start
     pub shift: f64,
     pub path: PathBuf,
+    /// the keyed camera at every frame from `start` to `end` (empty: one camera throughout)
+    pub cameras: Vec<crate::render::CameraSpec>,
 }
 
 /// Write the model, the scene and the script to a new folder, and start Blender on them.
@@ -307,7 +309,10 @@ pub fn start(s: Setup) -> Result<Job> {
     // an HDRI lights the world (and shows behind the model); the .hdr file goes beside the model for Blender to read
     if let Some(h) = &s.model.hdri {
         let file = dir.join("environment.hdr");
-        std::fs::write(&file, crate::hdri::decode_data(&h.data)?)?;
+        // Blender goes by what a file holds, not its name: hand it nothing that isn't an HDRI
+        let bytes = crate::hdri::decode_data(&h.data)?;
+        crate::hdri::parse(&bytes).context("the HDRI in this model can't be used (choose another, or remove it)")?;
+        std::fs::write(&file, bytes)?;
         cfg["hdri"] = serde_json::json!({"path": file, "rotation": h.rotation, "strength": h.strength});
     }
     if let (Some(o), Some(extra)) = (cfg.as_object_mut(), s.extra.as_object()) {
@@ -317,7 +322,8 @@ pub fn start(s: Setup) -> Result<Job> {
     }
     let video = s.animation.as_ref().map(|a| (dir.join("video.mp4"), a.path.clone()));
     if let (Some(a), Some(o)) = (&s.animation, cfg.as_object_mut()) {
-        o.insert("animation".into(), serde_json::json!({"start": a.start, "end": a.end, "fps": a.fps, "shift": a.shift, "mp4": dir.join("video.mp4"), "preview": dir.join("preview.png")}));
+        o.insert("animation".into(), serde_json::json!({"start": a.start, "end": a.end, "fps": a.fps, "shift": a.shift, "mp4": dir.join("video.mp4"), "preview": dir.join("preview.png"),
+            "cameras": a.cameras.iter().map(|c| serde_json::json!({"eye": c.eye, "target": c.target, "fov": c.fov})).collect::<Vec<_>>()}));
     }
     let scene = dir.join("scene.json");
     std::fs::write(&scene, serde_json::to_vec_pretty(&cfg)?)?;

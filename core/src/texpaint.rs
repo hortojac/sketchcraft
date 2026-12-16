@@ -13,12 +13,12 @@ use anyhow::{bail, Context, Result};
 use base64::Engine as _;
 use glam::DVec3;
 use std::collections::HashMap;
+use viewmath::brush::{self, Disc, Painted, BLEED};
+pub use viewmath::brush::{falloff, uv_to_pixel, Tri};
 
 /// Smallest and biggest paint texture the commands make (pixels on a side).
 pub const MIN_SIZE: u32 = 64;
 pub const MAX_SIZE: u32 = 4096;
-/// How far (in pixels) a triangle's texels are grown so a seam leaves no unpainted line between islands.
-const BLEED: f64 = 0.75;
 /// The most points one stroke carries (the app thins a long drag to 1,500).
 pub const MAX_STROKE_POINTS: usize = 10_000;
 /// The biggest brush on the picture, in tiles of its width (1: the whole picture; the app's largest is 0.5).
@@ -97,31 +97,12 @@ impl Canvas {
     }
 }
 
-/// The pixel (x right, y down, fractional) a texture coordinate (tiles, v up) lands on.
-pub fn uv_to_pixel(uv: [f64; 2], w: u32, h: u32) -> [f64; 2] {
-    [uv[0] * w as f64, (1.0 - uv[1]) * h as f64]
-}
-
 /// The texture coordinate of a pixel position (the inverse of `uv_to_pixel`).
 pub fn pixel_to_uv(p: [f64; 2], w: u32, h: u32) -> [f64; 2] {
     [p[0] / w as f64, 1.0 - p[1] / h as f64]
 }
 
 // ----- brush maths --------------------------------------------------------------------------------------------------
-
-/// Brush weight 0..1 at distance `d` from the centre of a brush of radius `r`: full inside `hardness * r`, then a smooth
-/// fall to nothing at `r`. Hardness 1 is a hard disc; 0 is a fully soft brush.
-pub fn falloff(d: f64, r: f64, hardness: f64) -> f64 {
-    if r <= 0.0 || d >= r {
-        return 0.0;
-    }
-    let inner = hardness.clamp(0.0, 1.0) * r;
-    if d <= inner {
-        return 1.0;
-    }
-    let t = ((d - inner) / (r - inner)).clamp(0.0, 1.0);
-    1.0 - t * t * (3.0 - 2.0 * t)
-}
 
 /// One pixel moved toward `target` (rgb, 0..1) by `w` (0 keeps it, 1 replaces it). Alpha is left alone.
 pub fn blend_px(old: [u8; 4], target: [f32; 3], w: f64) -> [u8; 4] {
@@ -174,31 +155,6 @@ impl Weights {
     }
 }
 
-/// A triangle of a face: its corners in 3D and where they land on the picture (pixels).
-#[derive(Clone, Copy, Debug)]
-pub struct Tri {
-    pub p: [DVec3; 3],
-    pub px: [[f64; 2]; 3],
-}
-
-/// Barycentric coordinates of pixel point `q` in the pixel triangle (None for a degenerate triangle).
-fn bary(t: &[[f64; 2]; 3], q: [f64; 2]) -> Option<[f64; 3]> {
-    let d = (t[1][1] - t[2][1]) * (t[0][0] - t[2][0]) + (t[2][0] - t[1][0]) * (t[0][1] - t[2][1]);
-    if d.abs() < 1e-12 {
-        return None;
-    }
-    let l0 = ((t[1][1] - t[2][1]) * (q[0] - t[2][0]) + (t[2][0] - t[1][0]) * (q[1] - t[2][1])) / d;
-    let l1 = ((t[2][1] - t[0][1]) * (q[0] - t[2][0]) + (t[0][0] - t[2][0]) * (q[1] - t[2][1])) / d;
-    Some([l0, l1, 1.0 - l0 - l1])
-}
-
-fn seg_dist(a: [f64; 2], b: [f64; 2], q: [f64; 2]) -> f64 {
-    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-    let l2 = dx * dx + dy * dy;
-    let t = if l2 < 1e-18 { 0.0 } else { (((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / l2).clamp(0.0, 1.0) };
-    ((a[0] + dx * t - q[0]).powi(2) + (a[1] + dy * t - q[1]).powi(2)).sqrt()
-}
-
 /// The texels of a pixel triangle inside the pixel box `lo..=hi` (clipped to the picture): calls `f(x, y, bary)` for each
 /// texel whose centre is inside the triangle or within `BLEED` pixels of it (the barycentric coordinates are then pulled
 /// back inside, so a point on the triangle is used).
@@ -208,123 +164,16 @@ pub fn raster(t: &[[f64; 2]; 3], w: u32, h: u32, lo: [f64; 2], hi: [f64; 2], f: 
 
 /// As `raster`, with the bleed given; a negative bleed takes only texels strictly inside (no growing, none on an edge).
 pub fn raster_with(t: &[[f64; 2]; 3], w: u32, h: u32, lo: [f64; 2], hi: [f64; 2], bleed: f64, mut f: impl FnMut(u32, u32, [f64; 3])) {
-    let Some((x0, x1, y0, y1)) = raster_span(t, w, h, lo, hi, bleed) else { return };
-    for y in y0..=y1 {
+    let Some(s) = brush::span(t, w, h, lo, hi, bleed) else { return };
+    for y in s.y0..=s.y1 {
         crate::deadline::poll();
-        for x in x0..=x1 {
-            let q = [x as f64 + 0.5, y as f64 + 0.5];
-            let Some(mut l) = bary(t, q) else { return };
-            if bleed < 0.0 {
-                if l.iter().any(|v| *v <= 1e-9) {
-                    continue;
-                }
-            } else if l.iter().any(|v| *v < 0.0) {
-                let d = seg_dist(t[0], t[1], q).min(seg_dist(t[1], t[2], q)).min(seg_dist(t[2], t[0], q));
-                if d > bleed {
-                    continue;
-                }
-                for v in l.iter_mut() {
-                    *v = v.max(0.0);
-                }
-                let s: f64 = l.iter().sum();
-                if s <= 0.0 {
-                    continue;
-                }
-                for v in l.iter_mut() {
-                    *v /= s;
-                }
-            }
-            f(x as u32, y as u32, l);
-        }
+        brush::row(t, &s, y, bleed, |x, l| f(x, y as u32, l));
     }
-}
-
-/// The texel box `raster_with` walks: the triangle's pixel box within `lo..=hi`, grown by the bleed, clipped to the
-/// picture (None for a triangle that isn't numbers).
-fn raster_span(t: &[[f64; 2]; 3], w: u32, h: u32, lo: [f64; 2], hi: [f64; 2], bleed: f64) -> Option<(i64, i64, i64, i64)> {
-    let grow = bleed.max(0.0);
-    let minx = t.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
-    let maxx = t.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
-    let miny = t.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
-    let maxy = t.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max);
-    if ![minx, maxx, miny, maxy].iter().all(|v| v.is_finite()) {
-        return None;
-    }
-    let x0 = (minx.max(lo[0]) - grow).floor().max(0.0) as i64;
-    let x1 = (maxx.min(hi[0]) + grow).ceil().min(w as f64 - 1.0) as i64;
-    let y0 = (miny.max(lo[1]) - grow).floor().max(0.0) as i64;
-    let y1 = (maxy.min(hi[1]) + grow).ceil().min(h as f64 - 1.0) as i64;
-    Some((x0, x1, y0, y1))
 }
 
 /// How many texels `raster_with` would look at (for a stroke's work budget).
 pub fn raster_area(t: &[[f64; 2]; 3], w: u32, h: u32, lo: [f64; 2], hi: [f64; 2], bleed: f64) -> u64 {
-    raster_span(t, w, h, lo, hi, bleed).map_or(0, |(x0, x1, y0, y1)| ((x1 - x0 + 1).max(0) as u64) * ((y1 - y0 + 1).max(0) as u64))
-}
-
-/// The largest stretch (pixels per metre) of the map from a triangle's plane to the picture; a bound for how far a dab
-/// can reach on the picture. None for a degenerate triangle.
-fn max_stretch(t: &Tri) -> Option<f64> {
-    let e1 = t.p[1] - t.p[0];
-    let e2 = t.p[2] - t.p[0];
-    let n = e1.cross(e2);
-    if n.length() < 1e-14 {
-        return None;
-    }
-    let a = e1.normalize();
-    let b = n.normalize().cross(a);
-    // plane coordinates of the corners: (0,0), (|e1|, 0), (e2.a, e2.b)
-    let m = [[e1.length(), 0.0], [e2.dot(a), e2.dot(b)]];
-    let det = m[0][0] * m[1][1] - m[0][1] * m[1][0];
-    if det.abs() < 1e-18 {
-        return None;
-    }
-    let dp = [[t.px[1][0] - t.px[0][0], t.px[1][1] - t.px[0][1]], [t.px[2][0] - t.px[0][0], t.px[2][1] - t.px[0][1]]];
-    // J (2x2, columns: d px / d a, d px / d b) = dp^T * m^-1
-    let inv = [[m[1][1] / det, -m[0][1] / det], [-m[1][0] / det, m[0][0] / det]];
-    let mut j = [[0.0; 2]; 2];
-    for r in 0..2 {
-        for c in 0..2 {
-            j[r][c] = dp[0][r] * inv[0][c] + dp[1][r] * inv[1][c];
-        }
-    }
-    let (p, q, s) = (j[0][0] * j[0][0] + j[1][0] * j[1][0], j[0][0] * j[0][1] + j[1][0] * j[1][1], j[0][1] * j[0][1] + j[1][1] * j[1][1]);
-    let tr = p + s;
-    let disc = ((p - s) * (p - s) / 4.0 + q * q).sqrt();
-    Some((tr / 2.0 + disc).max(0.0).sqrt())
-}
-
-fn dist_to_box(p: DVec3, lo: DVec3, hi: DVec3) -> f64 {
-    let d = (lo - p).max(p - hi).max(DVec3::ZERO);
-    d.length()
-}
-
-/// The dabs of a 3D stroke that reach triangle `t`: each stroke point near it, with the pixel box the brush can reach on
-/// the triangle's picture.
-fn dabs_3d(t: &Tri, points: &[DVec3], radius: f64) -> Vec<(DVec3, [f64; 2], [f64; 2])> {
-    let (lo, hi) = (t.p[0].min(t.p[1]).min(t.p[2]), t.p[0].max(t.p[1]).max(t.p[2]));
-    let near: Vec<DVec3> = points.iter().copied().filter(|q| dist_to_box(*q, lo, hi) < radius).collect();
-    if near.is_empty() {
-        return vec![];
-    }
-    let Some(stretch) = max_stretch(t) else { return vec![] };
-    let n = (t.p[1] - t.p[0]).cross(t.p[2] - t.p[0]).normalize();
-    let mut out = Vec::with_capacity(near.len());
-    for q in near {
-        // where the dab's centre lands on the picture (extrapolated if it is outside the triangle), and how far the
-        // brush can reach in the triangle's plane
-        let height = (q - t.p[0]).dot(n).abs();
-        if height >= radius {
-            continue;
-        }
-        let rho = (radius * radius - height * height).sqrt();
-        let foot = q - n * (q - t.p[0]).dot(n);
-        let Some(bc) = bary3(t, foot) else { continue };
-        let c = [0, 1].map(|k| bc[0] * t.px[0][k] + bc[1] * t.px[1][k] + bc[2] * t.px[2][k]);
-        let reach = rho * stretch + 1.5;
-        out.push((q, [c[0] - reach, c[1] - reach], [c[0] + reach, c[1] + reach]));
-    }
-    out
+    brush::span(t, w, h, lo, hi, bleed).map_or(0, |s| s.area())
 }
 
 /// Brush weights for a 3D stroke: every texel of every triangle whose 3D position is within `radius` of a stroke point.
@@ -340,37 +189,25 @@ pub fn weights_3d_within(tris: &[Tri], w: u32, h: u32, points: &[DVec3], radius:
     for t in tris {
         crate::deadline::poll();
         spend(work, points.len() as u64)?;
-        for (_, lo, hi) in dabs_3d(t, points, radius) {
+        let mut near = Painted::new(t);
+        for (lo, hi) in points.iter().filter_map(|q| near.dab(*q, radius)) {
             spend(work, raster_area(&t.px, w, h, lo, hi, BLEED))?;
         }
     }
     let mut out = Weights::new(w, h);
     for t in tris {
         crate::deadline::poll();
-        for (q, lo, hi) in dabs_3d(t, points, radius) {
-            raster(&t.px, w, h, lo, hi, |x, y, l| {
-                let p = t.p[0] * l[0] + t.p[1] * l[1] + t.p[2] * l[2];
-                let wt = falloff(p.distance(q), radius, hardness);
-                if wt > 0.0 {
-                    out.raise(x, y, wt);
-                }
-            });
+        let mut near = Painted::new(t);
+        for q in points {
+            let Some((lo, hi)) = near.dab(*q, radius) else { continue };
+            let Some(s) = brush::span(&t.px, w, h, lo, hi, BLEED) else { continue };
+            for y in s.y0..=s.y1 {
+                crate::deadline::poll();
+                brush::dab_row(t, &s, y, *q, radius, hardness, |x, wt| out.raise(x, y as u32, wt));
+            }
         }
     }
     Ok(out)
-}
-
-/// Barycentric coordinates of a point on the triangle's plane (3D).
-fn bary3(t: &Tri, p: DVec3) -> Option<[f64; 3]> {
-    let (v0, v1, v2) = (t.p[1] - t.p[0], t.p[2] - t.p[0], p - t.p[0]);
-    let (d00, d01, d11, d20, d21) = (v0.dot(v0), v0.dot(v1), v1.dot(v1), v2.dot(v0), v2.dot(v1));
-    let den = d00 * d11 - d01 * d01;
-    if den.abs() < 1e-18 {
-        return None;
-    }
-    let b1 = (d11 * d20 - d01 * d21) / den;
-    let b2 = (d00 * d21 - d01 * d20) / den;
-    Some([1.0 - b1 - b2, b1, b2])
 }
 
 /// Brush weights for a stroke drawn straight on the picture: `points` are texture coordinates (tiles, v up) and `radius`
@@ -381,35 +218,18 @@ pub fn weights_2d(w: u32, h: u32, points: &[[f64; 2]], radius: f64, hardness: f6
 
 /// `weights_2d`, refused before any painting when the dabs' boxes add up to more than `MAX_STROKE_WORK` texels.
 pub fn weights_2d_within(w: u32, h: u32, points: &[[f64; 2]], radius: f64, hardness: f64, work: &mut u64) -> Result<Weights> {
-    let r = radius * w as f64;
-    let boxes = |p: &[f64; 2]| {
-        let c = uv_to_pixel(*p, w, h);
-        let (x0, x1) = (((c[0] - r).floor().max(0.0)) as i64, ((c[0] + r).ceil().min(w as f64 - 1.0)) as i64);
-        let (y0, y1) = (((c[1] - r).floor().max(0.0)) as i64, ((c[1] + r).ceil().min(h as f64 - 1.0)) as i64);
-        (c, x0, x1, y0, y1)
-    };
-    if r > 0.0 {
-        for p in points {
-            let (_, x0, x1, y0, y1) = boxes(p);
-            spend(work, ((x1 - x0 + 1).max(0) * (y1 - y0 + 1).max(0)) as u64)?;
-        }
+    let on = radius * w as f64 > 0.0;
+    let discs = || points.iter().filter(|_| on).map(|p| Disc::new(*p, radius, w, h));
+    for d in discs() {
+        spend(work, d.span(w, h).area())?;
     }
     let mut out = Weights::new(w, h);
-    if r <= 0.0 {
-        return Ok(out);
-    }
-    for p in points {
+    for d in discs() {
         crate::deadline::poll();
-        let (c, x0, x1, y0, y1) = boxes(p);
-        for y in y0..=y1 {
+        let s = d.span(w, h);
+        for y in s.y0..=s.y1 {
             crate::deadline::poll();
-            for x in x0..=x1 {
-                let d = ((x as f64 + 0.5 - c[0]).powi(2) + (y as f64 + 0.5 - c[1]).powi(2)).sqrt();
-                let wt = falloff(d, r, hardness);
-                if wt > 0.0 {
-                    out.raise(x as u32, y as u32, wt);
-                }
-            }
+            d.row(&s, y, hardness, |x, wt| out.raise(x, y as u32, wt));
         }
     }
     Ok(out)

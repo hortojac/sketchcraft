@@ -1,0 +1,25 @@
+{
+  "name": "Flythrough",
+  "version": "1.0.0",
+  "requires": "0.3.20",
+  "author": "SketchCraft",
+  "description": "Move the camera: through your saved views in order, easing from one to the next, or along a path you drew, looking ahead or at something. Then Render › Render video makes the .mp4. Keys only the camera; one Undo.",
+  "commands": [
+    {
+      "id": "flythrough-views",
+      "label": "Flythrough: through saved views…",
+      "hint": "The camera glides from one saved view to the next",
+      "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#6b6f7d\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 18c4 0 4-10 9-10\" stroke-dasharray=\"2 2.6\"/><rect x=\"11\" y=\"5\" width=\"7\" height=\"6\" rx=\"1.2\"/><path d=\"M18 7.2l3-1.6v4.8l-3-1.6\"/></svg>"
+    },
+    {
+      "id": "flythrough-path",
+      "label": "Flythrough: along a path…",
+      "hint": "Pick a path's edges: the camera follows it"
+    },
+    {
+      "id": "flythrough-sample",
+      "label": "Flythrough: sample",
+      "hint": "A little courtyard, three saved views and the camera moving between them"
+    }
+  ]
+}

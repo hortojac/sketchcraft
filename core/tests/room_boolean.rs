@@ -141,6 +141,10 @@ fn a_subtract_that_trims_a_corner_leaves_an_l() {
     let r = boolean(&mut e, "subtract", [3.0, 3.0], [9.0, 9.0]);
     assert_eq!(r["centre_outline"].as_array().unwrap().len(), 6);
     assert!((poly_area(&r["centre_outline"]) - 27.0).abs() < 1e-9);
+    // `rooms` gives the same corners: what the Room tool lines a new room up with
+    let listed = &rooms(&mut e)[0]["centre_outline"];
+    assert_eq!(listed.as_array().unwrap().len(), 6);
+    assert!((poly_area(listed) - 27.0).abs() < 1e-9);
     all_flat(&e);
 }
 

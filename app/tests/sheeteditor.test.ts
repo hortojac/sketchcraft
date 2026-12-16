@@ -1,9 +1,10 @@
 // The sheet editor (#9): snapping maths, the tools' state machines, the items' geometry and the pointer-to-paper
 // transform the tools use.
 import { describe, expect, it } from "vitest";
-import { arcThrough, cutPath, dimLines, dimModeFor, dimOffsetAt, distToItem, itemAt, itemPoints, movedItem, paperItems, polylineOf, textBox, titleBlock, roughWidth, type PaperItem, type ShapeItem, type TextItem } from "../src/paper/items";
+import { arcThrough, dimOffsetAt, titleBlock } from "../src/viewmath";
+import { cutPath, dimLines, dimModeFor, distToItem, itemAt, itemPoints, movedItem, paperItems, polylineOf, textBox, roughWidth, type PaperItem, type ShapeItem, type TextItem } from "../src/paper/items";
 import type { SheetInfo } from "../src/paper/pages";
-import { handlePoints, mergeGuides, MIN_SIZE, nudge, ortho, pageGuides, rectGuides, rectOf, snapGrid, snapMove, snapPoint, snapResize, type Guides, type SnapOpts } from "../src/paper/snap";
+import { handlePoints, MARGIN, mergeGuides, MIN_SIZE, nudge, ortho, pageGuides, rectGuides, rectOf, snapMove, snapPoint, snapResize, type Guides, type SnapOpts } from "../src/paper/snap";
 import { cursorFor, dimCommand, IDLE, PAPER_TOOL_INFO, PAPER_TOOLS, stepHint, toolForKey, toolStep, type PaperTool, type ToolEvent, type ToolState } from "../src/paper/tools";
 import { fit, toPaper, toScreen, zoomAt } from "../src/paper/view";
 
@@ -12,6 +13,11 @@ const off: SnapOpts = { grid: 5, gridOn: false, tol: 2 };
 const page = pageGuides(420, 297);
 
 describe("snapping a frame being moved", () => {
+  it("knows the margin and the smallest frame as the engine does", () => {
+    const [x, y, w, h] = titleBlock(420, 297).rect;
+    expect([420 - x - w, 297 - y - h]).toEqual([MARGIN, MARGIN]);
+    expect(snapResize([0, 0, 50, 50], 3, [-99, 0], { xs: [], ys: [], points: [] }, off).rect[2]).toBe(MIN_SIZE);
+  });
   it("goes to the grid when nothing is near", () => {
     const r = snapMove([20, 20, 100, 60], 12.4, 7.1, { xs: [], ys: [], points: [] }, so);
     expect(r.rect).toEqual([30, 25, 100, 60]);
@@ -92,10 +98,6 @@ describe("snapping a point", () => {
     expect(ortho([0, 0], [10, 0.4])).toEqual([10, 0]);
     const d = ortho([0, 0], [10, 9]);
     expect(d[0]).toBeCloseTo(d[1]);
-  });
-  it("rounds to the grid", () => {
-    expect(snapGrid(12.6, 5)).toBe(15);
-    expect(snapGrid(12.6, 0)).toBe(12.6);
   });
 });
 

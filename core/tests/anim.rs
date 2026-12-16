@@ -284,3 +284,22 @@ fn the_scene_draws_the_pose_and_lists_the_keys() {
     live.engine.exec_json(&json!({"cmd":"anim_show"}).to_string());
     assert!(near(max_x(&live.scene()), rest));
 }
+
+/// A deleted object's keys used to stay, so the animation (and its video) ran on as long as they did.
+#[test]
+fn deleting_an_object_takes_its_keys_and_undo_brings_them_back() {
+    let mut e = Engine::default();
+    let (short, long) = (cube(&mut e, "Short", [0.0; 3]), cube(&mut e, "Long", [5.0, 0.0, 0.0]));
+    for (id, end) in [(short, 2), (long, 30)] {
+        run(&mut e, json!({"cmd":"anim_key","ids":[id],"time":0,"position":[0, 0, 0]}));
+        run(&mut e, json!({"cmd":"anim_key","ids":[id],"time":end,"position":[1, 0, 0]}));
+    }
+    assert!(near(e.model.anim.range().1, 30.0));
+    run(&mut e, json!({"cmd":"delete","ids":[long]}));
+    assert!(near(e.model.anim.range().1, 2.0), "{:?}", e.model.anim.range());
+    run(&mut e, json!({"cmd":"undo"}));
+    assert!(near(e.model.anim.range().1, 30.0), "{:?}", e.model.anim.range());
+    assert!(near(pose(&mut e, 30.0, long)["position"][0].as_f64().unwrap(), 1.0));
+    run(&mut e, json!({"cmd":"redo"}));
+    assert!(near(e.model.anim.range().1, 2.0));
+}

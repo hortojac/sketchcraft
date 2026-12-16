@@ -95,6 +95,12 @@
     stroke-width: 2;
   }
 
+  /* the one you are inside (#628): its own drawing shows, with no tint over it */
+  .vp.inside .vp-frame {
+    fill: transparent;
+    stroke-width: 3;
+  }
+
   .vp-handle {
     fill: var(--panel);
     stroke: var(--accent);
@@ -158,6 +164,57 @@
     font-size: $font-m;
     @include truncate;
   }
+}
+
+/* what a drag does inside a viewport, over its top left corner */
+.look-bar {
+  position: absolute;
+  transform: translateY(calc(-100% - 6px));
+  @include row(2px);
+  padding: 3px;
+  border-radius: calc(var(--radius) + 2px);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  white-space: nowrap;
+  cursor: default;
+
+  button {
+    height: 26px;
+    padding: 0 10px;
+    border-radius: var(--radius);
+    color: var(--text);
+    font-size: $font-m;
+
+    &:hover {
+      background: var(--bg);
+    }
+
+    &.on {
+      background: color-mix(in srgb, var(--accent) 16%, transparent);
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    &.done {
+      font-weight: 600;
+    }
+  }
+
+  .look-scale {
+    min-width: 52px;
+    padding: 0 8px;
+    text-align: center;
+    border-left: 1px solid var(--line);
+    border-right: 1px solid var(--line);
+    color: var(--muted);
+    font-size: $font-m;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.view-moves {
+  flex-wrap: wrap;
 }
 
 /* ---- the sheet editor (#9): tools, options, and what the overlay shows while you work ---- */

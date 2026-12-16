@@ -1,7 +1,7 @@
 // The Views panel: section planes and saved scenes (cameras with their style).
 import { useRef, useState } from "react";
 import { ask } from "./ask";
-import { type Scene } from "./engine";
+import { blenderHere as filesHere, type Scene } from "./engine";
 import { Icons } from "./icons";
 import type { Cam } from "./Viewport";
 import { type Run } from "./panelkit";
@@ -47,7 +47,7 @@ function SectionList({ scene, run }: { scene: Scene; run: Run }) {
   );
 }
 
-export function Views({ scene, run, camera, goTo, onMatchPhoto, onPhotoModel, onRefImage, selected = [] }: { scene: Scene; run: Run; camera: () => Cam; goTo: (c: Cam & { photo?: string }) => void; onMatchPhoto: (f: File) => void; onPhotoModel: () => void; onRefImage: () => void; selected?: number[] }) {
+export function Views({ scene, run, camera, goTo, onMatchPhoto, onPhotoModel, onPhotoScan, onRefImage, selected = [] }: { scene: Scene; run: Run; camera: () => Cam; goTo: (c: Cam & { photo?: string }) => void; onMatchPhoto: (f: File) => void; onPhotoModel: () => void; onPhotoScan: () => void; onRefImage: () => void; selected?: number[] }) {
   const { t } = useLocale();
   const [name, setName] = useState("");
   const photoInput = useRef<HTMLInputElement>(null);
@@ -84,6 +84,12 @@ export function Views({ scene, run, camera, goTo, onMatchPhoto, onPhotoModel, on
           <b>{t("views.photoModel")}</b>
           <span>{scene.views.filter((v) => v.photo).length >= 2 ? t("views.photoModelReady") : t("views.photoModelNeeds")}</span>
         </button>
+        {filesHere && (
+          <button onClick={onPhotoScan}>
+            <b>{t("views.photoScan")}</b>
+            <span>{t("views.photoScanHint")}</span>
+          </button>
+        )}
         <button onClick={onRefImage}>
           <b>{t("views.refImage")}</b>
           <span>{t("views.refImageHint")}</span>

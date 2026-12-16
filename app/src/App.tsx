@@ -3,9 +3,9 @@ import { PlaySession, type PlayHud } from "./play/session";
 import { PlayOverlay, PLAY_PLUGIN } from "./play/overlay";
 import { withoutGroups } from "./play/hide";
 import { findMarkers } from "./play/markers";
-import { animRange, animShown, hasKeys, snap as snapFrame, toFrame } from "./anim";
+import { animRange, animShown, hasKeys, snap as snapFrame, toFrame, type ObjectChannel } from "./anim";
 import { AnimDriver } from "./animdriver";
-import { animState, setAnim, useAnimPick } from "./animstore";
+import { animActions, animState, setAnim, useAnimPick } from "./animstore";
 import { KIND_CHANNELS, clipboardKeys, copyKeys, deleteKeysAt, pasteKeys, setKeys, setTangent } from "./animops";
 import { keyedAfter, type Edit } from "./animkey";
 import { TimeSlider } from "./timeslider";
@@ -47,9 +47,11 @@ import { PanelSplitter, usePanelWidths } from "./panelsize";
 import { LocationDialog, SheetsDialog } from "./dialogs";
 import { ComponentSettings, EntityInfo } from "./entityinfo";
 import { DimensionInfo } from "./dimensioninfo";
-import { pickDimension, pickedDimension, usePickedDimension } from "./dimsel";
+import { pickDimension, pickedDimensions, selectionChanged, usePickedDimensions } from "./dimsel";
+import { pickGuide, pickedGuide, usePickedGuide } from "./guidesel";
 import { Environments, Examples, Templates } from "./environments";
 import { Library } from "./library";
+import { MeasureFields, setReading } from "./measurebox";
 import { Outliner, Tags } from "./outliner";
 import { ModelPanel } from "./modelpanel";
 import { DesignPanel } from "./designpanel";
@@ -86,6 +88,7 @@ import { panelTabs, readSideTab, shownTab, SIDE_TAB_KEY, stepTab, type SideTab }
 import { labsAi } from "./labs";
 import { useLook } from "./uselook";
 import { CommandPalette, type Command } from "./palette";
+import { useHeaderFit } from "./headerfit";
 import { TOOL_INFO, WORKSPACES, oneSidebar } from "./workspace";
 import { RAIL_ICONS, WebRail } from "./webrail";
 import { usesSystemMenuBar, useInWindowMenus } from "./menubarpref";
@@ -96,7 +99,9 @@ import { LayoutStage } from "./paper/LayoutStage";
 import { LayoutInspector } from "./paper/Inspector";
 import { AppearanceDialog, WorkspaceDialog } from "./appearance";
 import { WorkspaceStrip } from "./wsstrip";
-import { Toolbar } from "./toolbar";
+import { setExtraButtons, Toolbar } from "./toolbar";
+import { ArrangeLayer, FloatingSets, Grip, PanelHandle, panelStyle, ToolDocks, useArrangement, useDesktop, useSetName, type SetLook } from "./arranger";
+import { isMoved, MAIN, PLUGIN_SET, split, tracks, type Edge } from "./arrange";
 import { loadPlugins, PluginFormDialog, PluginResultDialog, PluginsDialog, type Plugin, type PluginsTab } from "./plugins";
 import { usePlugins } from "./useplugins";
 import { WarehouseDialog } from "./warehouseui";
@@ -117,6 +122,7 @@ import { ImportReportDialog } from "./importreportdialog";
 import type { NamedReport } from "./importreport";
 import { ErrorBoundary } from "./boundary";
 import { PhotoModeler } from "./photomodel";
+import { PhotoScan } from "./photoscan";
 import { RefImageDialog } from "./refimage";
 import { FlipbookBar, FlipbookExportDialog } from "./flipbookbar";
 import { WebExportDialog } from "./webexportdialog";
@@ -254,7 +260,6 @@ function ModelingApp() {
     setColorState(c);
     setPaintMaterial(null);
   };
-  const [measure, setMeasure] = useState({ label: "", value: "" });
   const [typed, setTyped] = useState("");
   const [toast, setToast] = useState<{ text: string; bad?: boolean; undo?: boolean } | null>(null);
   // the Vertical layout remembers the tab you last chose (the other layouts start on the Outliner)
@@ -304,6 +309,7 @@ function ModelingApp() {
   };
   const [showSkins, setShowSkins] = useState(false);
   const [showPhotoModel, setShowPhotoModel] = useState(false);
+  const [showScan, setShowScan] = useState(false);
   const [showRef, setShowRef] = useState(false);
   const [showFlipExport, setShowFlipExport] = useState(false);
   const [showWebExport, setShowWebExport] = useState(false);
@@ -456,6 +462,7 @@ function ModelingApp() {
     handKey.current = Date.now();
     setTyped(editTyped(e.currentTarget.value, tok));
   };
+  const topbar = useRef<HTMLElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   /** ⌘C / ⌘X: what to paste, and whether it was cut */
   const clip = useRef<{ ids: number[]; cut: boolean } | null>(null);
@@ -503,7 +510,7 @@ function ModelingApp() {
   const finishMatch = async (mp: PhotoMatch) => {
     const m = matching;
     if (!m) return;
-    const r = await run({ cmd: "match_photo", name: mp.name, width: m.width, height: m.height, red: mp.red, green: mp.green, origin: mp.origin, distance: mp.distance, photo: m.src });
+    const r = await run({ cmd: "match_photo", name: mp.name, width: m.width, height: m.height, red: mp.red, green: mp.green, blue: mp.blue, origin: mp.origin, distance: mp.distance, known: mp.known, measure: mp.measure, photo: m.src });
     if (!r.ok) return; // keep the editor open to fix the lines
     setMatching(null);
     api.current?.goTo({ eye: r.eye as [number, number, number], target: r.target as [number, number, number], fov: r.fov as number, photo: m.src });
@@ -1055,6 +1062,10 @@ function ModelingApp() {
     void run({ cmd: "lay_out_parts", on: false });
   }, [run]);
   const { skin, wearSkin, follow, setFollow, wsId, layout, setLayout, ws, editWs, switchWs, tray, setTray, trayOpen, setTrayOpen } = useLook({ tool, chooseTool, setStyles, setTab });
+  // tool sets and panels pulled out, docked and locked (#627): a desktop pointer only, kept per layout and workspace
+  const movable = useDesktop();
+  const setName = useSetName();
+  const arr = useArrangement(`${layout}/${wsId}`, movable);
   // Layout: the paper covers the 3D view, which stays loaded (and paused) underneath
   const inLayout = wsId === "layout";
   wsIdRef.current = wsId;
@@ -1093,7 +1104,7 @@ function ModelingApp() {
         const p = (r.poses as { position: number[]; rotation: number[]; scale: number[]; pivot: number[] }[] | undefined)?.[0];
         if (!r.ok || !p) continue;
         const v = keyedAfter({ position: p.position as [number, number, number], rotation: p.rotation as [number, number, number], scale: p.scale as [number, number, number], pivot: p.pivot as [number, number, number] }, edit);
-        const values = Object.fromEntries(chans.map((c) => [c, v[c]!]));
+        const values = Object.fromEntries(chans.map((c) => [c, v[c as ObjectChannel]!]));
         if ((await exec({ cmd: "anim_key", ids: [id], time: at, values })).ok) n++;
       }
       const end = await exec(b.ok && typeof b.batch === "number" ? { cmd: "end_batch", id: b.batch } : { cmd: "end_batch" });
@@ -1111,11 +1122,22 @@ function ModelingApp() {
   };
   openLayoutRef.current = openLayout;
 
+  const setByTag = useCallback((on: boolean) => setStyles((was) => ({ ...was, byTag: on })), []);
+
   const deleteSelection = useCallback(async () => {
-    if (isEmpty(sel)) return;
-    await run({ cmd: "delete", ids: selIds(sel) });
-    setSel(EMPTY);
-  }, [sel, run]);
+    // Dimensions and guide lines are notes, not geometry, so they ride beside the selection rather than in it (#445,
+    // #732). Delete takes whatever is picked — the selection, the dimensions a rubber-band caught, a picked guide —
+    // all together, so a dimension drawn across a component goes when the component does.
+    const dims = pickedDimensions().filter((id) => scene?.annotations.some((a) => a.kind === "dimension" && a.id === id));
+    const guide = pickedGuide();
+    const guides = guide != null && scene?.guides.some((g) => g.id === guide) ? [guide] : [];
+    const ids = [...selIds(sel), ...dims, ...guides];
+    if (!ids.length) return;
+    if (dims.length) pickDimension(null);
+    if (guides.length) pickGuide(null);
+    await run({ cmd: "delete", ids });
+    if (!isEmpty(sel)) setSel(EMPTY);
+  }, [sel, run, scene]);
 
   /** Make Group (Edit menu, and Arrange in the right panel): faces, groups and components go inside a new group */
   const groupSelection = async () => {
@@ -1430,7 +1452,12 @@ function ModelingApp() {
   fileRef2.current = file;
 
   /** the menu bar: the same handlers the keys, the command search and the buttons use */
+  const dimPicked = usePickedDimensions().some((id) => scene?.annotations.some((a) => a.kind === "dimension" && a.id === id));
+  // a picked guide that is gone (deleted, undone away) is no longer picked
+  const guidePicked = usePickedGuide() != null && !!scene?.guides.some((g) => g.id === pickedGuide());
   const menuCtx: MenuCtx = {
+    dimensionPicked: dimPicked,
+    guidePicked,
     selection: { total: selIds(sel).length, faces: sel.faces.length, edges: sel.edges.length, groups: sel.groups.length, instances: sel.instances.length },
     canPaste: clip.current != null,
     editing: scene?.activeGroup != null || scene?.editing != null,
@@ -1453,6 +1480,7 @@ function ModelingApp() {
         const at = snapFrame(animState().time, fps);
         void setKeys(run, ids, at, fps, KIND_CHANNELS[kind]).then((r) => r.ok && say(tr("anim.keyed").replace("{n}", () => String(ids.length)).replace("{f}", () => String(toFrame(at, fps)))));
       },
+      keyCamera: () => animActions.keyCamera(),
       toggleAuto: () => setAnim({ autoKey: !animState().autoKey }),
       deleteKeys: () => void deleteKeysAt(run, [...sel.groups, ...sel.instances], animState().time),
       copyKeys: () => {
@@ -1527,6 +1555,7 @@ function ModelingApp() {
     toggleFourViews: () => setFourViews(!fourViews),
     scratchpad: padUi.open,
     toggleScratchpad: () => setPadOpen(!padUi.open),
+    arrange: movable ? { locked: arr.locked, moved: isMoved(arr.a), lock: arr.lock, reset: arr.reset } : undefined,
     laidOut: !!scene?.laid_out,
     layOutParts: () => (scene?.laid_out ? backFromLaidOut() : void run({ cmd: "lay_out_parts", on: true })),
     toggleStyle: (k) =>
@@ -1619,6 +1648,16 @@ function ModelingApp() {
     checkForUpdates: checkForUpdatesNow,
     openLink,
   };
+  // Opening any dialog first clears the two full-screen launch takeovers (Welcome, Learn), so nothing stacks over them
+  // (e.g. About from the Help menu while Welcome is still up). Each still re-opens itself last, so it ends up on top.
+  for (const key of Object.keys(menuCtx.open) as (keyof typeof menuCtx.open)[]) {
+    const run = menuCtx.open[key];
+    menuCtx.open[key] = () => {
+      setShowWelcome(false);
+      setShowLearn(false);
+      run();
+    };
+  }
   const menuActions = buildMenuActions(menuCtx);
   const pluginEntries: PluginEntry[] = [
     ...livePlugins.flatMap((pl) => pl.commands.map((c) => ({ key: `${pl.id}:${c.id}`, label: c.label, title: c.hint ?? pl.description, run: () => void runPluginCommand(pl, c.id) }))),
@@ -1627,20 +1666,25 @@ function ModelingApp() {
   // Desktop on a Mac: the menus go to the system menu bar
   const inWindowMenus = useInWindowMenus();
   const nativeMenus = usesSystemMenuBar(hasNativeMenus(), inWindowMenus);
+  useHeaderFit(topbar, `${layout} ${nativeMenus} ${tr("menu.file")}`);
   useNativeMenus(nativeMenus, menusFor(wsId), menuActions, pluginEntries, tr);
 
   const learnCtx = useLearnCtx(scene, wsId, section, !!styles.byTag, { theme: skin.id, layout, pluginRuns, figure });
   const docName = currentFile ? currentFile.split("/").pop()!.replace(/\.sketchcraft$/, "") : tr("app.untitled");
   const selCount = selIds(sel).length;
-  // a picked model dimension is shown in Entity Info like a selection (#445); picking geometry lets go of it
-  const dimPicked = usePickedDimension() != null && !!scene?.annotations.some((a) => a.kind === "dimension" && a.id === pickedDimension());
+  // a picked model dimension is shown in Entity Info like a selection (#445)
   // picking a dimension shows its fields: the Channel Box's Attributes tab holds them
   useEffect(() => {
     if (dimPicked) setCbTab("attributes");
   }, [dimPicked]);
+  // a picked guide stands alone; dimensions, though, may be picked alongside a selection so the two delete together
   useEffect(() => {
-    if (selCount > 0) pickDimension(null);
+    if (selCount > 0) pickGuide(null);
   }, [selCount]);
+  // ...but only with the selection the rubber-band that picked them made: any other selection lets go of them
+  useEffect(() => {
+    selectionChanged(sel, isEmpty(sel));
+  }, [sel]);
 
   // the Vertical layout has one sidebar: the lower-right panel becomes its Properties tab
   const merged = oneSidebar(layout);
@@ -1780,8 +1824,8 @@ function ModelingApp() {
       }}
     />
   );
-  const outlinerEl = scene && <Outliner scene={scene} sel={sel} setSel={setSel} run={run} byTag={!!styles.byTag} setByTag={(on) => setStyles((s) => ({ ...s, byTag: on }))} />;
-  const viewsEl = scene && <Views scene={scene} run={run} camera={() => ({ ...api.current!.camera(), ...sceneProps() })} goTo={(c) => showView(c as Parameters<typeof showView>[0])} onMatchPhoto={startMatch} onPhotoModel={() => setShowPhotoModel(true)} onRefImage={() => setShowRef(true)} selected={selIds(sel)} />;
+  const outlinerEl = scene && <Outliner scene={scene} sel={sel} setSel={setSel} run={run} byTag={!!styles.byTag} setByTag={setByTag} />;
+  const viewsEl = scene && <Views scene={scene} run={run} camera={() => ({ ...api.current!.camera(), ...sceneProps() })} goTo={(c) => showView(c as Parameters<typeof showView>[0])} onMatchPhoto={startMatch} onPhotoModel={() => setShowPhotoModel(true)} onPhotoScan={() => setShowScan(true)} onRefImage={() => setShowRef(true)} selected={selIds(sel)} />;
   // the Classic tray: the same panels, stacked and collapsible (tray.ts has the order)
   const trayOn = trayShown(layout, tray);
   // Previz hosts Live render's controls in its own panel: while that panel is on screen there is no floating one
@@ -1947,7 +1991,7 @@ function ModelingApp() {
   );
   const oldInspector = (
     <>
-        {inLayout && scene && <LayoutInspector page={L.page} viewport={L.viewport} item={L.item} scene={scene} run={run} setViewport={L.setViewport} setItem={L.setItem} />}
+        {inLayout && scene && <LayoutInspector page={L.page} viewport={L.viewport} item={L.item} scene={scene} run={run} setViewport={L.setViewport} setItem={L.setItem} goInside={(id) => L.goInside.current?.(id)} />}
         {!inLayout && (
         <>
         {scene && selCount === 0 && dimPicked && <DimensionInfo scene={scene} run={run} />}
@@ -2076,8 +2120,8 @@ function ModelingApp() {
   const partsOnly = sel.faces.length + sel.edges.length > 0 && sel.groups.length + sel.instances.length === 0;
   const inspector = channelEl && !partsOnly ? channelEl : oldInspector;
 
-  const sidePanel = (
-    <aside className="panel left">
+  const sideBody = (
+    <>
       {layout === "web" && (
         <div className="web-panel-head">
           <p>{tabLabel(curTab)}</p>
@@ -2153,11 +2197,52 @@ function ModelingApp() {
         {curTab === "views" && wsId === "previz" && <CamerasSection tool={tool} setTool={chooseTool} />}
         {curTab === "views" && viewsEl}
       </div>
+    </>
+  );
+
+  // ---- what was moved (#627)
+  const allExtra = animateWs ? [...pluginButtons, ...animShelf] : pluginButtons;
+  setExtraButtons(allExtra);
+  // the Web layout's panels are its own floating cards, and its model runs under everything: its tool sets can float, not dock
+  const canDock = movable && layout !== "web";
+  const sorted = split(ws.tools, allExtra.map((b) => b.id), arr.a);
+  const barPlace = canDock ? arr.a.sets[MAIN] : undefined;
+  const movedSets = [...sorted.sets, ...(barPlace ? [{ id: MAIN, tools: sorted.bar[0] ?? [], groups: sorted.plugins.length ? [...sorted.bar, sorted.plugins] : sorted.bar, place: barPlace }] : [])];
+  const chip = (
+    <label className="chip" style={{ background: hex(color) }} title={tr("app.paintColor")}>
+      <input type="color" value={hex(color)} onChange={(e) => (setColor(unhex(e.target.value)), chooseTool("paint"))} />
+    </label>
+  );
+  const paintMoved = sorted.sets.some((s) => s.tools.includes("paint"));
+  const setLook: SetLook = { tool, choose: (id) => chooseTool(id as Tool), iconStyle: layout === "side" ? "workshop" : "default", chip };
+  const rightShown = (ws.showRight || trayLeft) && !merged;
+  const home = { left: (merged ? "right" : "left") as Edge, right: "right" as Edge };
+  const rightWidth = trayLeft ? (layout === "desktop" ? "var(--right-w, clamp(260px, 30vw, 440px))" : "var(--right-w, clamp(240px, 22vw, 300px))") : "var(--right-w, 272px)";
+  const arranged = canDock && (Object.keys(arr.a.panels).length > 0 || (!inLayout && movedSets.some((s) => s.place.at !== "float")));
+  const grid = tracks(
+    [
+      { id: "left", home: home.left, width: merged ? "var(--right-w, clamp(185px, 24vw, 288px))" : "var(--left-w, 248px)", shown: showSide },
+      { id: "right", home: home.right, width: rightWidth, shown: rightShown },
+    ],
+    arr.a,
+    layout === "desktop" || merged ? "auto" : "52px",
+  );
+  const gridStyle = arranged ? ({ gridTemplateColumns: grid.columns, gridTemplateRows: grid.rows, "--col-left": grid.left, "--col-right": grid.right } as CSSProperties) : {};
+  const sideOf = (id: "left" | "right") => (canDock ? (arr.a.panels[id]?.at ?? home[id]) : home[id]);
+  // a panel's handle, and where it is when it floats
+  const leftFloat = canDock ? panelStyle(arr.a, "left") : undefined;
+  const rightFloat = canDock ? panelStyle(arr.a, "right") : undefined;
+  const panelClass = (id: "left" | "right") => (canDock && arr.a.panels[id] ? (arr.a.panels[id]!.at === "float" ? " floating" : ` at-${arr.a.panels[id]!.at}`) : "");
+
+  const sidePanel = (
+    <aside className={`panel left${panelClass("left")}`} style={leftFloat}>
+      {canDock && <PanelHandle id="left" home={home.left} label={tr("tab.objects")} arr={arr} />}
+      {sideBody}
     </aside>
   );
 
   return (
-    <div className={`app ${inLayout ? "ws-layout" : ""} ${showSide ? "" : "no-left"} ${(ws.showRight || trayLeft) && !merged ? "" : "no-right"} ${trayLeft ? "tray-on" : ""} ${ws.dock === "left" ? "dock-left" : ws.dock === "classic" ? "dock-classic" : ""} ${merged ? "panels-right" : ""} ${layout === "web" ? "web-layout" : ""} ${layout === "desktop" ? "desktop-layout" : ""}`} style={panelW.style}>
+    <div className={`app ${arranged ? "arranged " : ""}${inLayout ? "ws-layout" : ""} ${showSide ? "" : "no-left"} ${(ws.showRight || trayLeft) && !merged ? "" : "no-right"} ${trayLeft ? "tray-on" : ""} ${ws.dock === "left" ? (barPlace ? "" : "dock-left") : ws.dock === "classic" ? "dock-classic" : ""} ${merged ? "panels-right" : ""} ${layout === "web" ? "web-layout" : ""} ${layout === "desktop" ? "desktop-layout" : ""}`} style={{ ...panelW.style, ...gridStyle }}>
       {layout === "desktop" ? (
         <header className={`su-top${hasNativeMenus() ? " native" : ""}`}>
           <div className="su-title" data-tauri-drag-region>
@@ -2172,7 +2257,7 @@ function ModelingApp() {
           <input ref={fileRef} type="file" accept=".obj,.skp,.layout,.fbx,.dxf" hidden onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} />
         </header>
       ) : (
-        <header className="topbar" data-tauri-drag-region>
+        <header className="topbar" ref={topbar} data-tauri-drag-region>
           <div className="brand" data-tauri-drag-region>
             <Logo />
             <span className="brand-name">SketchCraft</span>
@@ -2188,11 +2273,6 @@ function ModelingApp() {
             <span className="live" title={tr("app.liveTip")}>
               <i /> {tr("app.live")}
             </span>
-            {(scene?.editing != null || scene?.activeGroup != null) && (
-              <button className="editing-pill" onClick={() => run({ cmd: "close" })}>
-                {tr(scene?.editing != null ? "app.editingComponent" : "app.editingGroup")}
-              </button>
-            )}
           </div>
           <div className="ws-switch" role="tablist" aria-label={tr("app.workspace")}>
             {shownWorkspaces.map((w) => (
@@ -2205,7 +2285,7 @@ function ModelingApp() {
             </button>
           </div>
           <div className="top-actions">
-            <button className="btn small ghost learn-btn" title={tr("app.learnTip")} onClick={() => setShowLearn(true)}>
+            <button className="btn small ghost learn-btn" title={tr("app.learnTip")} onClick={() => (setShowWelcome(false), setShowLearn(true))}>
               {tr("learn.title")}{lessonsDone().length === 0 && <i className="learn-dot" aria-label={tr("app.new")} />}
             </button>
             {aiOn && (
@@ -2282,7 +2362,7 @@ function ModelingApp() {
           tpaint={tpaint}
           setTPaint={setTPaint}
           run={vpRun}
-          onMeasure={(label, value) => setMeasure({ label, value })}
+          onMeasure={setReading}
           onContext={(x, y) => setMenu({ x, y })}
           onToast={say}
           onSection={(on) => {
@@ -2300,7 +2380,13 @@ function ModelingApp() {
           onMouseHint={() => setMouseHint(true)}
           pluginTool={
             tool === "plugin" && pluginTool
-              ? { ...pluginTool, move: (at) => toolSession.current?.move(at), click: (at) => toolSession.current?.click(at) }
+              ? {
+                  ...pluginTool,
+                  move: (at, v) => toolSession.current?.move(at, v),
+                  click: (at, v) => toolSession.current?.click(at, v),
+                  up: (at, v) => toolSession.current?.up?.(at, v),
+                  typed: toolSession.current?.typed ? (text) => toolSession.current?.typed?.(text) : undefined,
+                }
               : null
           }
         />
@@ -2319,11 +2405,6 @@ function ModelingApp() {
               </div>
             )}
             <div className="su-end">
-              {(scene?.editing != null || scene?.activeGroup != null) && (
-                <button className="editing-pill" onClick={() => run({ cmd: "close" })}>
-                  {tr(scene?.editing != null ? "app.editingComponent" : "app.editingGroup")}
-                </button>
-              )}
               <select className="su-ws" value={wsId} onChange={(e) => switchWs(e.target.value as typeof wsId)} aria-label={tr("app.workspace")} title={tr("app.workspace")}>
                 {shownWorkspaces.map((w) => (
                   <option key={w.id} value={w.id}>
@@ -2351,7 +2432,7 @@ function ModelingApp() {
                     <circle cx="8" cy="6.5" r="1.6" />
                   </svg>
                 </button>
-                <button onClick={() => setShowLearn(true)} title={tr("app.learnTip2")} aria-label={tr("learn.title")}>
+                <button onClick={() => (setShowWelcome(false), setShowLearn(true))} title={tr("app.learnTip2")} aria-label={tr("learn.title")}>
                   <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
                     <circle cx="8" cy="8" r="6.6" />
                     <path d="M8 7.2v4.3M8 4.6v.1" strokeLinecap="round" strokeWidth="1.6" />
@@ -2362,15 +2443,17 @@ function ModelingApp() {
           </>
         )}
         {inLayout && <LayoutStage L={L} />}
-        {matching && <MatchPhoto src={matching.src} width={matching.width} height={matching.height} defaultName={tr("app.photoDefault").replace("{n}", () => String(String((scene?.views.filter((v) => v.photo).length ?? 0) + 1)))} onDone={finishMatch} onCancel={() => setMatching(null)} />}
+        {showScan && scene && <PhotoScan units={scene.units || "m"} run={run} onPlaced={() => setTimeout(() => api.current?.fit(), 150)} onClose={() => setShowScan(false)} />}
+        {matching && <MatchPhoto units={scene?.units || "m"} src={matching.src} width={matching.width} height={matching.height} defaultName={tr("app.photoDefault").replace("{n}", () => String(String((scene?.views.filter((v) => v.photo).length ?? 0) + 1)))} onDone={finishMatch} onCancel={() => setMatching(null)} />}
 
         {!inLayout && (
         <>
-        <Toolbar groups={ws.tools} tool={tool} choose={(id) => chooseTool(id as Tool)} vertical={ws.dock === "left"} oneColumn={layout === "web"} reserve={layout === "desktop" ? 210 : 0} iconStyle={layout === "side" ? "workshop" : "default"} grow={ws.dock === "bottom" ? "up" : "down"} onCustomize={() => setShowWs(true)} extra={animateWs ? [...pluginButtons, ...animShelf] : pluginButtons}>
-          <label className="chip" style={{ background: hex(color) }} title={tr("app.paintColor")}>
-            <input type="color" value={hex(color)} onChange={(e) => (setColor(unhex(e.target.value)), chooseTool("paint"))} />
-          </label>
+        {!barPlace && sorted.bar.length + sorted.plugins.length > 0 && (
+        <Toolbar groups={sorted.bar} tool={tool} choose={(id) => chooseTool(id as Tool)} vertical={ws.dock === "left"} oneColumn={layout === "web"} reserve={layout === "desktop" ? 210 : 0} iconStyle={layout === "side" ? "workshop" : "default"} grow={ws.dock === "bottom" ? "up" : "down"} onCustomize={() => setShowWs(true)} extra={sorted.plugins.length ? allExtra : []}
+          grip={movable ? (g, first) => { const id = first && canDock ? MAIN : sorted.plugins.includes(g[0]) ? PLUGIN_SET : g[0]; return <Grip unit={{ kind: "set", id }} label={setName(id)} arr={arr} of={id === MAIN ? ".toolbar" : ".tool-group"} tools={g} docks={canDock} />; } : undefined}>
+          {!paintMoved && chip}
         </Toolbar>
+        )}
 
         <div className={`views${viewsMore ? " more" : ""}`}>
           {/* scene tabs, one click away (SketchUp): always in the Desktop layout, in the others once there are scenes */}
@@ -2482,8 +2565,7 @@ function ModelingApp() {
             submitTyped(typed);
           }}
         >
-          <label className={measure.label ? "" : "idle"}>{measure.label || tr("app.value")}</label>
-          <input ref={typedRef} value={typed} placeholder={measure.value || tr("app.typeEnter")} onChange={(e) => Date.now() - handKey.current > 100 && setTyped(e.target.value)} onKeyDown={onTypedKeyDown} />
+          <MeasureFields ref={typedRef} typed={typed} onChange={(e) => Date.now() - handKey.current > 100 && setTyped(e.target.value)} onKeyDown={onTypedKeyDown} />
         </form>
         </>
         )}
@@ -2505,7 +2587,7 @@ function ModelingApp() {
         <UpdateCard />
         {PLUGINS_UI && <PluginsMovedNotice />}
         {scene && showTimeline && <TimelinePanel scene={scene} run={run} api={api} setTool={chooseTool} onToast={say} onClose={() => setShowTimeline(false)} />}
-        {scene && (animateWs || animWindows > 0) && <AnimDriver scene={scene} run={run} refresh={refresh} sel={sel} onToast={say} keys={animateWs} />}
+        {scene && (animateWs || animWindows > 0) && <AnimDriver view={() => api.current} scene={scene} run={run} refresh={refresh} sel={sel} onToast={say} keys={animateWs} />}
         {scene && (animWindows & 1) !== 0 && <DopeSheetWindow scene={scene} run={run} refresh={refresh} sel={sel} onToast={say} onClose={() => setAnim({ sheet: false })} />}
         {scene && (animWindows & 2) !== 0 && <GraphEditorWindow scene={scene} run={run} refresh={refresh} sel={sel} onToast={say} onClose={() => setAnim({ graph: false })} />}
         {scene && showDisplay && (
@@ -2782,15 +2864,18 @@ function ModelingApp() {
         {menu && scene && <ContextMenu x={menu.x} y={menu.y} close={() => setMenu(null)} items={contextItems(scene, sel, run, setSel, () => api.current?.fit(), api.current?.sectionPlane(), (id) => api.current?.editCage(id), say, { subdivide: askSubdivide, subdBox: addSubdBox, projectTexture: askProjection, positionTexture: askPosition, simplify: askSimplify }, menuActions, tr)} />}
       </main>
 
-      {!merged && <aside className="panel right">{trayOn && !inLayout && !channelBoxOn ? <ClassicTray panels={trayPanels} open={trayOpen} onToggle={toggleTray} /> : inspector}</aside>}
+      {canDock && !inLayout && <ToolDocks sets={movedSets} arr={arr} look={setLook} />}
+      {movable && !inLayout && <FloatingSets sets={movedSets} arr={arr} look={setLook} docks={canDock} />}
+      {movable && <ArrangeLayer arr={arr} look={setLook} docks={canDock} />}
+      {!merged && <aside className={`panel right${panelClass("right")}`} style={rightFloat}>{canDock && <PanelHandle id="right" home={home.right} label={tr("tab.properties")} arr={arr} />}{trayOn && !inLayout && !channelBoxOn ? <ClassicTray panels={trayPanels} open={trayOpen} onToggle={toggleTray} /> : inspector}</aside>}
       {layout !== "web" && (
         <>
           {/* the panels' inner edges: drag to make them wider or narrower (#338) */}
-          {showSide && !merged && !trayLeft && <PanelSplitter key="l" panel=".app > .panel.left" edge="right" side="left" set={panelW.set} label={tr("panel.resize")} />}
+          {showSide && !merged && !trayLeft && !leftFloat && <PanelSplitter key={`l${sideOf("left")}`} panel=".app > .panel.left" edge={sideOf("left") === "left" ? "right" : "left"} side="left" set={panelW.set} label={tr("panel.resize")} />}
           {merged ? (
-            showSide && <PanelSplitter key="m" panel=".app > .panel.left" edge="left" side="right" set={panelW.set} label={tr("panel.resize")} />
+            showSide && !leftFloat && <PanelSplitter key={`m${sideOf("left")}`} panel=".app > .panel.left" edge={sideOf("left") === "left" ? "right" : "left"} side="right" set={panelW.set} label={tr("panel.resize")} />
           ) : (
-            (ws.showRight || trayLeft) && <PanelSplitter key="r" panel=".app > .panel.right" edge="left" side="right" set={panelW.set} label={tr("panel.resize")} />
+            rightShown && !rightFloat && <PanelSplitter key={`r${sideOf("right")}`} panel=".app > .panel.right" edge={sideOf("right") === "left" ? "right" : "left"} side="right" set={panelW.set} label={tr("panel.resize")} />
           )}
         </>
       )}

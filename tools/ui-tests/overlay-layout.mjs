@@ -29,8 +29,8 @@ const check = (ok, what) => {
 };
 
 const LAYOUTS = { classic: 'Classic', floating: 'Floating', side: 'Vertical' };
-const SIZES = [[960, 600], [1280, 800], [1920, 1080]];
-const OVERLAYS = { gizmo: '.axis-gizmo', views: '.views', toolbar: '.toolbar', hint: '.coach', value: '.measure', subd: '.subd-bar' };
+const SIZES = [[960, 600], [1280, 800], [1440, 900], [1920, 1080]];
+const OVERLAYS = { gizmo: '.axis-gizmo', views: '.views', strip: '.ws-strip', toolbar: '.toolbar', hint: '.coach', value: '.measure', subd: '.subd-bar' };
 const CAGE = {
   cmd: 'subd', name: 'Pebble', levels: 2,
   points: [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0], [-1, -1, 2], [1, -1, 2], [1, 1, 2], [-1, 1, 2]],
@@ -76,6 +76,8 @@ for (const [layout, name] of Object.entries(LAYOUTS)) {
       const view = await box('.viewport');
       const boxes = {};
       for (const [k, s] of Object.entries(OVERLAYS)) boxes[k] = await box(s);
+      // at a narrow width the workspace tabs fold into the ☰ Menu, leaving an empty strip: only an occupied one can cover anything
+      if (boxes.strip && !(await p.locator('.ws-strip button:visible').count())) boxes.strip = null;
 
       const g = boxes.gizmo;
       check(!!g && inside(g, view), `${tag}: the gizmo is fully inside the model view`);
@@ -99,7 +101,7 @@ for (const [layout, name] of Object.entries(LAYOUTS)) {
 
       // the other overlays, in the Vertical layout: clear of each other and of the tool bar
       if (layout === 'side') {
-        const pairs = [['views', 'toolbar'], ['hint', 'toolbar'], ['hint', 'views'], ['hint', 'value'], ['value', 'toolbar'], ['subd', 'toolbar'], ['subd', 'value'], ['subd', 'gizmo'], ['subd', 'hint'], ['subd', 'views']];
+        const pairs = [['views', 'toolbar'], ['hint', 'toolbar'], ['hint', 'views'], ['hint', 'value'], ['strip', 'views'], ['strip', 'toolbar'], ['strip', 'value'], ['value', 'toolbar'], ['subd', 'toolbar'], ['subd', 'value'], ['subd', 'gizmo'], ['subd', 'hint'], ['subd', 'views']];
         for (const [a, c] of pairs) if (boxes[a] && boxes[c]) check(!cross(boxes[a], boxes[c]), `${tag}: ${a} and ${c} don't overlap`);
         for (const k of ['views', 'toolbar', 'hint', 'value', 'subd']) if (boxes[k]) check(inside(boxes[k], view), `${tag}: ${k} is inside the model view`);
         // every tool button sits on the tool bar's background, whether it's one column or two (Photoshop-style)

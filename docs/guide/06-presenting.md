@@ -117,7 +117,8 @@ model on a suburban lot, a city block, a park, a desert or a waterfront.
 watch. Pick a quality (**Preview**, **Good** or **Final**), place the sun (for this view, by hand, or the real sun at
 a date and time), and **More settings** has size (HD, 4K, square, portrait,
 custom), exposure, sunlight, sky light, sun color, light bounces, a plain
-background color and the ground. **Finish** in the right panel sets each
+background color and the ground. **Remove grain** (on at first) clears the speckles with a trained denoiser, on this
+computer and offline, so a **Preview** is often all you need. **Finish** in the right panel sets each
 material: matte, satin, gloss, metal, glass, glow.
 
 ### PBR sets: roughness, metalness and normal maps
@@ -173,6 +174,21 @@ so they look right in Blender and other glTF viewers.
 
 The **Timeline** (Previz workspace) makes turntables, walkthroughs and sun
 studies, exported as MP4.
+
+## A moving camera
+
+In the **Animate** workspace the camera has keys too, on the same time slider as the things you animate. Go to a frame,
+set the view the way you want it and press **Key Camera** (at the right of the time slider, in the Key menu and in the
+Dope Sheet). Go to a later frame, change the view, and press it again. The camera's keys are the short purple marks on
+the slider; in the Dope Sheet and the Graph Editor it is the row called **Camera**, where its eye, target and field of
+view are curves you can edit like any other.
+
+Play looks through the camera. Turn **Through camera** off to watch from where you are instead. **Render video…**, the
+Dope Sheet's **Export** and Blender all follow it; in the Render window, turn **Move with the camera keys** off to film
+the whole thing from the view as it is now.
+
+The **Flythrough** plugin (a download) sets the keys for you: through your saved views in order, so many seconds
+apart, or along a path you drew, looking ahead or at something.
 
 ## Drawings
 

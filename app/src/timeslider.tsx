@@ -9,7 +9,7 @@ import { useMemo, useRef, useState } from "react";
 import type { Reply, Scene } from "./engine";
 import { useLocale } from "./locale";
 import type { Sel } from "./selection";
-import { keyTimes, neighbourKey, toFrame } from "./anim";
+import { CAMERA, cameraKeyed, keyTimes, neighbourKey, toFrame } from "./anim";
 import { animActions, setAnim, useAnim } from "./animstore";
 import { playRange } from "./animdriver";
 
@@ -57,6 +57,7 @@ export function TimeSlider({ scene, sel, run, onToast }: { scene: Scene; sel: Se
     return [...out];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [anim, picks.join(","), fps]);
+  const camMarks = useMemo(() => keyTimes(anim?.tracks[CAMERA]).map((k) => toFrame(k, fps)), [anim, fps]);
   const { step, label } = frameTicks(span);
   const ticks = useMemo(() => {
     const out: number[] = [];
@@ -135,6 +136,9 @@ export function TimeSlider({ scene, sel, run, onToast }: { scene: Scene; sel: Se
           {marks.filter((f) => f >= vs && f <= ve).map((f) => (
             <i key={`k${f}`} className="ts-key" data-testid="ts-key" data-frame={f} style={{ left: pct(f) }} />
           ))}
+          {camMarks.filter((f) => f >= vs && f <= ve).map((f) => (
+            <i key={`c${f}`} className="ts-key cam" data-testid="ts-camkey" data-frame={f} style={{ left: pct(f) }} />
+          ))}
           <i className="ts-head" data-testid="ts-playhead" style={{ left: pct(Math.min(Math.max(a.time * fps, vs), ve)) }}>
             <b>{frame}</b>
           </i>
@@ -210,6 +214,15 @@ export function TimeSlider({ scene, sel, run, onToast }: { scene: Scene; sel: Se
           <i />
           {t("anim.autoKey")}
         </button>
+        <button type="button" className="ts-keycam" data-testid="ts-keycam" title={t("anim.keyCamera.tip")} onClick={() => animActions.keyCamera()}>
+          {t("key.camera")}
+        </button>
+        {cameraKeyed(anim) && (
+          <button type="button" role="switch" aria-checked={a.camView} data-testid="anim-camview" className={`ts-tog${a.camView ? " on" : ""}`} title={t("anim.camViewTip")} onClick={() => setAnim({ camView: !a.camView })}>
+            <i />
+            {t("anim.camView")}
+          </button>
+        )}
       </div>
     </section>
   );

@@ -74,7 +74,7 @@ const cabinet = async () => {
 const openDialog = async () => {
   await p.locator('[role=menubar] > .menubar-item > button[data-menu="tools"]').click();
   await p.locator('[data-action="tools.cutplan"]').click();
-  await p.waitForSelector('.sheet.cut-plan svg.cut-diagram, .sheet.cut-plan .cut-view', { timeout: 8000 });
+  await p.waitForSelector('.sheet.cut-plan .cut-lines', { timeout: 8000 });
   await wait(300);
 };
 const toastText = () => p.locator('.toast').first().innerText({ timeout: 2500 }).catch(() => '');
@@ -89,6 +89,25 @@ try {
   const dlg = p.locator('.sheet.cut-plan');
   const note = await dlg.locator('.sheet-head').innerText();
   check(/8 parts/.test(note) && /2 sheets/.test(note) && /1 boards?/.test(note), `the heading counts the parts, sheets and boards (${note.replace(/\s+/g, ' ')})`);
+  // the parts list comes first: a section for each material and thickness, the same part on one line
+  const sections = await dlg.locator('.cut-lines').evaluateAll((t) => t.map((x) => x.dataset.stock));
+  check(sections.length === 3 && sections.some((s) => s.startsWith('Birch ply|sheet|18 mm')), `the parts list has a section for each stock (${sections.join(', ')})`);
+  const line = (name) => dlg.locator(`tr[data-line="${name}"]`);
+  // a new banding on the shelf's front edge: typed, then a click on that side of the part
+  await dlg.locator('input[aria-label="Or a new one"]').fill('White PVC');
+  await line('Shelf').locator('.cut-edge.top').click();
+  check(await until(async () => (await line('Shelf').locator('.cut-edge.top').getAttribute('aria-pressed')) === 'true'), 'a click on a side of the part bands that edge');
+  check(/564 mm × 519 mm/.test(await line('Shelf').innerText()), `and the part is cut smaller by it (${(await line('Shelf').innerText()).replace(/\s+/g, ' ')})`);
+  await line('Back').locator('input[type=checkbox]').click();
+  check(await until(async () => /7 parts · 1 sheets/.test(await dlg.locator('.sheet-head').innerText())), 'a part left out is not counted and takes no sheet');
+  await line('Back').locator('input[type=checkbox]').click();
+  check(await until(async () => /8 parts · 2 sheets/.test(await dlg.locator('.sheet-head').innerText())), 'and comes back');
+  await line('Side left').locator('select').selectOption('across');
+  check(await until(async () => (await X({ cmd: 'cut_plan' })).lines.find((l) => l.name === 'Side left')?.turn === 'across'), 'which way a part lies is kept in the model');
+  await sh('parts');
+  await dlg.locator('button[data-view="diagram"]').click();
+  await p.waitForSelector('.sheet.cut-plan svg.cut-diagram');
+  check((await dlg.locator('svg.cut-diagram line[data-band]').count()) === 1, 'the banded edge is drawn heavy on the diagram');
   // the diagram: the first sheet (the plywood) has its five parts drawn
   const first = await dlg.locator('svg.cut-diagram g[data-part]').count();
   check(first === 5, `the first sheet's diagram draws its five parts (${first})`);
@@ -106,12 +125,16 @@ try {
 
   // stock & prices
   await dlg.locator('button[data-view="stock"]').click();
-  const row = dlg.locator('tr[data-material="Birch ply"]');
-  check((await row.count()) === 1 && (await dlg.locator('tr[data-material="Maple"]').count()) === 1, 'the form lists each material the plan uses');
-  await row.locator('input').nth(0).fill('64.5');
-  await dlg.locator('tr[data-material="Hardboard"] input').nth(0).fill('20');
-  await dlg.locator('tr[data-material="Maple"] input').nth(2).fill('9');
-  await dlg.locator('tr[data-material="Maple"] input[type=checkbox]').check();
+  const row = dlg.locator('fieldset[data-material="Birch ply"]');
+  check((await row.count()) === 1 && (await dlg.locator('fieldset[data-material="Maple"]').count()) === 1, 'the form lists each material the plan uses');
+  await sh('stock');
+  await row.getByLabel('Birch ply Per sheet').fill('64.5');
+  await dlg.getByLabel('Hardboard Per sheet').fill('20');
+  await dlg.getByLabel('Maple Per board foot').fill('9');
+  await dlg.getByLabel('Maple Grain').check();
+  // a leftover that holds the hardboard back, and what a meter of the banding costs
+  await dlg.locator('fieldset[data-material="Hardboard"] .wide input').last().fill('800 x 600 x 6');
+  await dlg.getByLabel('White PVC Cost').fill('2');
   // a silly kerf is refused where it is typed, nothing is sent
   await dlg.locator('input[aria-label="Saw kerf"]').fill('wide');
   await dlg.getByRole('button', { name: 'Update plan' }).click();
@@ -120,14 +143,17 @@ try {
   await dlg.locator('input[aria-label="Saw kerf"]').fill('3');
   await dlg.getByRole('button', { name: 'Update plan' }).click();
   await wait(700);
+  await sh('diagram-2');
   const saved = await X({ cmd: 'cut_plan' });
   check(saved.stock.materials['Birch ply']?.sheet_price === 64.5 && saved.stock.materials.Maple?.grain === true, 'the prices and the grain are kept in the model');
-  check(Math.abs(saved.cost.total - (64.5 + 20 + saved.cost.by_material.find((m) => m.material === 'Maple').board_feet * 9)) < 0.06, `the engine's cost is the stock at those prices ($${saved.cost.total})`);
+  check(Math.abs(saved.cost.total - (64.5 + saved.bands[0].cost + saved.cost.by_material.find((m) => m.material === 'Maple').board_feet * 9)) < 0.06, `the engine's cost is the stock at those prices ($${saved.cost.total})`);
 
   // what to buy
   await dlg.locator('button[data-view="buy"]').click();
   const total = await dlg.locator('[data-total]').getAttribute('data-total');
   check(Math.abs(Number(total) - saved.cost.total) < 0.005, `the buy list shows the same total (${total})`);
+  check((await dlg.locator('tr[data-material="Hardboard"]').innerText()).replace(/\s+/g, ' ').includes('0 0 1 '), 'the back comes from the leftover, so no hardboard is bought');
+  check(/0\.6 m.*\$1\.2/.test((await dlg.locator('tr[data-band="White PVC"]').innerText()).replace(/\s+/g, ' ')), 'the banding is on the buy list by the meter');
   check((await dlg.locator('tr[data-material="Birch ply"]').innerText()).includes('$64.50'), 'and the plywood row shows $64.50');
   await sh('buy');
 
@@ -148,6 +174,11 @@ try {
   await answerAsk(p, svg);
   await wait(900);
   check(await until(async () => fs.existsSync(svg) && fs.readFileSync(svg, 'utf8').includes('Side left')), 'Export SVG writes the diagrams with the part names');
+
+  const csv = path.join(OUT, 'parts.csv');
+  await dlg.locator('[data-action="export-list"]').click();
+  await answerAsk(p, csv);
+  check(await until(async () => fs.existsSync(csv) && /Shelf,1,Birch ply,18 mm,564,520,18,564,519,18,White PVC/.test(fs.readFileSync(csv, 'utf8'))), 'Export parts list writes a spreadsheet with the sizes to cut');
 
   // Escape closes it; nothing in the model changed besides the stock
   await p.keyboard.press('Escape');

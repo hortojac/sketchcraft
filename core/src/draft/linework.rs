@@ -12,24 +12,12 @@ use crate::drafting::{ItemKind, Shape};
 use anyhow::{bail, Result};
 use std::f64::consts::TAU;
 
-pub type P = [f64; 2];
+pub use viewmath::paper::{Arc as ArcC, EPS, P};
 
-/// Two places closer than this (paper mm) are the same place.
-pub const EPS: f64 = 1e-6;
 /// A trimmed-off piece shorter than this is dropped rather than kept as a speck.
 const SPECK: f64 = 1e-4;
 /// The largest paper coordinate an item may use, in mm.
 pub const MAX_COORD: f64 = 1e5;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ArcC {
-    pub c: P,
-    pub r: f64,
-    /// radians, in the sheet's own x/y (y down)
-    pub a0: f64,
-    /// signed, less than one full turn
-    pub sweep: f64,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Curve {
@@ -56,44 +44,24 @@ fn lerp(a: P, b: P, t: f64) -> P {
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
 }
 
-impl ArcC {
-    /// The arc through three points (start, a point on it, end), or None when they are not three distinct points
-    /// on a circle (two the same, or in a line).
-    pub fn from_three(p0: P, pm: P, p1: P) -> Option<ArcC> {
-        let (u, v) = (sub(pm, p0), sub(p1, p0));
-        if len(u) < EPS || len(v) < EPS || dist(pm, p1) < EPS {
-            return None;
-        }
-        let d = 2.0 * cross(u, v);
-        // nearly in a line: the circle through them is enormous
-        if d.abs() < 1e-9 * len(u) * len(v) {
-            return None;
-        }
-        let (uu, vv) = (dot(u, u), dot(v, v));
-        let ux = (v[1] * uu - u[1] * vv) / d;
-        let uy = (u[0] * vv - v[0] * uu) / d;
-        let c = [p0[0] + ux, p0[1] + uy];
-        let r = len([ux, uy]);
-        if !r.is_finite() || r > 1e7 || r < EPS {
-            return None;
-        }
-        let ang = |p: P| (p[1] - c[1]).atan2(p[0] - c[0]);
-        let (a0, am, a1) = (ang(p0), ang(pm), ang(p1));
-        let wrap = |x: f64| x.rem_euclid(TAU);
-        let to_end = wrap(a1 - a0);
-        let to_mid = wrap(am - a0);
-        let sweep = if to_mid < to_end { to_end } else { to_end - TAU };
-        (sweep.abs() > 1e-9).then_some(ArcC { c, r, a0, sweep })
-    }
-    pub fn at(&self, t: f64) -> P {
+/// Places along an arc (the arc itself, and the one through three points, are viewmath's).
+pub trait Along {
+    fn at(&self, t: f64) -> P;
+    fn length(&self) -> f64;
+    fn three(&self) -> [P; 3];
+    fn param_of(&self, theta: f64) -> Option<f64>;
+}
+
+impl Along for ArcC {
+    fn at(&self, t: f64) -> P {
         let a = self.a0 + self.sweep * t;
         [self.c[0] + self.r * a.cos(), self.c[1] + self.r * a.sin()]
     }
-    pub fn length(&self) -> f64 {
+    fn length(&self) -> f64 {
         self.r * self.sweep.abs()
     }
     /// The three points a saved arc keeps: start, middle, end.
-    pub fn three(&self) -> [P; 3] {
+    fn three(&self) -> [P; 3] {
         [self.at(0.0), self.at(0.5), self.at(1.0)]
     }
     /// Where along the arc (0 to 1) the angle `theta` falls, if it does (within `tol` mm of an end counts as the end).

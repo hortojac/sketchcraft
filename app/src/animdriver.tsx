@@ -10,7 +10,8 @@ import { isTypingTarget } from "./keymap";
 import type { Sel } from "./selection";
 import { animRange, hasKeys, snap, toFrame, type AnimData } from "./anim";
 import { animActions, animState, setAnim } from "./animstore";
-import { deleteKeysAt, setKeys, type KeyKind, KIND_CHANNELS } from "./animops";
+import type { Cam, ViewportApi } from "./viewport/types";
+import { deleteKeysAt, keyCamera, setKeys, type KeyKind, KIND_CHANNELS } from "./animops";
 
 type Run = (cmd: Record<string, unknown>) => Promise<Reply>;
 
@@ -21,12 +22,12 @@ export function playRange(anim: AnimData | null | undefined, viewStart: number |
   return [(viewStart ?? 0) / fps, Math.max((viewEnd ?? 96) / fps, 1 / fps)];
 }
 
-export function AnimDriver({ scene, run, refresh, sel, onToast, keys }: { scene: Scene; run: Run; refresh: () => Promise<void>; sel: Sel; onToast: (t: string, bad?: boolean) => void; /** the animation keys (S ...) work: the Animate workspace is up */ keys: boolean }) {
+export function AnimDriver({ view, scene, run, refresh, sel, onToast, keys }: { /** the view: where it stands, and to put it somewhere */ view: () => Pick<ViewportApi, "camera" | "setCamera"> | null; scene: Scene; run: Run; refresh: () => Promise<void>; sel: Sel; onToast: (t: string, bad?: boolean) => void; /** the animation keys (S ...) work: the Animate workspace is up */ keys: boolean }) {
   const { t } = useLocale();
   const anim = scene.anim ?? null;
   const fps = anim?.fps ?? 24;
-  const live = useRef({ scene, sel, fps, anim, t, run, onToast });
-  live.current = { scene, sel, fps, anim, t, run, onToast };
+  const live = useRef({ scene, sel, fps, anim, t, run, onToast, view });
+  live.current = { scene, sel, fps, anim, t, run, onToast, view };
 
   // ---- showing a pose (display only), one request at a time, the latest wins
   const inflight = useRef(false);
@@ -42,7 +43,8 @@ export function AnimDriver({ scene, run, refresh, sel, onToast, keys }: { scene:
         while (want.current !== undefined) {
           const w = want.current;
           want.current = undefined;
-          await exec({ cmd: "anim_show", time: w });
+          const r = await exec({ cmd: "anim_show", time: w });
+          if (r.ok && r.camera && animState().camView) live.current.view()?.setCamera(r.camera as Cam);
           await refreshRef.current();
         }
       } finally {
@@ -63,6 +65,13 @@ export function AnimDriver({ scene, run, refresh, sel, onToast, keys }: { scene:
     const v = Math.max(0, snap(at, f));
     setAnim(keepPlaying ? { time: v } : { time: v, playing: false });
     showAt(v);
+  };
+  animActions.keyCamera = () => {
+    const L = live.current;
+    const now = L.view()?.camera();
+    if (!now) return;
+    const at = snap(animState().time, L.fps);
+    void keyCamera(L.run, now, at, L.fps).then((r) => r.ok && L.onToast(L.t("anim.cameraKeyed").replace("{f}", () => String(toFrame(at, L.fps)))));
   };
   animActions.stop = () => {
     cancelAnimationFrame(raf.current);

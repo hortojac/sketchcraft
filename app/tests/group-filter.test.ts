@@ -18,7 +18,7 @@ describe("which commands change the model", () => {
     const engine = engineNonMutating();
     expect(engine.size).toBeGreaterThan(100);
     // undo and redo are the history (decided on their own), the others look only when asked to (a dry run, a preview)
-    for (const c of ["undo", "redo", "sheet_trim", "sheet_extend"]) engine.delete(c);
+    for (const c of ["undo", "redo", "sheet_trim", "sheet_extend", "viewport_look"]) engine.delete(c);
     expect([...NON_MODEL].sort()).toEqual([...engine].sort());
   });
 
@@ -28,6 +28,9 @@ describe("which commands change the model", () => {
     expect(isModelChange({ cmd: "fix_model", dry_run: true })).toBe(false);
     expect(isModelChange({ cmd: "fix_model" })).toBe(true);
     expect(isModelChange({ cmd: "sheet_trim", preview: true })).toBe(false);
+    // (each step of a drag inside a Layout viewport)
+    expect(isModelChange({ cmd: "viewport_look", id: 1, pan_mm: [1, 1], preview: true })).toBe(false);
+    expect(isModelChange({ cmd: "viewport_look", id: 1, pan_mm: [1, 1] })).toBe(true);
     expect(isModelChange({ cmd: "plugin_data", name: "x" })).toBe(false);
     expect(isModelChange({ cmd: "plugin_data", name: "x", value: 1 })).toBe(true);
   });

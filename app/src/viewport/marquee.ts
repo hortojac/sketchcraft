@@ -1,6 +1,7 @@
-import { Vector4, type Matrix4 } from "three";
+import type { Matrix4 } from "three";
 import type { Scene } from "../engine";
 import type { Sel } from "../selection";
+import { marqueeTakes, NOBODY, type Pieces } from "../viewmath";
 
 /** The selection rectangle in normalized device coordinates. */
 export interface MarqueeRect {
@@ -10,69 +11,15 @@ export interface MarqueeRect {
   top: number;
 }
 
-type Plane = (point: Vector4) => number;
 type Target = { kind: keyof Sel; id: number };
 type MarqueeScene = Pick<Scene,
   "groups" | "instances" | "faces" | "edgeList" | "edges" | "edgeIds" |
   "positions" | "triFace" | "editPositions" | "editTriFace" | "editing" | "activeGroup" | "tags"
 >;
 
-function clipCrosses(points: Vector4[], planes: Plane[]): boolean {
-  // Clip against the near/far planes as well as the four sides of the
-  // marquee, before dividing by w. Points behind the eye cannot wrap across it.
-  if (points.length === 2) {
-    let enter = 0;
-    let exit = 1;
-    for (const plane of planes) {
-      const a = plane(points[0]), b = plane(points[1]);
-      if (a < 0 && b < 0) return false;
-      if (a < 0) enter = Math.max(enter, a / (a - b));
-      if (b < 0) exit = Math.min(exit, a / (a - b));
-      if (enter > exit) return false;
-    }
-    return true;
-  }
-  for (const plane of planes) {
-    const clipped: Vector4[] = [];
-    let a = points[points.length - 1];
-    let da = plane(a);
-    for (const b of points) {
-      const db = plane(b);
-      if ((da < 0) !== (db < 0)) clipped.push(a.clone().lerp(b, da / (da - db)));
-      if (db >= 0) clipped.push(b);
-      a = b;
-      da = db;
-    }
-    if (!clipped.length) return false;
-    points = clipped;
-  }
-  return true;
-}
-
-/** Test the marquee against the scene's tessellated faces and world edges. */
+/** What a rectangle selects: what each triangle and edge of the scene counts for here (the group it is in, at the level
+ *  being edited), and then which of those the rectangle takes (the maths is viewmath/src/marquee.rs). */
 export function selectMarquee(scene: MarqueeScene, viewProjection: Matrix4, rect: MarqueeRect, crossing: boolean): Sel {
-  const planes: Plane[] = [
-    ({ x, w }) => x - rect.left * w,
-    ({ x, w }) => rect.right * w - x,
-    ({ y, w }) => y - rect.bottom * w,
-    ({ y, w }) => rect.top * w - y,
-    ({ z, w }) => z + w,
-    ({ z, w }) => w - z,
-  ];
-  const hits: Record<keyof Sel, Map<number, boolean>> = {
-    faces: new Map(), edges: new Map(), groups: new Map(), instances: new Map(),
-  };
-  const primitive = (target: Target | undefined, xyz: ArrayLike<number>, at: number, count: number) => {
-    if (!target) return;
-    const hit = hits[target.kind];
-    if (hit.get(target.id) === crossing) return;
-    const points = Array.from({ length: count }, (_, i) => {
-      const offset = at + i * 3;
-      return new Vector4(xyz[offset], xyz[offset + 1], xyz[offset + 2], 1).applyMatrix4(viewProjection);
-    });
-    const inside = (point: Vector4) => planes.every((plane) => plane(point) >= 0);
-    hit.set(target.id, crossing ? points.some(inside) || clipCrosses(points, planes) : points.every(inside));
-  };
   const editing = scene.editing != null;
   const groups = new Map(scene.groups.map((group) => [group.id, group]));
   const groupTargets = new Map<number, Target | undefined>();
@@ -103,12 +50,32 @@ export function selectMarquee(scene: MarqueeScene, viewProjection: Matrix4, rect
   const instances = new Map(editing ? [] : scene.instances.map((instance) => [instance.id, targetFor("instances", instance.id, instance.parent)]));
   const positions = editing ? scene.editPositions : scene.positions;
   const triangleOwners = editing ? scene.editTriFace : scene.triFace;
-  triangleOwners.forEach((id, i) => primitive(faces.get(id) ?? instances.get(id), positions, i * 9, 3));
+  // the things that may be selected, each once, in the order they are met
+  const things: Target[] = [];
+  const places = new Map<string, number>();
+  const place = (target: Target | undefined): number => {
+    if (!target) return NOBODY;
+    const key = target.kind + target.id;
+    let at = places.get(key);
+    if (at === undefined) {
+      at = things.push(target) - 1;
+      places.set(key, at);
+    }
+    return at;
+  };
+  // (a run of triangles or edges has one owner, so the last answer mostly serves)
+  const owners = (ids: ArrayLike<number>, target: (id: number) => Target | undefined) => {
+    const out = new Uint32Array(ids.length);
+    for (let i = 0; i < ids.length; i++) out[i] = i && ids[i] === ids[i - 1] ? out[i - 1] : place(target(ids[i]));
+    return out;
+  };
+  const pieces: Pieces[] = [{ corners: 3, xyz: positions, owners: owners(triangleOwners, (id) => faces.get(id) ?? instances.get(id)) }];
   if (editing) {
-    for (const edge of scene.edgeList) primitive(edges.get(edge.id), [...edge.a, ...edge.b], 0, 2);
+    pieces.push({ corners: 2, xyz: scene.edgeList.flatMap((e) => [...e.a, ...e.b]), owners: owners(scene.edgeList.map((e) => e.id), (id) => edges.get(id)) });
   } else {
-    scene.edgeIds.forEach((id, i) => primitive(edges.get(id) ?? instances.get(id), scene.edges, i * 6, 2));
+    pieces.push({ corners: 2, xyz: scene.edges, owners: owners(scene.edgeIds, (id) => edges.get(id) ?? instances.get(id)) });
   }
-  const ids = (map: Map<number, boolean>) => [...map].filter(([, hit]) => hit).map(([id]) => id);
-  return { faces: ids(hits.faces), edges: ids(hits.edges), groups: ids(hits.groups), instances: ids(hits.instances) };
+  const sel: Sel = { faces: [], edges: [], groups: [], instances: [] };
+  marqueeTakes(viewProjection.elements, rect, crossing, things.length, pieces).forEach((taken, i) => taken && sel[things[i].kind].push(things[i].id));
+  return sel;
 }

@@ -329,3 +329,49 @@ fn the_scene_tells_the_window_about_maps_and_the_hdri_without_sending_the_hdri_e
     run(&mut e, json!({"cmd":"hdri_info"}));
     assert_eq!(serde_json::to_string(&e.model).unwrap(), before, "reading it changes nothing");
 }
+
+/// Reading a material's big pictures stops at an agent's time limit.
+#[test]
+fn reading_pictures_keeps_to_the_time_limit() {
+    let data = flat([9, 9, 9]);
+    assert!(sketchcraft::texmap::decode_capped(&data).is_ok());
+    let late = std::panic::catch_unwind(|| sketchcraft::deadline::scope(std::time::Duration::ZERO, || sketchcraft::texmap::decode_capped(&data).is_ok()));
+    assert!(sketchcraft::deadline::is_exceeded(&*late.unwrap_err()));
+}
+
+/// A model file can hold anything where its HDRI should be; Blender is only ever given a real one.
+#[cfg(unix)]
+#[test]
+fn blender_is_not_given_an_hdri_that_is_not_one() {
+    let mut e = slab_with_bricks();
+    run(&mut e, json!({"cmd":"hdri","data":sky_file()}));
+    let start = |e: &Engine| {
+        let s = sketchcraft::blender::Setup {
+            blender: std::path::Path::new("/usr/bin/true"), model: &e.model, eye: [3.0, 3.0, 2.0], target: [0.0; 3],
+            fov: 40.0, sun: [0.0, 0.5, 1.0], width: 8, height: 8, samples: 1, extra: json!({}), animation: None,
+        };
+        sketchcraft::blender::start(s).err().map(|e| e.to_string())
+    };
+    assert_eq!(start(&e), None);
+    let tiff = format!("data:image/vnd.radiance;base64,{}", base64::engine::general_purpose::STANDARD.encode(b"II*\0 not an hdri"));
+    e.model.hdri.as_mut().unwrap().data = tiff.into();
+    assert!(start(&e).unwrap().contains("HDRI"));
+}
+
+/// A file from outside may say its HDRI is any size, and the window makes room for what it says: such a one is dropped on opening.
+#[test]
+fn an_oversized_hdri_in_a_file_is_dropped_on_opening() {
+    let path = std::env::temp_dir().join(format!("hdri-size-{}.sketchcraft", std::process::id()));
+    for (h, w, kept) in [(14500, 14500, false), (2048, 4096, true)] {
+        let mut e = slab_with_bricks();
+        run(&mut e, json!({"cmd":"hdri","data":sky_file()}));
+        let head = format!("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y {h} +X {w}\n");
+        e.model.hdri.as_mut().unwrap().data = base64::engine::general_purpose::STANDARD.encode(head).into();
+        std::fs::write(&path, sketchcraft::format::to_string(&e.model).unwrap()).unwrap();
+        let mut e = Engine::new();
+        run(&mut e, json!({"cmd":"open","path":path}));
+        assert_eq!(e.model.hdri.is_some(), kept, "{w} x {h}");
+        assert!(!e.model.faces.is_empty() || !e.model.groups.is_empty());
+    }
+    let _ = std::fs::remove_file(path);
+}

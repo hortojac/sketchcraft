@@ -131,6 +131,10 @@ function applyDelta(prev: Scene | undefined, d: Record<string, unknown>): Scene 
   out.softEdges = spliceList(prev.softEdges, 6, delta.soft, added.softEdges as Float32Array);
   out.faces = mergeRows(prev.faces, new Set(delta.removeFaces), d.faces as FaceInfo[]);
   out.edgeList = mergeRows(prev.edgeList, new Set(delta.removeEdges), d.edgeList as EdgeInfo[]);
+  // the scene before may have been a "nothing drawn changed" one: this one isn't. Left on, a viewport that missed the one
+  // between kept its old meshes under the new number, and the next delta didn't fit them (the window went down)
+  delete out.same;
+  delete out.sameBase;
   out.patch = { baseRev: delta.base, tris: delta.tris, edges: delta.edges, soft: delta.soft, added: { positions: added.positions, colors: added.colors, backColors: added.backColors, pbr: added.pbr, triFace: added.triFace, edges: added.edges, softEdges: added.softEdges } } satisfies ScenePatch;
   return out as unknown as Scene;
 }

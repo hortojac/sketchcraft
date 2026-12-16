@@ -176,3 +176,31 @@ describe("small lengths (#476)", () => {
     expect(formatLength(0, "m")).toBe("0.00 m");
   });
 });
+
+describe("read and worded by the shared Rust (#729)", () => {
+  it("reads a fraction over ten as that fraction", () => {
+    // 15/16" used to come out as 1 5/16"
+    close(parseLength('15/16"', "m"), (15 / 16) * INCH);
+    close(parseLength("11/16", "in"), (11 / 16) * INCH);
+    close(parseLength("2 15/16", "in"), (2 + 15 / 16) * INCH);
+    close(parseLength("-1/2", "in"), -0.5 * INCH);
+    expect(parseLength("1/0", "in")).toBeNaN();
+  });
+  it("keeps ft and in together in a list, as it does ' and \"", () => {
+    expect(parseLengths("10ft 6in", "m")).toHaveLength(1);
+    close(parseLengths("10ft 6in", "m")[0], 126 * INCH);
+    expect(parseLengths("10ft 6ft", "m")).toHaveLength(2);
+  });
+  it("reads the marks a Mac or a phone makes of ' and \", and spaces that don't break", () => {
+    close(parseLength("10’ 6”", "m"), 126 * INCH);
+    close(parseLength("10′6″", "m"), 126 * INCH);
+    close(parseLength("2.5 m", "ft"), 2.5);
+    expect(parseLength("２m", "m")).toBeNaN();
+  });
+  it("rounds halves as before, at any size", () => {
+    expect(formatLength(1.005, "m")).toBe((1.005).toFixed(2) + " m");
+    expect(formatLength(-0.125, "m")).toBe("-0.13 m");
+    expect(formatLength(1234567.891, "m")).toBe("1234567.89 m");
+    expect(formatLength(NaN, "m")).toBe("NaN m");
+  });
+});

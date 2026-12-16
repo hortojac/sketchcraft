@@ -4,9 +4,13 @@
 // network, no files); the app replays the commands, so they undo as usual.
 import SKETCHUP_RB from "./ruby/sketchup.rb?raw";
 import SKETCHUP_TOOLS_RB from "./ruby/sketchup_tools.rb?raw";
+import SKETCHUP_MODEL_RB from "./ruby/sketchup_model.rb?raw";
 import { SANDBOX_PREFACE, startWorker } from "./sandbox";
 import { pluginSandboxHolds } from "./cspcheck";
+import { withStandIns } from "./rubylibs";
 import { RUBY_SHIMS } from "./rubyshims";
+import { fullRuby, plainRuby, RUBY_COMPILER, RUBY_DRIVER } from "./rubydriver";
+import { cleanPreview, type PreviewLine } from "./pluginclean";
 import type { Plugin } from "./plugins";
 import { cleanLabel, cleanMenu } from "./pluginclean";
 
@@ -33,6 +37,9 @@ async function worker(code: string, limitMs: number, msg: unknown): Promise<Reco
   });
 }
 
+/** The longest a script may take to compile: a big library (TT_Lib², 60 files) needs most of a minute on an ordinary computer. */
+const COMPILE_MS = 180_000;
+
 /** Ruby files to JavaScript modules (Opal.modules), by name without .rb. */
 async function compile(files: Record<string, string>): Promise<{ js?: string; error?: string }> {
   const [rt, comp] = await Promise.all([opal(), opalCompiler()]);
@@ -40,8 +47,7 @@ async function compile(files: Record<string, string>): Promise<{ js?: string; er
 self.onmessage = (e) => {
   const out = [];
   try {
-    Opal.require("corelib/string/unpack");
-    Opal.require("opal/compiler");
+    ${RUBY_COMPILER}
     for (const [name, src] of Object.entries(e.data.files)) {
       try {
         const js = Opal.Opal.Compiler.$new(src, Opal.hash({ file: name, requirable: true })).$compile();
@@ -56,8 +62,9 @@ self.onmessage = (e) => {
     postMessage({ error: "the Ruby compiler didn't start: " + String((err && err.message) || err) });
   }
 };`;
-  const r = await worker(`${SANDBOX_PREFACE}\n${rt}\n;\n${comp}\n;\n${driver}`, 60_000, { files });
-  return r as { js?: string; error?: string };
+  const plain = Object.fromEntries(Object.entries(files).map(([name, src]) => [name, plainRuby(src)]));
+  const r = (await worker(`${SANDBOX_PREFACE}\n${rt}\n;\n${comp}\n;\n${driver}`, COMPILE_MS, { files: plain })) as { js?: string; error?: string };
+  return r.js ? { js: fullRuby(r.js) } : r;
 }
 
 // Compiled JavaScript is kept between sessions, so the 2 MB compiler only
@@ -68,7 +75,8 @@ self.onmessage = (e) => {
 // Old entries are dropped, so the cache can't grow without end or outlive
 // the plugins it was made for.
 const OPAL = "opal-1.7.3";
-const CACHE_PREFIX = `sketchcraft.rubyjs.${OPAL}.`;
+// (".3": what plainRuby and RUBY_COMPILER do)
+const CACHE_PREFIX = `sketchcraft.rubyjs.${OPAL}.3.`;
 const CACHE_MAX = 40;
 
 async function sha256(s: string): Promise<string> {
@@ -132,7 +140,7 @@ let apiJs: Promise<{ js?: string; error?: string }> | null = null;
 
 /** The plugin's files compiled, once per version of them (keyed by a hash of every file). */
 async function compiledPlugin(p: Plugin): Promise<{ js?: string; error?: string }> {
-  const files = p.files ?? {};
+  const files = withStandIns(p.files ?? {});
   let key = p.id;
   try {
     key += ":" + (await sha256(JSON.stringify(files)));
@@ -156,10 +164,13 @@ export interface RubyDialog {
   visible: boolean;
 }
 
-/** The model as the script may read it: faces in meters (the `faces` command with `outlines`), and groups. */
+/** The model as the script may read it, in meters: the `faces` command with `outlines` and `edges`, and from `info` the groups, materials and tags. */
 export interface RubyModel {
-  faces: { id: number; normal: number[]; outer: number[][]; inner?: number[][][]; group?: number | null; material?: string | null }[];
-  groups?: { id: number; name: string; kind?: string }[];
+  faces: { id: number; normal: number[]; outer: number[][]; inner?: number[][][]; corners?: number[][]; group?: number | null; material?: string | null; hidden?: boolean }[];
+  edges?: { id: number; a: number; b: number; from: number[]; to: number[]; group?: number | null; soft?: boolean; hidden?: boolean }[];
+  groups?: { id: number; name: string; kind?: string; parent?: number | null; tag?: string; hidden?: boolean; locked?: boolean }[];
+  materials?: string[];
+  tags?: { name: string; visible: boolean }[];
 }
 
 /** What the person (or a test) did while a Ruby tool was active: mouse and key events, in order. `at` is the world point under the cursor, meters. */
@@ -177,6 +188,29 @@ export interface RubyEvent {
   id?: number;
   name?: string;
   params?: string;
+  /** what is under the cursor, outermost first: the group (if any), then the face */
+  pick?: number[];
+  /** the camera and the size of the view when it happened */
+  view?: RubyView;
+  /** for type "model": the model read again, after a change */
+  model?: RubyModel;
+}
+
+/** The camera (metres) and the view's size in pixels; `height` is how many metres tall a parallel view is. */
+export interface RubyView {
+  eye: number[];
+  target: number[];
+  up: number[];
+  fov: number;
+  height: number | null;
+  w: number;
+  h: number;
+}
+
+/** What a plugin keeps between runs, as JSON text: attributes on the model, and write_default's values. */
+export interface RubySaved {
+  attrs?: string;
+  defaults?: string;
 }
 
 export interface RubyRun {
@@ -195,6 +229,38 @@ export interface RubyRun {
   /** a form it needs filled in (UI.inputbox) before it can finish */
   need?: { prompts: string[]; defaults: string[]; lists: string[]; title: string };
   error?: string;
+  /** a tool of its own is in use (only for a live run) */
+  tool?: boolean;
+  /** what the tool draws, and what it shows in the Measurements box */
+  draw?: PreviewLine[];
+  vcb?: string | null;
+  vcbLabel?: string | null;
+  /** what it changed of what it keeps between runs */
+  attrs?: string;
+  defaults?: string;
+}
+
+export interface RubyOpts {
+  /** other installed extensions it loads files from (`librariesFor`) */
+  libs?: Plugin[];
+  item?: number;
+  /** null: that form was cancelled */
+  answers?: (string[] | null)[];
+  selection?: { id: number; name: string; kind: string }[];
+  model?: RubyModel;
+  events?: RubyEvent[];
+  saved?: RubySaved;
+  /** names for what the script makes start with this (a tool that is started again must use the same names) */
+  runId?: string;
+  /** how many of `events`, counting the menu item as the first, are in the model already */
+  applied?: number;
+}
+
+/** A script in its sandbox, after its first answer. */
+export interface OpenRuby {
+  first: RubyRun;
+  send: (msg: { events: RubyEvent[] } | { end: true }) => Promise<RubyRun>;
+  stop: () => void;
 }
 
 /**
@@ -202,87 +268,99 @@ export interface RubyRun {
  * `answers` for its input boxes so far. Nothing touches the model: the result
  * says what to do.
  */
-export async function runRuby(
-  p: Plugin,
-  opts: { item?: number; answers?: string[][]; selection?: { id: number; name: string; kind: string }[]; model?: RubyModel; events?: RubyEvent[] },
-): Promise<RubyRun> {
-  const empty = { journal: [], menu: [], out: "", toasts: [], dialogs: [] };
-  apiJs ??= cachedCompile({ sketchup_api: SKETCHUP_RB, sketchup_tools: SKETCHUP_TOOLS_RB });
-  const [rt, api, mine] = await Promise.all([opal(), apiJs, compiledPlugin(p)]);
-  if (api.error) return { ...empty, error: `SketchCraft's Ruby layer: ${api.error}` };
-  if (mine.error) return { ...empty, error: mine.error };
+export async function runRuby(p: Plugin, opts: RubyOpts): Promise<RubyRun> {
+  const o = await openRuby(p, opts, false);
+  o.stop();
+  return o.first;
+}
+
+/** The longest one event may take in a tool. */
+const EVENT_MS = 10_000;
+
+/** As `runRuby`, but with `live` the sandbox stays, with the tool the menu item picked still in use, for events sent as they happen. */
+export async function openRuby(p: Plugin, opts: RubyOpts, live = true): Promise<OpenRuby> {
+  const empty: RubyRun = { journal: [], menu: [], out: "", toasts: [], dialogs: [] };
+  const failed = (error: string): OpenRuby => ({ first: { ...empty, error }, send: () => Promise.resolve({ ...empty, error }), stop: () => {} });
+  apiJs ??= cachedCompile({ sketchup_api: SKETCHUP_RB, sketchup_tools: SKETCHUP_TOOLS_RB, sketchup_model: SKETCHUP_MODEL_RB });
+  const [rt, api, mine, safe, ...libs] = await Promise.all([opal(), apiJs, compiledPlugin(p), pluginSandboxHolds(), ...(opts.libs ?? []).map(compiledPlugin)]);
+  if (api.error) return failed(`SketchCraft's Ruby layer: ${api.error}`);
+  const bad = [mine, ...libs].find((x) => x.error);
+  if (bad) return failed(bad.error!);
+  if (!safe.ok) return failed(`plugins are off: ${safe.why}`);
   const entries = (p.entry ?? []).map((e) => e.replace(/\.rb$/i, ""));
-  const driver = `
-self.onmessage = (e) => {
-  const d = e.data;
-  globalThis.__runId = d.runId;
-  globalThis.__journal = []; globalThis.__menu = []; globalThis.__out = []; globalThis.__toasts = [];
-  globalThis.__answers = d.answers; globalThis.__askCount = 0; globalThis.__need = null;
-  globalThis.__selection = d.selection; globalThis.__model = d.model || null; globalThis.__dialogs = []; globalThis.__status = null; globalThis.__events = d.events || [];
-  const reply = (extra) => postMessage(Object.assign({ journal: globalThis.__journal, menu: globalThis.__menu, out: globalThis.__out.join(""), toasts: globalThis.__toasts, dialogs: globalThis.__dialogs, status: globalThis.__status }, extra));
-  const msg = (err) => {
-    if (!err) return "it hit an error";
-    const m = err.$message ? err.$message() : err.message;
-    const cls = err.$class ? err.$class().$name() : "";
-    return (cls && cls !== "RuntimeError" ? cls + ": " : "") + String(m || err);
-  };
-  try {
-    Opal.require("sketchup_api");
-    Opal.require("sketchup_tools");
-    for (const name of d.entries) Opal.require(name);
-    if (d.item != null) {
-      const items = Opal.UI.$items();
-      const it = items[d.item];
-      if (!it) return reply({ error: "it has no menu item " + d.item });
-      if (it[1] === Opal.nil || !it[1]) return reply({ error: "that menu item does nothing" });
-      it[1].$call();
-      Opal.SC.$dispatch(d.events || []);
-      Opal.SC.$end_tool();
-      Opal.SC.$report();
-      Opal.SC.$finish();
-    }
-    reply({});
-  } catch (err) {
-    if (globalThis.__need) return reply({ need: globalThis.__need, journal: [] });
-    reply({ error: msg(err), journal: [] });
-  }
-};`;
-  // Kernel#require finds the plugin's own files by name; a few SketchUp
-  // library names are already loaded
-  const shims = RUBY_SHIMS;
-  // loading it (no menu item chosen) gets a short leash: it runs on every launch
-  const limit = opts.item == null ? 10_000 : 30_000;
-  const r = await worker(`${SANDBOX_PREFACE}\n${rt}\n;\n${api.js}\n;\n${mine.js}\n;\n${shims}\n;\n${driver}`, limit, {
-    runId: Date.now().toString(36),
-    entries,
-    item: opts.item ?? null,
-    answers: opts.answers ?? [],
-    selection: opts.selection ?? [],
-    model: opts.model ?? null,
-    events: opts.events ?? [],
-  });
+  // Kernel#require finds the plugin's own files by name; a few SketchUp library names are already loaded
+  const { worker: w, stop } = startWorker([`${SANDBOX_PREFACE}\n${rt}\n;\n${api.js}\n;\n${libs.map((l) => l.js).join("\n;\n")}\n;\n${mine.js}\n;\n${RUBY_SHIMS}\n;\n${RUBY_DRIVER}\nself.onmessage = (e) => postMessage(globalThis.__ruby(e.data));`]);
+  // one message, one answer, in turn
+  const ask = (msg: unknown, limitMs: number) =>
+    new Promise<RubyRun>((resolve) => {
+      const done = (r: Record<string, unknown>) => {
+        clearTimeout(timer);
+        resolve(cleanRun(r));
+      };
+      const timer = setTimeout(() => {
+        stop();
+        done({ error: "it took too long, so it was stopped" });
+      }, limitMs);
+      w.onmessage = (e) => done(e.data ?? {});
+      w.onerror = (e) => done({ error: e.message || "it hit an error" });
+      w.postMessage(msg);
+    });
+  const first = await ask(
+    {
+      runId: opts.runId ?? Date.now().toString(36),
+      entries,
+      live,
+      item: opts.item ?? null,
+      answers: opts.answers ?? [],
+      selection: opts.selection ?? [],
+      model: opts.model ?? null,
+      events: opts.events ?? [],
+      applied: opts.applied ?? 0,
+      saved: opts.saved ?? {},
+    },
+    // loading it (no menu item chosen) gets a short leash: it runs on every launch
+    opts.item == null ? 10_000 : 30_000,
+  );
+  return { first, send: (msg) => ask(msg, EVENT_MS), stop };
+}
+
+/** A sandbox's answer, with everything that may be shown cleaned. */
+function cleanRun(r: Record<string, unknown>): RubyRun {
+  const label = (v: unknown, n: number) => (v == null ? null : cleanLabel(v, n));
   return {
     journal: (r.journal as RubyRun["journal"]) ?? [],
     menu: cleanMenu(r.menu).items,
     out: String(r.out ?? ""),
     toasts: Array.isArray(r.toasts) ? (r.toasts as unknown[]).slice(0, 50).map((t) => cleanLabel(t, 300)).filter(Boolean) : [],
     dialogs: Array.isArray(r.dialogs) ? (r.dialogs as RubyDialog[]).slice(0, 50).map((d) => ({ ...d, title: cleanLabel(d?.title, 80) })) : [],
-    status: (r.status as string | null) ?? null,
+    status: label(r.status, 300),
     need: r.need as RubyRun["need"],
     error: r.error as string | undefined,
+    tool: r.tool === true,
+    draw: cleanPreview(r.draw),
+    vcb: label(r.vcb, 60),
+    vcbLabel: label(r.vcbLabel, 60),
+    attrs: typeof r.attrs === "string" ? r.attrs : undefined,
+    defaults: typeof r.defaults === "string" ? r.defaults : undefined,
   };
 }
 
 /** Most faces a script may read from the model (a bigger model is cut off, and the script is told). */
 export const MAX_READ_FACES = 20_000;
 
-/** Turn the engine's `faces` (with outlines) and `info` replies into the model a script reads. */
+/** Most edges: a box has twelve for its six faces. */
+const MAX_READ_EDGES = 3 * MAX_READ_FACES;
+
+/** Turn the engine's `faces` (with outlines and edges) and `info` replies into the model a script reads. */
 export function modelForRuby(faces: unknown, info: unknown): RubyModel | undefined {
-  const fl = (faces as { faces?: RubyModel["faces"] } | undefined)?.faces;
-  if (!Array.isArray(fl) || fl.length > MAX_READ_FACES) return undefined;
-  const gl = (info as { groups?: { id: number; name: string }[] } | undefined)?.groups ?? [];
+  const { faces: fl, edges } = (faces ?? {}) as { faces?: RubyModel["faces"]; edges?: RubyModel["edges"] };
+  if (!Array.isArray(fl) || fl.length > MAX_READ_FACES || (edges?.length ?? 0) > MAX_READ_EDGES) return undefined;
+  const i = (info ?? {}) as { groups?: RubyModel["groups"]; materials?: string[]; tags?: Record<string, boolean> };
   return {
     faces: fl.filter((f) => Array.isArray(f.outer) && f.outer.length >= 3),
-    groups: gl.map((g) => ({ id: g.id, name: String(g.name ?? ""), kind: "group" })),
+    edges,
+    groups: (i.groups ?? []).map((g) => ({ ...g, name: String(g.name ?? ""), kind: "group" })),
+    materials: i.materials ?? [],
+    tags: Object.entries(i.tags ?? {}).map(([name, visible]) => ({ name, visible })),
   };
 }

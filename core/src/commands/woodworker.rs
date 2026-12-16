@@ -17,10 +17,10 @@ impl Engine {
             bail!("close the component you're editing first: the cut plan is for the whole model");
         }
         Ok(match cmd {
-            Command::CutStock { kerf, trim, sheet, board_lengths, lengths_by_size, currency, materials, reset } => {
+            Command::CutStock { kerf, trim, sheet, board_lengths, lengths_by_size, currency, materials, bands, reset } => {
                 let mut args = serde_json::Map::new();
                 args.insert("reset".into(), json!(reset));
-                for (k, v) in [("kerf", kerf.map(|v| json!(v))), ("trim", trim.map(|v| json!(v))), ("sheet", sheet), ("board_lengths", board_lengths), ("lengths_by_size", lengths_by_size), ("currency", currency.map(|v| json!(v))), ("materials", materials)] {
+                for (k, v) in [("kerf", kerf.map(|v| json!(v))), ("trim", trim.map(|v| json!(v))), ("sheet", sheet), ("board_lengths", board_lengths), ("lengths_by_size", lengths_by_size), ("currency", currency.map(|v| json!(v))), ("materials", materials), ("bands", bands)] {
                     if let Some(v) = v {
                         args.insert(k.into(), v);
                     }
@@ -29,6 +29,51 @@ impl Engine {
                 stock.apply(&Value::Object(args))?;
                 self.model.cut_stock = stock;
                 json!({"stock": self.model.cut_stock})
+            }
+            Command::CutPart { ids, edges, turn, skip } => {
+                use crate::cutplan::{band_name, PartMarks, Turn};
+                if ids.is_empty() {
+                    bail!("cut_part needs the ids of some parts");
+                }
+                let turn = match turn.as_deref() {
+                    None => None,
+                    Some("material") => Some(None),
+                    Some("along") => Some(Some(Turn::Along)),
+                    Some("across") => Some(Some(Turn::Across)),
+                    Some("any") => Some(Some(Turn::Any)),
+                    Some(o) => bail!("turn is along, across, any or material (not {o:?})"),
+                };
+                let edges = edges.map(|e| e.map(|n| n.map(|n| n.trim().to_string()).filter(|n| !n.is_empty())));
+                let m = &mut self.model;
+                for n in edges.iter().flatten().flatten() {
+                    band_name(n)?;
+                    // a name nobody has described yet is a banding like any other, with the usual thickness
+                    m.cut_stock.bands.entry(n.clone()).or_default();
+                }
+                m.cut_stock.check()?;
+                for id in &ids {
+                    let on = match m.instances.get(id).map(|i| i.def) {
+                        Some(def) => m.definitions.get_mut(&def).map(|d| &mut d.cut),
+                        None => m.groups.get_mut(id).map(|g| &mut g.cut),
+                    };
+                    let Some(on) = on else { bail!("{id} is not a group or a component") };
+                    let mut marks = on.take().unwrap_or_default();
+                    if let Some(e) = &edges {
+                        marks.edges = e.clone();
+                    }
+                    marks.turn = turn.unwrap_or(marks.turn);
+                    marks.skip = skip.unwrap_or(marks.skip);
+                    *on = Some(marks).filter(|k| *k != PartMarks::default());
+                }
+                json!({"marked": ids.len()})
+            }
+            Command::ExportCutList { path, ids } => {
+                let plan = self.cut_plan(&ids, None, None)?;
+                if !path.to_ascii_lowercase().ends_with(".csv") {
+                    bail!("export_cut_list writes a .csv");
+                }
+                crate::safety::write_atomic(&path, plan.list_csv().as_bytes())?;
+                json!({"path": path, "lines": plan.lines().iter().filter(|l| !l.skip).count()})
             }
             Command::CutPlan { ids, kerf, trim } => self.cut_plan(&ids, kerf, trim)?.to_json(),
             Command::ExportCutDiagrams { path, ids, paper } => {

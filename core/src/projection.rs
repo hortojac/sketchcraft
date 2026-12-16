@@ -1,7 +1,7 @@
 //! Projection mapping: put a material's picture on a selection with one of four projections (planar, box, cylinder,
 //! sphere) and keep the result as the faces' own texture coordinates (`Face::uv`, one pair per corner).
 //!
-//! The math is plain functions of points, so it is tested on its own ([`Setup::uvs`]); [`Model::project_texture`] gathers
+//! The math is plain functions of points, so it is tested on its own ([`Setup::uvs`]); [`Model::project_texture_with`] gathers
 //! a selection, works out the frame and fit, and writes the coordinates. Design notes: docs/dev/projection-mapping.md.
 //!
 //! Conventions: (u, v) are in tiles (1 = one whole picture), v runs up the picture. "Fit" makes the picture cover the
@@ -341,13 +341,7 @@ impl Model {
     }
 
     /// Project a material's picture onto faces (or the faces of groups), painting them with `material` when given.
-    /// Returns how many faces got coordinates. Nothing changes if it is refused.
-    pub fn project_texture(&mut self, ids: &[Id], p: &Projection, material: Option<&str>) -> Result<usize> {
-        let tiles = self.texture_tiles();
-        self.project_texture_with(ids, p, material, &tiles)
-    }
-
-    /// As `project_texture`, with the picture sizes from elsewhere (a component's model doesn't hold the root's materials).
+    /// Returns how many faces got coordinates. Nothing changes if it is refused. `tiles`: the picture sizes (a component's model doesn't hold the root's materials).
     pub fn project_texture_with(&mut self, ids: &[Id], p: &Projection, material: Option<&str>, tiles: &Tiles) -> Result<usize> {
         self.check_unlocked(ids)?;
         let faces = {

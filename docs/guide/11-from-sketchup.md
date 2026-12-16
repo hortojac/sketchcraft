@@ -83,9 +83,9 @@ stairs, framing, shelves and fences. Install one with **File › Plugins ▸ Man
 menu items appear in **File › Plugins** and in Shift+S. They run in a sandbox with no network or file access, and ⌘Z
 undoes what they build ([Plugins](08-plugins.md#sketchup-ruby-scripts)).
 
-It is a subset of SketchUp's Ruby API. These do not run yet: mouse-driven tools (`Sketchup::Tool`), observers,
-`UI::HtmlDialog` and `WebDialog`, timers, `followme`, textures, reading the existing model's geometry beyond the
-selection, files, and `eval` of strings. A script that needs one stops with a message saying what is missing.
+It is a subset of SketchUp's Ruby API. Extensions with a mouse tool of their own work too: pick the command,
+then click in the model. These do not run yet: panels (`UI::HtmlDialog` and `WebDialog`), erasing or changing single
+edges that are already in the model, files, and `eval` of strings. A script that needs one stops with a message saying what is missing.
 The full list is in [SketchUp Ruby scripts in SketchCraft](../dev/sketchup-ruby.md).
 
 ## What is different

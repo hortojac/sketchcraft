@@ -5,18 +5,14 @@ import { TOOL_INFO } from "../src/workspace";
 import {
   clampUvRadius,
   extendUvStroke,
-  falloff,
-  makeTri,
   paintMaterialOf,
   Painter,
-  pixelToUv,
   sampleRgba,
   stepUvRadius,
   stroke2DCommand,
   stroke3DCommand,
   trisOf,
   uvAt,
-  uvToPixel,
   DEFAULT_TPAINT,
   type TBrush,
 } from "../src/texturepaint";
@@ -25,15 +21,7 @@ const brush = (over: Partial<TBrush> = {}): TBrush => ({ color: [1, 0, 0], opaci
 const white = (w: number, h: number) => new Uint8ClampedArray(new ArrayBuffer(w * h * 4)).fill(255);
 const px = (p: Painter, x: number, y: number) => Array.from(p.cur.slice((y * p.w + x) * 4, (y * p.w + x) * 4 + 4));
 
-describe("UV to pixel", () => {
-  it("flips v (the picture's top row is v = 1)", () => {
-    expect(uvToPixel([0, 1], 100, 50)).toEqual([0, 0]);
-    expect(uvToPixel([1, 0], 100, 50)).toEqual([100, 50]);
-    expect(uvToPixel([0.25, 0.5], 100, 50)).toEqual([25, 25]);
-    const back = pixelToUv(uvToPixel([0.3, 0.7], 256, 128), 256, 128);
-    expect(back[0]).toBeCloseTo(0.3, 12);
-    expect(back[1]).toBeCloseTo(0.7, 12);
-  });
+describe("picking up a colour", () => {
   it("reads a picture's colour at a coordinate, tiling", () => {
     const rgba = new Uint8ClampedArray([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 9, 9, 9, 255]);
     expect(sampleRgba(rgba, 2, 2, [0.25, 0.75])).toEqual([1, 0, 0]);
@@ -43,22 +31,10 @@ describe("UV to pixel", () => {
   });
 });
 
-describe("brush falloff (the engine's maths)", () => {
-  it("is hard inside the hardness, then smooth to nothing", () => {
-    expect(falloff(0, 1, 0.5)).toBe(1);
-    expect(falloff(0.5, 1, 0.5)).toBe(1);
-    expect(falloff(1, 1, 0.5)).toBe(0);
-    expect(falloff(0.75, 1, 0.5)).toBeCloseTo(0.5, 12);
-    expect(falloff(0.99, 1, 1)).toBe(1);
-    expect(falloff(0.5, 1, 0)).toBeCloseTo(0.5, 12);
-    expect(falloff(0.2, 1, 0)).toBeGreaterThan(falloff(0.6, 1, 0));
-  });
-});
-
 describe("2D brush", () => {
   it("paints a disc where the coordinate says and nothing else", () => {
     const p = new Painter(white(64, 64), 64, 64, brush());
-    p.dab2D([0.5, 0.5], 0.25);
+    p.dab2D([[0.5, 0.5]], 0.25);
     expect(px(p, 32, 32)).toEqual([255, 0, 0, 255]);
     expect(px(p, 32 + 15, 32)).toEqual([255, 0, 0, 255]);
     expect(px(p, 32 + 17, 32)).toEqual([255, 255, 255, 255]);
@@ -69,38 +45,37 @@ describe("2D brush", () => {
   it("never piles up: overlapping dabs take the strongest weight", () => {
     const a = new Painter(white(32, 32), 32, 32, brush({ hardness: 0, opacity: 0.6 }));
     const b = new Painter(white(32, 32), 32, 32, brush({ hardness: 0, opacity: 0.6 }));
-    a.dab2D([0.5, 0.5], 0.3);
-    for (let i = 0; i < 5; i++) b.dab2D([0.5, 0.5], 0.3);
+    a.dab2D([[0.5, 0.5]], 0.3);
+    for (let i = 0; i < 5; i++) b.dab2D([[0.5, 0.5]], 0.3);
     expect(Array.from(b.cur)).toEqual(Array.from(a.cur));
     // and the order of dabs does not matter
     const c = new Painter(white(32, 32), 32, 32, brush({ hardness: 0, opacity: 0.6 }));
     const d = new Painter(white(32, 32), 32, 32, brush({ hardness: 0, opacity: 0.6 }));
-    c.dab2D([0.3, 0.5], 0.2);
-    c.dab2D([0.6, 0.5], 0.2);
-    d.dab2D([0.6, 0.5], 0.2);
-    d.dab2D([0.3, 0.5], 0.2);
+    c.dab2D([[0.3, 0.5]], 0.2);
+    c.dab2D([[0.6, 0.5]], 0.2);
+    d.dab2D([[0.6, 0.5]], 0.2);
+    d.dab2D([[0.3, 0.5]], 0.2);
     expect(Array.from(d.cur)).toEqual(Array.from(c.cur));
   });
   it("erases toward the base colour", () => {
     const p = new Painter(white(16, 16), 16, 16, brush({ erase: true, base: [0, 0, 1] }));
-    p.dab2D([0.5, 0.5], 0.5);
+    p.dab2D([[0.5, 0.5]], 0.5);
     expect(px(p, 8, 8)).toEqual([0, 0, 255, 255]);
   });
   it("blends by opacity", () => {
     const p = new Painter(white(16, 16), 16, 16, brush({ color: [0, 0, 0], opacity: 0.5 }));
-    p.dab2D([0.5, 0.5], 0.5);
+    p.dab2D([[0.5, 0.5]], 0.5);
     expect(px(p, 8, 8)).toEqual([128, 128, 128, 255]);
   });
 });
 
 describe("3D brush", () => {
-  const tri = (p: number[], px: [number, number][]) => makeTri(p as never, px as never)!;
+  const tris = (...t: [number[], [number, number][]][]) => new Float64Array(t.flatMap(([p, px]) => [...p, ...px.flat()]));
   it("paints both sides of a UV seam: distance is measured in 3D", () => {
     // two triangles that touch in 3D at x = 1 and sit far apart on the picture
-    const a = tri([0, 0, 0, 1, 0, 0, 0, 1, 0], [[2, 30], [30, 30], [2, 2]]);
-    const b = tri([1, 0, 0, 2, 0, 0, 1, 1, 0], [[34, 62], [62, 62], [34, 34]]);
+    const both = tris([[0, 0, 0, 1, 0, 0, 0, 1, 0], [[2, 30], [30, 30], [2, 2]]], [[1, 0, 0, 2, 0, 0, 1, 1, 0], [[34, 62], [62, 62], [34, 34]]]);
     const p = new Painter(white(64, 64), 64, 64, brush());
-    p.dab3D([a, b], [1, 0.1, 0], 0.3);
+    p.dab3D(both, [[1, 0.1, 0]], 0.3);
     const any = (x0: number, x1: number, y0: number, y1: number) => {
       for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (px(p, x, y)[1] === 0) return true;
       return false;
@@ -108,28 +83,47 @@ describe("3D brush", () => {
     expect(any(2, 32, 2, 32)).toBe(true);
     expect(any(34, 64, 34, 64)).toBe(true);
     const far = new Painter(white(64, 64), 64, 64, brush());
-    far.dab3D([a, b], [1.8, 0.1, 0], 0.3);
+    far.dab3D(both, [[1.8, 0.1, 0]], 0.3);
     let hit = false;
     for (let y = 2; y < 32; y++) for (let x = 2; x < 32; x++) if (far.cur[(y * 64 + x) * 4 + 1] === 0) hit = true;
     expect(hit).toBe(false);
   });
   it("stays inside the radius", () => {
-    const a = tri([0, 0, 0, 4, 0, 0, 0, 4, 0], [[0, 64], [64, 64], [0, 0]]);
+    const a = tris([[0, 0, 0, 4, 0, 0, 0, 4, 0], [[0, 64], [64, 64], [0, 0]]]);
     const p = new Painter(white(64, 64), 64, 64, brush());
-    p.dab3D([a], [0.5, 0.5, 0], 0.5);
+    p.dab3D(a, [[0.5, 0.5, 0]], 0.5);
     expect(px(p, 8, 56)).toEqual([255, 0, 0, 255]);
     expect(px(p, 20, 56)).toEqual([255, 255, 255, 255]);
     expect(px(p, 40, 10)).toEqual([255, 255, 255, 255]);
   });
   it("skips a triangle that has no area", () => {
-    expect(makeTri([0, 0, 0, 1, 0, 0, 2, 0, 0], [[0, 0], [1, 0], [2, 0]])).toBeNull();
+    const p = new Painter(white(8, 8), 8, 8, brush());
+    p.dab3D(tris([[0, 0, 0, 1, 0, 0, 2, 0, 0], [[0, 0], [8, 0], [4, 8]]]), [[1, 0, 0]], 5);
+    expect(p.takeDirty()).toBeNull();
+    p.dab3D(new Float64Array(), [[1, 0, 0]], 5);
+    expect(p.takeDirty()).toBeNull();
+  });
+  it("paints all of a picture bigger than one call's answer, and of more triangles than one call takes", () => {
+    const p = new Painter(white(600, 600), 600, 600, brush());
+    p.dab3D(tris([[0, 0, 0, 1, 0, 0, 1, 1, 0], [[0, 600], [600, 600], [600, 0]]], [[0, 0, 0, 1, 1, 0, 0, 1, 0], [[0, 600], [600, 0], [0, 0]]]), [[0.5, 0.5, 0]], 5);
+    expect(p.weights.every((w) => w === 1)).toBe(true);
+    const q = new Painter(white(600, 600), 600, 600, brush());
+    q.dab2D([[0.5, 0.5]], 5);
+    expect(q.weights.every((w) => w === 1)).toBe(true);
+    // 10,000 triangles, one to a texel
+    const many = Array.from({ length: 10000 }, (_, i): [number[], [number, number][]] => {
+      const [x, y] = [i % 100, Math.floor(i / 100)];
+      return [[x, y, 0, x + 1, y, 0, x, y + 1, 0], [[x, y], [x + 1, y], [x, y + 1]]];
+    });
+    const r = new Painter(white(100, 100), 100, 100, brush());
+    r.dab3D(tris(...many), [[50, 50, 0]], 500);
+    expect(r.weights.every((w) => w === 1)).toBe(true);
   });
   it("takes its triangles from the scene by material", () => {
     const s = { positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1]), uvs: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]), triTex: new Int32Array([-1, 1]), textures: ["A", "B"] };
     expect(trisOf(s, "A", 8, 8)).toHaveLength(0);
     const t = trisOf(s, "B", 8, 8);
-    expect(t).toHaveLength(1);
-    expect(t[0].p[2]).toBe(1);
+    expect(Array.from(t)).toEqual([0, 0, 1, 1, 0, 1, 0, 1, 1, 0, 8, 8, 8, 0, 0]);
   });
   it("finds the coordinate under a point on a scene triangle", () => {
     const s = { positions: new Float32Array([0, 0, 0, 2, 0, 0, 0, 2, 0]), uvs: new Float32Array([0, 0, 1, 0, 0, 1]) };

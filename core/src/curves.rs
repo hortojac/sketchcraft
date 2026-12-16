@@ -3,18 +3,15 @@
 //!  - `spline_points`: a smooth curve THROUGH the points (centripetal Catmull-Rom, so it never loops or cusps on
 //!    unevenly spaced clicks). This is what the Curve tool draws.
 //!  - `bezier_points`: chained cubic Beziers from control points (anchor, handle, handle, anchor, ...).
-//!  - `Model::draw_curve`: lays the sampled points down as edges the way `arc` does and flags them as one curve.
+//!  - `Model::draw_curve_for`: lays the sampled points down as edges the way `arc` does and flags them as one curve.
 
 use crate::model::{Edge, Id, Model, Vertex, WELD};
 use anyhow::{bail, Result};
 use glam::DVec3;
 
-/// Most pieces one span (the stretch between two clicked points, or one cubic) is cut into.
-pub const MAX_SPAN_SEGMENTS: usize = 256;
+pub use viewmath::curve::MAX_SPAN_SEGMENTS;
 /// Most edges one curve command may make.
 pub const MAX_CURVE_EDGES: usize = 20_000;
-/// Two points closer than this are one point.
-const SAME: f64 = 1e-9;
 /// Curves with at least this many pieces are laid down in one pass (shorter ones go through line drawing).
 const CHAIN_MIN: usize = 24;
 /// Most places a curve may cross or touch itself: each one splits edges and grows the work.
@@ -28,69 +25,28 @@ pub const MAX_EXISTING_CROSSINGS: usize = 128;
 const DRAW_SECONDS: std::time::Duration = std::time::Duration::from_secs(8);
 
 fn distinct(points: &[DVec3]) -> Vec<DVec3> {
-    let mut out: Vec<DVec3> = Vec::with_capacity(points.len());
-    for p in points {
-        if !p.is_finite() {
-            continue;
-        }
-        if out.last().is_none_or(|q| q.distance(*p) > SAME) {
-            out.push(*p);
-        }
-    }
+    let mut out = points.to_vec();
+    let n = viewmath::curve::distinct(&mut out);
+    out.truncate(n);
     out
 }
 
 /// Points along a smooth curve through `points`: `segments` pieces per span, the given points included exactly.
 /// `closed` joins the last point back to the first (the returned list then ends on the first point again).
 pub fn spline_points(points: &[DVec3], closed: bool, segments: usize) -> Result<Vec<DVec3>> {
-    let mut pts = distinct(points);
-    if closed && pts.len() > 1 && pts[0].distance(*pts.last().unwrap()) <= SAME {
-        pts.pop();
-    }
-    let n = pts.len();
-    if n < 2 || (closed && n < 3) {
+    let mut pts = points.to_vec();
+    let n = viewmath::curve::clean(&mut pts, closed);
+    pts.truncate(n);
+    let spans = viewmath::curve::spans(n, closed);
+    if spans == 0 {
         bail!("a spline needs at least {} different points", if closed { 3 } else { 2 });
     }
     let k = segments.clamp(1, MAX_SPAN_SEGMENTS);
-    let spans = if closed { n } else { n - 1 };
     if spans * k > MAX_CURVE_EDGES {
         bail!("that curve would have {} edges; the most is {MAX_CURVE_EDGES} (use fewer points or segments)", spans * k);
     }
-    // the point `i` steps along, wrapping when closed and continuing the end tangent when open
-    let at = |i: isize| -> DVec3 {
-        let m = n as isize;
-        if closed {
-            return pts[i.rem_euclid(m) as usize];
-        }
-        if i < 0 {
-            return pts[0] * 2.0 - pts[1];
-        }
-        if i >= m {
-            return pts[n - 1] * 2.0 - pts[n - 2];
-        }
-        pts[i as usize]
-    };
-    let mut out = vec![pts[0]];
-    for s in 0..spans as isize {
-        let (p0, p1, p2, p3) = (at(s - 1), at(s), at(s + 1), at(s + 2));
-        // centripetal knots (alpha 1/2)
-        let knot = |a: DVec3, b: DVec3, t: f64| t + a.distance(b).sqrt().max(1e-6);
-        let t0 = 0.0;
-        let t1 = knot(p0, p1, t0);
-        let t2 = knot(p1, p2, t1);
-        let t3 = knot(p2, p3, t2);
-        for j in 1..=k {
-            let t = t1 + (t2 - t1) * j as f64 / k as f64;
-            let a1 = p0 * ((t1 - t) / (t1 - t0)) + p1 * ((t - t0) / (t1 - t0));
-            let a2 = p1 * ((t2 - t) / (t2 - t1)) + p2 * ((t - t1) / (t2 - t1));
-            let a3 = p2 * ((t3 - t) / (t3 - t2)) + p3 * ((t - t2) / (t3 - t2));
-            let b1 = a1 * ((t2 - t) / (t2 - t0)) + a2 * ((t - t0) / (t2 - t0));
-            let b2 = a2 * ((t3 - t) / (t3 - t1)) + a3 * ((t - t1) / (t3 - t1));
-            out.push(b1 * ((t2 - t) / (t2 - t1)) + b2 * ((t - t1) / (t2 - t1)));
-        }
-        // land exactly on the clicked point
-        *out.last_mut().unwrap() = p2;
-    }
+    let mut out = Vec::with_capacity(spans * k + 1);
+    viewmath::curve::spline(&pts, closed, k, |p| out.push(p));
     Ok(out)
 }
 
@@ -137,12 +93,7 @@ pub struct CurveResult {
 
 impl Model {
     /// Draw sampled points as edges (a closed loop on one plane makes a face, as lines do) and flag them as one curve.
-    /// `closed`: the list ends on its first point.
-    pub fn draw_curve(&mut self, pts: &[DVec3], closed: bool) -> Result<CurveResult> {
-        self.draw_curve_for(pts, closed, false)
-    }
-
-    /// `draw_curve`; `untrusted` (a plugin or an agent) limits how often the curve may meet what is already drawn and
+    /// `closed`: the list ends on its first point. `untrusted` (a plugin or an agent) limits how often the curve may meet what is already drawn and
     /// how long it may take.
     pub fn draw_curve_for(&mut self, pts: &[DVec3], closed: bool, untrusted: bool) -> Result<CurveResult> {
         let mut pts = distinct(pts);

@@ -578,7 +578,7 @@ impl Model {
         self.check_deadline()?;
         self.gc();
         let did = self.new_id();
-        self.definitions.insert(did, Definition { name: name.clone(), model: std::sync::Arc::new(def), attrs: Default::default(), source: None, cuts: false, face_me: false });
+        self.definitions.insert(did, Definition { name: name.clone(), model: std::sync::Arc::new(def), attrs: Default::default(), source: None, cuts: false, face_me: false, cut: None });
         let inst = self.place(did, lo, 0.0, None)?;
         // the points that went into the component are the component's now: anchors follow them to the placement
         self.note_remap(true, || crate::anchors::Remap::Vertices { scope: None, from_path: Vec::new(), to_path: vec![inst], map: map.iter().map(|(a, b)| (*a, *b)).collect() });
@@ -647,7 +647,8 @@ impl Model {
         let i = self.instances.remove(&inst).ok_or_else(|| anyhow!("{inst} is not a component"))?;
         let def = self.definitions[&i.def].model.clone();
         let gid = self.new_id();
-        self.groups.insert(gid, Group { name: i.name.clone(), ..Default::default() });
+        let cut = self.definitions[&i.def].cut.clone();
+        self.groups.insert(gid, Group { name: i.name.clone(), cut, ..Default::default() });
         let mut map: HashMap<Id, Id> = HashMap::new();
         // one lookup of the edges by their ends (a search of every edge for each of the component's made this quadratic)
         let mut look = crate::model::Lookup::default();

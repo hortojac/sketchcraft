@@ -48,6 +48,25 @@ it going wrong:
 
 A pull request that changes behavior and no test will be asked for one.
 
+## The rule: logic goes in Rust
+
+The interface (`app/src`, TypeScript) is the screens. Everything else (geometry, measuring, snapping, units, reading and
+writing files, anything that answers a question about the model) is Rust, so the browser version, Android, plugins and
+agents have it too:
+
+- **Asked for now and then** (a click, a dialog, a menu): an engine command, in `core/`.
+- **Needed at every pointer move** (snapping, a preview that follows the cursor): a function in `viewmath/`. The engine uses
+  it as a crate and the window calls the same code as a small WebAssembly module, through `app/src/viewmath.ts`. After
+  changing it, run `node tools/viewmath/build.mjs` and commit `app/src/viewmath.wasm.ts` and `viewmath.plain.ts` (the same
+  in plain JavaScript, for macOS 10.15) with it; CI checks they agree. It needs, once, `rustup target add
+  wasm32-unknown-unknown` and `npm ci --ignore-scripts --prefix tools/viewmath`. Working on the interface alone needs no Rust.
+
+When you move something out of TypeScript, delete the old code in the same pull request.
+
+Some code in `app/src` does sums and stays there, because it is about the screen and not the model: moving the camera, how far
+the pointer went since a click, drawing a tool's preview, which of two hits a click takes (`viewport/picktie.ts`), the
+Outliner's rows (`grouptree.ts`), and the UV editor's picking, pan and zoom (`uveditor.ts`).
+
 ## Running the tests
 
 You need Rust (the version in `rust-toolchain.toml`) and Node.js 22. The browser suites also need Playwright (see

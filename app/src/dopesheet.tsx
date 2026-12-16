@@ -10,7 +10,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Reply, Scene } from "./engine";
 import { useLocale } from "./locale";
 import type { Sel } from "./selection";
-import { CHANNELS, keyAt, keyTimes, sameTime, snap, toFrame, type ChannelId } from "./anim";
+import { ALL_CHANNELS, CAMERA, keyAt, keyTimes, sameTime, snap, toFrame, type ChannelId } from "./anim";
 import { animActions, setAnim, useAnim, type Picked } from "./animstore";
 import { moveKey, relocateKey, setKeys } from "./animops";
 import { FloatingWindow } from "./floatwin";
@@ -20,14 +20,14 @@ import { viewFrames, frameTicks } from "./timeslider";
 type Run = (cmd: Record<string, unknown>) => Promise<Reply>;
 type Common = { scene: Scene; run: Run; refresh: () => Promise<void>; sel: Sel; onToast: (t: string, bad?: boolean) => void };
 
-/** the names of the groups and components */
-const useNames = (scene: Scene) =>
+/** the names of the groups and components, and the camera */
+const useNames = (scene: Scene, camera: string) =>
   useMemo(() => {
-    const m = new Map<string, string>();
+    const m = new Map<string, string>([[String(CAMERA), camera]]);
     for (const g of scene.groups) m.set(String(g.id), g.name);
     for (const i of scene.instances) m.set(String(i.id), i.name);
     return m;
-  }, [scene.groups, scene.instances]);
+  }, [scene.groups, scene.instances, camera]);
 
 // ===================================================================================================================
 // Dope Sheet
@@ -40,7 +40,7 @@ export function DopeSheetWindow({ scene, run, refresh, sel, onToast, onClose }: 
   const fps = anim?.fps ?? 24;
   const [vs, ve] = viewFrames(scene, a.viewStart, a.viewEnd);
   const span = ve - vs;
-  const names = useNames(scene);
+  const names = useNames(scene, t("anim.camera"));
   const ids = Object.keys(anim?.tracks ?? {});
   const picks = [...sel.groups, ...sel.instances];
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -115,6 +115,9 @@ export function DopeSheetWindow({ scene, run, refresh, sel, onToast, onClose }: 
           <button data-testid="anim-setkey" className="on" onClick={() => void setKey()} title={t("anim.setKey.tip")}>
             {t("anim.setKey")} (S)
           </button>
+          <button data-testid="anim-keycam" onClick={() => animActions.keyCamera()} title={t("anim.keyCamera.tip")}>
+            {t("key.camera")}
+          </button>
           <span className="tl-time" data-testid="anim-time">
             {t("anim.frame")} {toFrame(a.time, fps)}
           </span>
@@ -131,7 +134,7 @@ export function DopeSheetWindow({ scene, run, refresh, sel, onToast, onClose }: 
                 <button className={`ds-name ${picks.includes(Number(id)) ? "sel" : ""}`} data-testid={`anim-row-${id}`} onClick={() => setOpen((o) => ({ ...o, [id]: !o[id] }))} aria-expanded={!!open[id]} title={t("anim.expand")}>
                   {open[id] ? "▾" : "▸"} {names.get(id) ?? t("anim.gone")}
                 </button>
-                {open[id] && CHANNELS.filter((c) => anim?.tracks[id]?.channels[c]?.length).map((c) => (
+                {open[id] && ALL_CHANNELS.filter((c) => anim?.tracks[id]?.channels[c]?.length).map((c) => (
                   <div key={c} className="ds-chan">{channelName(c)}</div>
                 ))}
               </div>
@@ -151,7 +154,7 @@ export function DopeSheetWindow({ scene, run, refresh, sel, onToast, onClose }: 
                   <div className="ds-row" onPointerDown={(e) => e.target === e.currentTarget && (e.currentTarget.setPointerCapture(e.pointerId), scrub(e))}>
                     {keyTimes(track).map((kt) => keyDot(id, null, kt))}
                   </div>
-                  {open[id] && CHANNELS.filter((c) => track.channels[c]?.length).map((c) => (
+                  {open[id] && ALL_CHANNELS.filter((c) => track.channels[c]?.length).map((c) => (
                     <div key={c} className="ds-row chan">
                       {track.channels[c]!.map((k) => keyDot(id, c, k.t, k.interp === "stepped"))}
                     </div>
@@ -178,7 +181,7 @@ export function DopeSheetWindow({ scene, run, refresh, sel, onToast, onClose }: 
 // ===================================================================================================================
 
 const COLORS: Record<string, string> = { x: "#e5484d", y: "#2f9e5b", z: "#2f6fe4" };
-const colorOf = (c: ChannelId) => (c === "vis" ? "#7a7f8c" : COLORS[c[1]]);
+const colorOf = (c: ChannelId) => (c === "vis" ? "#7a7f8c" : COLORS[c[1]] ?? "#9a5bd6");
 
 /** a nice step for an axis that spans `range` with about `n` lines */
 function niceStep(range: number, n: number): number {
@@ -193,11 +196,11 @@ export function GraphEditorWindow({ scene, run, refresh, sel, onClose }: Common 
   const a = useAnim();
   const anim = scene.anim ?? null;
   const fps = anim?.fps ?? 24;
-  const names = useNames(scene);
+  const names = useNames(scene, t("anim.camera"));
   const ids = Object.keys(anim?.tracks ?? {});
   const pickIds = [...sel.groups, ...sel.instances];
   const id = (a.picked && anim?.tracks[a.picked.id] ? a.picked.id : undefined) ?? ids.find((i) => pickIds.includes(Number(i))) ?? ids[0];
-  const have = id ? CHANNELS.filter((c) => anim?.tracks[id]?.channels[c]?.length) : [];
+  const have = id ? ALL_CHANNELS.filter((c) => anim?.tracks[id]?.channels[c]?.length) : [];
   const [hidden, setHidden] = useState<Record<string, boolean>>({});
   const shown = have.filter((c) => !hidden[`${id}${c}`]);
   const [vs, ve] = viewFrames(scene, a.viewStart, a.viewEnd);

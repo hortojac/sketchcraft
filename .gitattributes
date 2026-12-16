@@ -3,3 +3,6 @@
 app/public/ruby/*.js linguist-vendored
 # Translation string tables: data, not code.
 app/src/locale-*.ts linguist-detectable=false
+# Warehouse model scripts and the AI training work: not part of the app.
+warehouse/** linguist-detectable=false
+tools/minimodel/** linguist-detectable=false

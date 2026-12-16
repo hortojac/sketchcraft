@@ -1,11 +1,12 @@
 // SubD mode: shape a subdivision object by its cage, Maya-style. The cage
 // (points, edges, faces) draws over a live smooth surface that's recomputed
-// in the browser while you drag (Catmull-Clark, the same rules as the engine's
-// subd.rs); letting go commits the change to the engine (cage_edit), which
-// rebuilds the real surface and makes it one undo step.
+// here while you drag (by the engine's own code, viewmath/src/smooth.rs);
+// letting go commits the change to the engine (cage_edit), which rebuilds
+// the real surface and makes it one undo step.
 
 import * as THREE from "three";
 import type { Reply } from "./engine";
+import { smoothCage } from "./viewmath";
 
 export interface CageData {
   points: number[][];
@@ -14,6 +15,8 @@ export interface CageData {
   creases: number[][];
   levels: number;
   symmetry: { axis: number; center: number } | null;
+  /** when symmetric: each point's mirror partner (itself on the mirror plane) */
+  mirror?: (number | null)[];
 }
 
 export type CompMode = "vertex" | "edge" | "face";
@@ -34,100 +37,6 @@ export interface CageUi {
 
 type V = number[];
 const ekey = (a: number, b: number) => (a < b ? `${a},${b}` : `${b},${a}`);
-
-// ---- Catmull-Clark (the engine's subd::step, for the live preview) ------------------------------
-interface Cage {
-  p: V[];
-  f: number[][];
-  m: (string | null)[];
-  c: Set<string>;
-}
-
-function step(cg: Cage): Cage {
-  const n = cg.p.length;
-  const fp = cg.f.map((f) => {
-    const s = [0, 0, 0];
-    for (const i of f) for (let k = 0; k < 3; k++) s[k] += cg.p[i][k];
-    return s.map((x) => x / f.length);
-  });
-  const ef = new Map<string, number[]>();
-  cg.f.forEach((f, fi) => {
-    for (let k = 0; k < f.length; k++) {
-      const key = ekey(f[k], f[(k + 1) % f.length]);
-      const l = ef.get(key);
-      if (l) l.push(fi);
-      else ef.set(key, [fi]);
-    }
-  });
-  const sharp = (key: string, fs: number[]) => fs.length !== 2 || cg.c.has(key);
-  const sumF = Array.from({ length: n }, () => [0, 0, 0]);
-  const cntF = new Array(n).fill(0);
-  cg.f.forEach((f, fi) => {
-    for (const i of f) {
-      for (let k = 0; k < 3; k++) sumF[i][k] += fp[fi][k];
-      cntF[i]++;
-    }
-  });
-  const midSum = Array.from({ length: n }, () => [0, 0, 0]);
-  const val = new Array(n).fill(0);
-  const sharpNb: number[][] = Array.from({ length: n }, () => []);
-  for (const [key, fs] of ef) {
-    const [a, b] = key.split(",").map(Number);
-    for (const v of [a, b]) {
-      for (let k = 0; k < 3; k++) midSum[v][k] += (cg.p[a][k] + cg.p[b][k]) / 2;
-      val[v]++;
-    }
-    if (sharp(key, fs)) {
-      sharpNb[a].push(b);
-      sharpNb[b].push(a);
-    }
-  }
-  const p: V[] = [];
-  for (let i = 0; i < n; i++) {
-    const P = cg.p[i];
-    const s = sharpNb[i];
-    if (s.length > 2 || val[i] === 0 || cntF[i] === 0) p.push([...P]);
-    else if (s.length === 2) p.push([0, 1, 2].map((k) => (P[k] * 6 + cg.p[s[0]][k] + cg.p[s[1]][k]) / 8));
-    else {
-      const nv = val[i];
-      p.push([0, 1, 2].map((k) => (sumF[i][k] / cntF[i] + (midSum[i][k] / nv) * 2 + P[k] * (nv - 3)) / nv));
-    }
-  }
-  const ep = new Map<string, number>();
-  for (const [key, fs] of ef) {
-    const [a, b] = key.split(",").map(Number);
-    const q = sharp(key, fs) ? [0, 1, 2].map((k) => (cg.p[a][k] + cg.p[b][k]) / 2) : [0, 1, 2].map((k) => (cg.p[a][k] + cg.p[b][k] + fp[fs[0]][k] + fp[fs[1]][k]) / 4);
-    ep.set(key, p.length);
-    p.push(q);
-  }
-  const base = p.length;
-  p.push(...fp);
-  const f: number[][] = [];
-  const m: (string | null)[] = [];
-  cg.f.forEach((face, fi) => {
-    const L = face.length;
-    for (let k = 0; k < L; k++) {
-      const prev = face[(k + L - 1) % L], cur = face[k], next = face[(k + 1) % L];
-      f.push([cur, ep.get(ekey(cur, next))!, base + fi, ep.get(ekey(prev, cur))!]);
-      m.push(cg.m[fi]);
-    }
-  });
-  const c = new Set<string>();
-  for (const key of cg.c) {
-    const mid = ep.get(key);
-    if (mid == null) continue;
-    const [a, b] = key.split(",").map(Number);
-    c.add(ekey(a, mid));
-    c.add(ekey(mid, b));
-  }
-  return { p, f, m, c };
-}
-
-export function subdivide(points: V[], faces: number[][], materials: (string | null)[], creases: number[][], levels: number): Cage {
-  let cg: Cage = { p: points, f: faces, m: materials, c: new Set(creases.map(([a, b]) => ekey(a, b))) };
-  for (let i = 0; i < levels; i++) cg = step(cg);
-  return cg;
-}
 
 // ---- the editor ---------------------------------------------------------------------------------
 export interface EditorOpts {
@@ -202,33 +111,7 @@ export class CageEditor {
         const key = ekey(a, b);
         if (!seen.has(key)) (seen.add(key), this.edges.push([a, b]));
       }
-    // mirror partners (same rule as the engine: position matching across the plane)
-    const s = this.data.symmetry;
-    if (!s) {
-      this.mirror = this.pts.map(() => null);
-      return;
-    }
-    let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-    for (const p of this.pts) for (let k = 0; k < 3; k++) (lo[k] = Math.min(lo[k], p[k])), (hi[k] = Math.max(hi[k], p[k]));
-    const tol = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) * 1e-5 + 1e-7;
-    const cell = (p: V) => p.map((x) => Math.round(x / tol / 4)).join(",");
-    const grid = new Map<string, number[]>();
-    this.pts.forEach((p, i) => {
-      const c = cell(p);
-      grid.set(c, [...(grid.get(c) ?? []), i]);
-    });
-    this.mirror = this.pts.map((p, i) => {
-      const q = [...p];
-      q[s.axis] = 2 * s.center - p[s.axis];
-      if (Math.abs(q[s.axis] - p[s.axis]) <= tol) return i;
-      const c = q.map((x) => Math.round(x / tol / 4));
-      for (let dx = -1; dx <= 1; dx++)
-        for (let dy = -1; dy <= 1; dy++)
-          for (let dz = -1; dz <= 1; dz++)
-            for (const j of grid.get([c[0] + dx, c[1] + dy, c[2] + dz].join(",")) ?? [])
-              if (Math.hypot(this.pts[j][0] - q[0], this.pts[j][1] - q[1], this.pts[j][2] - q[2]) <= tol) return j;
-      return null;
-    });
+    this.mirror = this.data.mirror ?? [];
   }
 
   // ---- drawing ----
@@ -237,20 +120,18 @@ export class CageEditor {
     root.children.forEach((c) => (c as THREE.Mesh).geometry?.dispose());
     root.clear();
     if (this.display === "both") {
-      const sm = subdivide(this.pts, this.data.faces, this.data.materials, this.data.creases, Math.max(1, Math.min(this.data.levels, 3)));
-      const pos: number[] = [];
-      const col: number[] = [];
-      sm.f.forEach((f, fi) => {
-        const c = this.o.colorOf(sm.m[fi]);
-        const tri = (a: number, b: number, d: number) => {
-          for (const i of [a, b, d]) pos.push(...sm.p[i]), col.push(...c);
-        };
-        tri(f[0], f[1], f[2]);
-        tri(f[0], f[2], f[3]);
+      const levels = Math.max(1, Math.min(this.data.levels, 3));
+      const pos = smoothCage(this.pts, this.data.faces, this.data.creases, levels);
+      const col = new Float32Array(pos.length);
+      let at = 0;
+      this.data.faces.forEach((f, i) => {
+        // a face's quads come together, two triangles each
+        const c = this.o.colorOf(this.data.materials[i]);
+        for (const end = at + f.length * 4 ** (levels - 1) * 18; at < end; at += 3) col.set(c, at);
       });
       const g = new THREE.BufferGeometry();
-      g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-      g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+      g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+      g.setAttribute("color", new THREE.BufferAttribute(col, 3));
       g.computeVertexNormals();
       root.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })));
     }

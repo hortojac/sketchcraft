@@ -64,6 +64,7 @@ SketchCraft shows what the cursor is locked to, with a colored dot and a label:
 | Dot | Means |
 | --- | --- |
 | green | **Endpoint** of an edge |
+| green | **Intersection**: where a guide line crosses another guide, an edge or an axis |
 | green ring | **Center** of an arc or circle |
 | blue | **Midpoint** of an edge |
 | yellow square | the **Origin** |
@@ -83,6 +84,11 @@ meet, then move toward the middle. Press an **arrow key** to lock an axis:
 - **Tape Measure** (T): measures, and clicking an edge then pulling out leaves
   a guide line. Type a distance for an exact offset.
 - **Protractor**: an angled guide.
+- Guides snap like geometry: the cursor rides along a guide line, and where two
+  guides cross (or a guide crosses an edge or an axis) it locks onto the
+  **Intersection** as firmly as an endpoint.
+- To remove one guide, click it with **Select** and press **Delete**, or click
+  it with the **Eraser**. Edit > Clear guides still removes them all.
 - **Dimension** (D): click, click, pull out. **Text** (W): a label with a leader.
 
 Next: [Shaping](03-shaping.md)

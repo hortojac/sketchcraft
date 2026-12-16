@@ -72,7 +72,7 @@ not against this list. Ranked by how often a SketchUp user would hit it.
 
 | Gap | Today |
 | --- | --- |
-| A learned denoiser (Intel OIDN) and GPU tracing (V-Ray-class) | CPU path tracer with an edge-aware (albedo / normal guided) denoiser |
+| V-Ray-class rendering (caustics, volumes, many lights) | Path tracer on the graphics card, else the processor, with a learned denoiser (Intel Open Image Denoise's network, run in our own Rust) |
 | LayOut depth: dimensions and text on sheets, scrapbooks, pattern fills | layout-lite PDF |
 | An extension API | MCP commands only |
 
@@ -80,6 +80,6 @@ not against this list. Ranked by how often a SketchUp user would hit it.
 
 - DWG needs a converter installed (LibreDWG or ODA); a native DWG reader is out of scope
 - Revit (.rvt) is a closed format with no public reader: open Revit's IFC export instead. IFC import needs IfcOpenShell installed (one-time steps in the app's message)
-- Rendering is a CPU path tracer with a built-in edge-aware denoiser; no learned denoiser (OIDN) or GPU tracing yet, so not V-Ray-class
+- Rendering is a path tracer (graphics card or processor) with a built-in learned denoiser (OIDN's network); not V-Ray-class
 - Point clouds: LAZ (compressed) needs converting to LAS first; scans aren't drawn in headless renders
 - Raise walls works from wall layers (or the whole drawing); walls drawn only as single lines aren't thickened

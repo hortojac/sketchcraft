@@ -168,6 +168,8 @@ pub const MAX_RENDER_SIDE: u32 = 2048;
 
 /// A picture data URL as pixels, within the safety limits and shrunk to `MAX_RENDER_SIDE` on a side.
 pub fn decode_capped(data: &str) -> Result<RgbImage> {
+    // a big picture takes a good part of a second: an agent's limit is looked at before each
+    crate::deadline::poll_now();
     let (_, bytes) = data_url_bytes(data)?;
     let img = crate::safety::decode_image(&bytes, None)?;
     Ok(if img.width().max(img.height()) > MAX_RENDER_SIDE { img.thumbnail(MAX_RENDER_SIDE, MAX_RENDER_SIDE) } else { img }.to_rgb8())

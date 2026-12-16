@@ -498,10 +498,28 @@ export interface ToolPoint {
   alt: boolean;
 }
 
+/** The camera and where the pointer is in the view, for a SketchUp Ruby tool (metres and pixels). */
+export interface ToolView {
+  eye: number[];
+  target: number[];
+  up: number[];
+  fov: number;
+  /** how many metres tall a parallel view is; null in perspective */
+  height: number | null;
+  w: number;
+  h: number;
+  x: number;
+  y: number;
+}
+
 export interface ToolSession {
-  move: (at: ToolPoint) => void;
-  click: (at: ToolPoint) => void;
+  move: (at: ToolPoint, view?: ToolView) => void;
+  click: (at: ToolPoint, view?: ToolView) => void;
   stop: () => void;
+  /** only a SketchUp Ruby tool: the button let go, a value typed, and a key (true: the tool took it) */
+  up?: (at: ToolPoint, view?: ToolView) => void;
+  typed?: (text: string) => void;
+  key?: (e: KeyboardEvent, down: boolean) => boolean;
 }
 
 const EVENT_LIMIT_MS = 10_000;

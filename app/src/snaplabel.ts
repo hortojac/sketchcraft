@@ -2,7 +2,7 @@
 // English label; this reads it back by its parts, so the engine of inference stays as it is. Unknown text passes through.
 
 const WORDS: Record<string, string> = {
-  Endpoint: "snap.endpoint", Midpoint: "snap.midpoint", Center: "snap.center", Origin: "snap.origin", "Guide Point": "snap.guidePoint",
+  Endpoint: "snap.endpoint", Intersection: "snap.intersection", Midpoint: "snap.midpoint", Center: "snap.center", Origin: "snap.origin", "Guide Point": "snap.guidePoint",
   "Scan Point": "snap.scanPoint", "From Point": "snap.fromPoint", "From Points": "snap.fromPoints", "On Edge": "snap.onEdge",
   "On Guide": "snap.onGuide", "On Face": "snap.onFace", "On Ground": "snap.onGround", "Parallel to Edge": "snap.parallel",
   "Edge Extension": "snap.extension",

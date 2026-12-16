@@ -11,7 +11,10 @@ and over MCP.
 - Multithreaded tiles; progressive (samples accumulate)
 
 ## R2: clean images fast (done)
-- Albedo + normal buffers; an edge-aware à-trous denoiser guided by them
+- Albedo + normal buffers; a learned denoiser guided by them: the small U-Net of Intel Open Image Denoise (Apache 2.0 weights), run by `core/src/denoise/`
+- On the graphics card where there is one (Metal, DirectX 12 or Vulkan through wgpu; `core/src/pt/gpu.rs` and `gpu.wgsl`):
+  the same tracer, used only after the card has drawn a small scene the way the processor does. `SKETCHCRAFT_GPU=0` turns
+  it off. A change to `Scene::trace` goes into `gpu.wgsl` too; a test compares the two on a machine with a card
 - Filmic (ACES) tone mapping, exposure
 
 ## R3: in the app (render window done; progressive + batch next)

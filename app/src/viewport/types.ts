@@ -1,11 +1,13 @@
 // The 3D view's shared types: tools, styles, the camera and the operation in progress.
+import type { ToolView } from "../pluginhost";
 import type * as THREE from "three";
 import type { RemoteView } from "./presence";
 import type { FaceInfo, Reply, Scene, Vec3 } from "../engine";
 import type { PreviewLine } from "../pluginclean";
+import type { Axes3, Grip, Triple } from "../scalegrips";
 import type { Sel, SelMode } from "../selection";
 import type { VPaintSettings } from "../vertexpaint";
-import type { PaintTri, Painter, TPaintSettings } from "../texturepaint";
+import type { Painter, TPaintSettings } from "../texturepaint";
 
 export type Tool =
   | "select" | "axes" | "line" | "freehand" | "spline" | "arc" | "arccenter" | "arc3" | "pie" | "rect" | "rrect" | "circle" | "polygon" | "torus"
@@ -226,8 +228,12 @@ export interface Props {
     hint: string;
     preview: PreviewLine[];
     anchor: [number, number, number] | null;
-    move: (at: PluginPoint) => void;
-    click: (at: PluginPoint) => void;
+    /** what a SketchUp Ruby tool shows in the Measurements box */
+    measure?: { label: string; value: string } | null;
+    move: (at: PluginPoint, view?: ToolView) => void;
+    click: (at: PluginPoint, view?: ToolView) => void;
+    up?: (at: PluginPoint, view?: ToolView) => void;
+    typed?: (text: string) => void;
   } | null;
 }
 
@@ -278,9 +284,9 @@ export interface RoomRow {
   name: string;
   area: number;
   center: [number, number, number];
-  /** the inside, as the engine reports it (a rectilinear polygon), and its walls' thickness */
-  outline?: [number, number][];
-  thickness?: number;
+  /** the corners of its walls' centre lines, and the walls' thickness */
+  centre_outline: [number, number][];
+  thickness: number;
 }
 
 export type Op =
@@ -315,7 +321,8 @@ export type Op =
   | { t: "erase"; ids: number[]; marked: Set<number>; face: number | null; shift: boolean; soften: boolean }
   | { t: "move"; base: THREE.Vector3; ids: number[]; delta: THREE.Vector3; copy: boolean; vertex?: { far: THREE.Vector3[] } }
   | { t: "rotate"; center: THREE.Vector3; n: THREE.Vector3; ref: THREE.Vector3 | null; angle: number; ids: number[]; copy?: boolean }
-  | { t: "scale"; center: THREE.Vector3; start: THREE.Vector3; factor: number; ids: number[] }
+  /** Scale: the grip being pulled on the selection's box, what stays put (`center`), and the axes a typed factor goes to */
+  | { t: "scale"; grip: Grip; box: THREE.Box3; center: THREE.Vector3; factor: Triple; axes: Axes3; ids: number[] }
   | { t: "tape"; p0: THREE.Vector3; along: THREE.Vector3 | null; cur: THREE.Vector3 }
   /** Select's drag box. `before`: the selection before the press, when the press itself selected something (a drag
    *  from on top of a thing, a reference image say, is still a box, which then replaces that click: #597) */
@@ -344,7 +351,7 @@ export type Last =
   | { t: "push"; face: number; d: number }
   | { t: "move"; ids: number[]; by: THREE.Vector3; copy: boolean }
   | { t: "rotate"; ids: number[]; center: THREE.Vector3; n: THREE.Vector3; angle: number; /** a copy was turned: the originals it was made from */ src?: number[] }
-  | { t: "scale"; ids: number[]; center: THREE.Vector3; factor: number }
+  | { t: "scale"; ids: number[]; center: THREE.Vector3; axes: Axes3; /** the box's size before */ size: Triple }
   /** a Tape Measure reading (typing its real length then resizes the model) */
   | { t: "tape"; d: number }
   | null;
@@ -352,7 +359,8 @@ export type Last =
 /** What a Texture Paint stroke holds while it is dragged (the pixels are decoded a moment after the press). */
 export interface TPaintRun {
   painter: Painter | null;
-  tris: PaintTri[];
+  /** see `trisOf` */
+  tris: Float64Array;
   canvas: HTMLCanvasElement | null;
   tex: THREE.CanvasTexture | null;
   /** the materials of the meshes that wear the preview, and what they wore before */

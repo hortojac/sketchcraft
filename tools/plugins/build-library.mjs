@@ -71,6 +71,12 @@ export function zip(files) {
 
 const sha256 = (b) => crypto.createHash('sha256').update(b).digest('hex');
 
+/** The ids of our own plugins in the library: names nobody else's may have. */
+export function officialIds() {
+  const meta = JSON.parse(fs.readFileSync(path.join(here, 'library.json'), 'utf8'));
+  return Object.keys(meta.plugins).map((dir) => slug(JSON.parse(fs.readFileSync(path.join(PLUGINS, dir, 'plugin.json'), 'utf8')).name));
+}
+
 /** The library: zips and pictures written to `out`, and the index (also written there, as index.json). */
 export function build(out, { community = [] } = {}) {
   const meta = JSON.parse(fs.readFileSync(path.join(here, 'library.json'), 'utf8'));
@@ -94,6 +100,7 @@ export function build(out, { community = [] } = {}) {
     });
   }
   for (const e of community) {
+    if (plugins.some((p) => p.id === e.id)) throw new Error(`two plugins called ${e.id}`);
     const zipName = `${e.id}.zip`;
     const bytes = fs.readFileSync(path.join(out, zipName));
     plugins.push({ ...e, tier: TIERS.includes(e.tier) && e.tier !== 'official' ? e.tier : 'community', url: BASE + zipName, size: bytes.length, sha256: sha256(bytes) });

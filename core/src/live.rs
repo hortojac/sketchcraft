@@ -60,7 +60,8 @@ struct SameStamp {
     geo: u64,
     loads: u64,
     next_id: u32,
-    counts: [usize; 6],
+    /// (guides too: deleting one changes no id and no other count, yet the viewport must draw it gone, #732)
+    counts: [usize; 7],
 }
 
 const CALL_FLUSH_EVERY: Duration = Duration::from_secs(2);
@@ -1595,7 +1596,7 @@ impl Live {
         let posed = if laid.is_none() { std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.engine.posed_view())).ok().flatten() } else { None };
         let followable = laid.is_none() && posed.is_none() && self.engine.ctx.is_none();
         let m = &self.engine.model;
-        let stamp_now = |seq: u64| SameStamp { seq, geo: self.engine.geo_revision(), loads: self.loads as u64, next_id: m.next_id as u32, counts: [m.vertices.len(), m.edges.len(), m.faces.len(), m.groups.len(), m.instances.len(), m.definitions.len()] };
+        let stamp_now = |seq: u64| SameStamp { seq, geo: self.engine.geo_revision(), loads: self.loads as u64, next_id: m.next_id as u32, counts: [m.vertices.len(), m.edges.len(), m.faces.len(), m.groups.len(), m.instances.len(), m.definitions.len(), m.guides.len()] };
         let mut same = self.same_cache.lock().unwrap_or_else(|e| e.into_inner());
         let mut cache = self.scene_cache.lock().unwrap_or_else(|e| e.into_inner());
         // Edit and Close of a group only move where the person works: the drawing is the one the page holds. Only what the

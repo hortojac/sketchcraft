@@ -97,7 +97,7 @@ try {
   }
   check(reached.length === 0, `a plugin can't put them back${reached.length ? ` (${reached})` : ""}`);
   check(ctx.navigator.sendBeacon === undefined && ctx.navigator.storage === undefined && ctx.navigator.serviceWorker === undefined, "sendBeacon, navigator.storage and serviceWorker are gone");
-  check(ctx.WebAssembly.instantiateStreaming === undefined && ctx.WebAssembly.compileStreaming === undefined, "WebAssembly can't be streamed in from a URL");
+  check(ctx.WebAssembly === undefined, "a plugin has no WebAssembly (the window's policy allows it, for the view's maths)");
 } finally {
   await server.close();
 }

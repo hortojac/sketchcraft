@@ -17,15 +17,13 @@ const __chain = (o, names) => {
     for (const k of names) if (p === o || Object.prototype.hasOwnProperty.call(p, k)) __block(p, k);
   }
 };
-const __NET = ["fetch", "XMLHttpRequest", "WebSocket", "WebSocketStream", "WebTransport", "EventSource", "importScripts", "indexedDB", "IDBFactory", "caches", "Worker", "SharedWorker", "BroadcastChannel", "Request", "RTCPeerConnection", "fetchLater", "createImageBitmap", "FontFace", "FontFaceSet", "Notification", "PushManager", "BackgroundFetchManager", "Cache", "CacheStorage", "FileSystemHandle", "FileSystemDirectoryHandle", "FileSystemFileHandle", "WebTransport", "RTCDataChannel", "RTCSessionDescription", "webkitRequestFileSystem", "webkitRequestFileSystemSync", "webkitResolveLocalFileSystemURL", "webkitResolveLocalFileSystemSyncURL", "requestFileSystem", "requestFileSystemSync"];
+// (WebAssembly: the window's own policy allows it for the view's maths (viewmath.ts); a plugin has no use for it)
+const __NET = ["WebAssembly", "fetch", "XMLHttpRequest", "WebSocket", "WebSocketStream", "WebTransport", "EventSource", "importScripts", "indexedDB", "IDBFactory", "caches", "Worker", "SharedWorker", "BroadcastChannel", "Request", "RTCPeerConnection", "fetchLater", "createImageBitmap", "FontFace", "FontFaceSet", "Notification", "PushManager", "BackgroundFetchManager", "Cache", "CacheStorage", "FileSystemHandle", "FileSystemDirectoryHandle", "FileSystemFileHandle", "WebTransport", "RTCDataChannel", "RTCSessionDescription", "webkitRequestFileSystem", "webkitRequestFileSystemSync", "webkitResolveLocalFileSystemURL", "webkitResolveLocalFileSystemSyncURL", "requestFileSystem", "requestFileSystemSync"];
 __chain(self, __NET);
 try { __block(self.navigator, "sendBeacon"); } catch {}
 // storage a plugin could use to keep data beyond its run (and cache/streaming loads)
 const __NAV = ["sendBeacon", "storage", "serviceWorker", "locks", "usb", "bluetooth", "hid", "serial", "gpu", "storageBuckets"];
 try { __chain(self.navigator, __NAV); } catch {}
-for (const k of ["instantiateStreaming", "compileStreaming"]) {
-  try { Object.defineProperty(self.WebAssembly, k, { value: undefined, configurable: false }); } catch {}
-}
 // Nothing above reports failure (each step is in a try), so check the result: if any of these is still
 // reachable the plugin does not run at all.
 {
@@ -38,8 +36,7 @@ for (const k of ["instantiateStreaming", "compileStreaming"]) {
     }
     return null;
   };
-  let __left = __open(self, __NET) || (self.navigator ? __open(self.navigator, __NAV) : null);
-  for (const k of ["instantiateStreaming", "compileStreaming"]) if (self.WebAssembly && self.WebAssembly[k] !== undefined) __left = __left || "WebAssembly." + k;
+  const __left = __open(self, __NET) || (self.navigator ? __open(self.navigator, __NAV) : null);
   if (__left) throw new Error("The plugin sandbox could not close " + __left + ", so the plugin was not run.");
 }
 // Dynamic import() is part of the language and can't be removed: the window's

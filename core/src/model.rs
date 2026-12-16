@@ -62,7 +62,7 @@ pub struct Edge {
     pub seam: bool,
 }
 
-fn is_false(b: &bool) -> bool {
+pub(crate) fn is_false(b: &bool) -> bool {
     !*b
 }
 
@@ -248,6 +248,9 @@ pub struct Group {
     /// while it is open for editing, and they move with it. None: it draws on the axes of what it sits in (#266).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub axes: Option<[[f64; 3]; 3]>,
+    /// how the cut plan cuts it: edge banding, grain, or not at all (`cut_part`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut: Option<crate::cutplan::PartMarks>,
 }
 
 /// A model file written before 0.3.6 holds the absolute path of the library file; keep only its name,
@@ -283,6 +286,9 @@ pub struct Definition {
     /// people and trees, like SketchUp's scale figure). Drawn facing -y.
     #[serde(default, skip_serializing_if = "is_false")]
     pub face_me: bool,
+    /// how the cut plan cuts every placement of it (`cut_part`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut: Option<crate::cutplan::PartMarks>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -936,6 +942,9 @@ struct Root {
     defs: BTreeSet<Id>,
     materials: BTreeSet<String>,
 }
+
+/// Two faces this close in area (as a share) count as the same size when erasing the edge between them.
+const SAME_SIZE: f64 = 1e-4;
 
 impl Model {
     pub(crate) fn new_id(&mut self) -> Id {
@@ -1606,11 +1615,95 @@ impl Model {
                     holes.push(h);
                 }
             }
-            if outer.len() >= 3 {
+            if outer.len() < 3 {
+                continue;
+            }
+            for (outer, holes) in self.part_where_touching(outer, holes, u, v) {
                 pieces.push(Face { outer, holes, material: parent.material.clone(), group: parent.group, ..Default::default() });
             }
         }
         Ok(pieces)
+    }
+
+    /// An outline and its holes as whole faces: where the shape is cut through along a side, leaving a strip of no
+    /// width (a corner of what was cut out lies on that side, and a boolean's rounding leaves the two sides of the cut
+    /// as one outline, or as a hole along the outline), the strip goes and the parts either side are faces of their
+    /// own. Anything else comes back as it was.
+    fn part_where_touching(&self, outer: Vec<Id>, holes: Vec<Vec<Id>>, u: DVec3, v: DVec3) -> Vec<(Vec<Id>, Vec<Vec<Id>>)> {
+        let flat = |id: Id| { let p = self.p(id); glam::DVec2::new(p.dot(u), p.dot(v)) };
+        // the corners from left to right, so a side looks only at those it passes
+        let mut corners: Vec<(glam::DVec2, Id)> = outer.iter().chain(holes.iter().flatten()).map(|&id| (flat(id), id)).collect();
+        corners.sort_by(|a, b| a.0.x.total_cmp(&b.0.x).then(a.1.cmp(&b.1)));
+        corners.dedup_by_key(|c| c.1);
+        let mut touching = false;
+        // every side, in pieces from corner to corner
+        let mut sides: Vec<(Id, Id)> = Vec::with_capacity(corners.len());
+        for (a, b) in std::iter::once(&outer).chain(&holes).flat_map(|l| pairs(l)) {
+            crate::deadline::poll();
+            let (pa, pb) = (flat(a), flat(b));
+            let ab = pb - pa;
+            let (lo, hi) = (pa.x.min(pb.x) - WELD, pa.x.max(pb.x) + WELD);
+            let mut on: Vec<(f64, Id)> = corners[corners.partition_point(|c| c.0.x < lo)..]
+                .iter()
+                .take_while(|c| c.0.x <= hi)
+                .filter(|c| c.1 != a && c.1 != b)
+                .filter_map(|&(p, id)| {
+                    let t = (p - pa).dot(ab) / ab.length_squared();
+                    (t > 1e-9 && t < 1.0 - 1e-9 && (pa + ab * t).distance(p) < WELD).then_some((t, id))
+                })
+                .collect();
+            on.sort_by(|x, y| x.0.total_cmp(&y.0));
+            touching |= !on.is_empty();
+            let mut from = a;
+            for id in on.into_iter().map(|x| x.1).chain([b]) {
+                sides.push((from, id));
+                from = id;
+            }
+        }
+        let all: std::collections::HashSet<(Id, Id)> = sides.iter().copied().collect();
+        if !touching && !sides.iter().any(|&(a, b)| all.contains(&(b, a))) {
+            return vec![(outer, holes)];
+        }
+        // a side run both ways has nothing between: what is left is walked round, always keeping to the same part
+        let mut next: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
+        for &(a, b) in sides.iter().filter(|&&(a, b)| !all.contains(&(b, a))) {
+            next.entry(a).or_default().push(b);
+        }
+        let (mut outers, mut inners): (Vec<Vec<Id>>, Vec<Vec<Id>>) = (vec![], vec![]);
+        while let Some(start) = next.iter().find(|(_, to)| !to.is_empty()).map(|(&k, _)| k) {
+            let (mut at, mut to) = (start, next.get_mut(&start).and_then(Vec::pop));
+            let first = to;
+            let mut ring = vec![];
+            while let Some(b) = to {
+                ring.push(at);
+                // of the ways on, the first one clockwise from the way back
+                let back = flat(at) - flat(b);
+                let ways = next.entry(b).or_default();
+                if b == start && (ways.is_empty() || first.is_none()) {
+                    break;
+                }
+                let turn = |id: Id| { let d = flat(id) - flat(b); let t = (-back.perp_dot(d)).atan2(back.dot(d)); if t <= 1e-12 { t + std::f64::consts::TAU } else { t } };
+                let best = (0..ways.len()).min_by(|&i, &j| turn(ways[i]).total_cmp(&turn(ways[j])));
+                // back at the start, and the way on from here is the one it set out by
+                if b == start && first.is_some_and(|f| best.is_none_or(|i| turn(f) < turn(ways[i]))) {
+                    break;
+                }
+                (at, to) = (b, best.map(|i| ways.swap_remove(i)));
+            }
+            let area = geom::signed_area(&ring.iter().map(|&id| flat(id)).collect::<Vec<_>>());
+            if ring.len() >= 3 && area.abs() >= 1e-9 {
+                if area > 0.0 { outers.push(ring) } else { inners.push(ring) }
+            }
+        }
+        let mut parts: Vec<(Vec<Id>, Vec<Vec<Id>>)> = outers.into_iter().map(|o| (o, vec![])).collect();
+        for h in inners {
+            let within = |o: &[Id]| { let o: Vec<_> = o.iter().map(|&id| flat(id)).collect(); h.iter().any(|&id| geom::inside(flat(id), &o)) };
+            let i = parts.iter().position(|(o, _)| within(o)).unwrap_or(0);
+            if let Some(p) = parts.get_mut(i) {
+                p.1.push(h);
+            }
+        }
+        parts
     }
 
     /// Take the area of polygon `quad` out of every face of the active group lying in its plane (a doorway's foot
@@ -1999,6 +2092,45 @@ impl Model {
             })
             .map(|(&id, _)| id)
             .collect();
+        // the vertices lying on the line from `a` to `b`, between its ends, in order
+        let along = |m: &Model, a: Id, b: Id, skip: &dyn Fn(Id) -> bool| -> Vec<Id> {
+            let (pa, pb) = (m.p(a), m.p(b));
+            let ab = pb - pa;
+            let len2 = ab.length_squared();
+            if len2 < WELD * WELD {
+                return vec![];
+            }
+            // the cells the edge's box covers (an edge longer than the whole box is clipped to it)
+            // one cell more each way: a vertex within the weld distance of the edge can sit just across a cell's side
+            let (c0, c1) = (cell(pa.min(pb).max(lo)), cell(pa.max(pb).min(hi)));
+            let (c0, c1) = ((c0.0 - 1, c0.1 - 1, c0.2 - 1), (c1.0 + 1, c1.1 + 1, c1.2 + 1));
+            let mut cand: Vec<usize> = Vec::new();
+            if (c1.0 - c0.0 + 1) * (c1.1 - c0.1 + 1) * (c1.2 - c0.2 + 1) <= 4096 {
+                for x in c0.0..=c1.0 {
+                    for y in c0.1..=c1.1 {
+                        for z in c0.2..=c1.2 {
+                            if let Some(v) = grid.get(&(x, y, z)) {
+                                cand.extend(v);
+                            }
+                        }
+                    }
+                }
+            } else {
+                cand.extend(0..verts.len());
+            }
+            let mut on: Vec<(f64, Id)> = cand
+                .into_iter()
+                .map(|i| &verts[i])
+                .filter(|(id, _)| *id != a && *id != b && !skip(*id))
+                .filter_map(|(id, p)| {
+                    let t = (*p - pa).dot(ab) / len2;
+                    (t > 1e-9 && t < 1.0 - 1e-9 && (pa + ab * t).distance(*p) < WELD).then_some((t, *id))
+                })
+                .collect();
+            on.sort_by(|x, y| x.0.total_cmp(&y.0));
+            on.dedup_by_key(|x| x.1);
+            on.into_iter().map(|x| x.1).collect()
+        };
         for fid in near {
             self.check_deadline()?;
             let face = self.faces[&fid].clone();
@@ -2011,43 +2143,8 @@ impl Model {
                     // a face with a great many corners beside a big cut is real work: the time limit is kept here too
                     crate::deadline::poll();
                     out.push(a);
-                    let (pa, pb) = (m.p(a), m.p(b));
-                    let ab = pb - pa;
-                    let len2 = ab.length_squared();
-                    if len2 < WELD * WELD {
-                        continue;
-                    }
-                    // the cells the edge's box covers (an edge longer than the whole box is clipped to it)
-                    // one cell more each way: a vertex within the weld distance of the edge can sit just across a cell's side
-                    let (c0, c1) = (cell(pa.min(pb).max(lo)), cell(pa.max(pb).min(hi)));
-                    let (c0, c1) = ((c0.0 - 1, c0.1 - 1, c0.2 - 1), (c1.0 + 1, c1.1 + 1, c1.2 + 1));
-                    let mut cand: Vec<usize> = Vec::new();
-                    if (c1.0 - c0.0 + 1) * (c1.1 - c0.1 + 1) * (c1.2 - c0.2 + 1) <= 4096 {
-                        for x in c0.0..=c1.0 {
-                            for y in c0.1..=c1.1 {
-                                for z in c0.2..=c1.2 {
-                                    if let Some(v) = grid.get(&(x, y, z)) {
-                                        cand.extend(v);
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        cand.extend(0..verts.len());
-                    }
-                    let mut on: Vec<(f64, Id)> = cand
-                        .into_iter()
-                        .map(|i| &verts[i])
-                        .filter(|(id, _)| *id != a && *id != b && !mine.contains(id))
-                        .filter_map(|(id, p)| {
-                            let t = (*p - pa).dot(ab) / len2;
-                            (t > 1e-9 && t < 1.0 - 1e-9 && (pa + ab * t).distance(*p) < WELD).then_some((t, *id))
-                        })
-                        .collect();
-                    if !on.is_empty() {
-                        on.sort_by(|x, y| x.0.total_cmp(&y.0));
-                        on.dedup_by_key(|x| x.1);
-                        let mid: Vec<Id> = on.iter().map(|x| x.1).collect();
+                    let mid = along(m, a, b, &|id| mine.contains(&id));
+                    if !mid.is_empty() {
                         out.extend(&mid);
                         splits.push((a, b, mid));
                         changed = true;
@@ -2065,22 +2162,62 @@ impl Model {
             f.holes = holes;
             // the edge record splits the same way, its style kept
             for (a, b, mid) in splits {
-                let chain: Vec<Id> = std::iter::once(a).chain(mid).chain(std::iter::once(b)).collect();
-                let old = self.find_edge_with(a, b, look).and_then(|id| self.edges.remove(&id));
-                look.drop_edge(a, b);
-                for w in chain.windows(2) {
-                    if self.find_edge_with(w[0], w[1], look).is_none() {
-                        let id = self.new_id();
-                        let e = match &old {
-                            Some(o) => Edge { a: w[0], b: w[1], ..o.clone() },
-                            None => Edge { a: w[0], b: w[1], group, ..Default::default() },
-                        };
-                        self.edges.insert(id, e);
-                    }
+                self.split_line(a, b, &mid, look);
+            }
+        }
+        // a line no face runs along whole any more (the faces either side were cut at new corners on it) is those pieces too
+        let spot = |id: Id| self.vertices.get(&id).map(|v| v.p);
+        let mut lines: Vec<(Id, Id, Vec<Id>)> = Vec::new();
+        for (k, e) in self.edges.values().filter(|e| e.group == group).enumerate() {
+            if k % 1024 == 0 {
+                self.check_deadline()?;
+            }
+            // (a damaged file can have a line to a point that isn't there)
+            let (Some(a), Some(b)) = (spot(e.a), spot(e.b)) else { continue };
+            if a.min(b).cmple(hi).all() && a.max(b).cmpge(lo).all() {
+                let mid = along(self, e.a, e.b, &|_| false);
+                if !mid.is_empty() {
+                    lines.push((e.a, e.b, mid));
+                }
+            }
+        }
+        if !lines.is_empty() {
+            let used: HashSet<(Id, Id)> = self.faces.values().filter(|f| f.group == group).flat_map(|f| f.loops()).flat_map(|l| pairs(l)).map(|(a, b)| (a.min(b), a.max(b))).collect();
+            for (a, b, mid) in lines {
+                if !used.contains(&(a.min(b), a.max(b))) {
+                    self.split_line(a, b, &mid, look);
                 }
             }
         }
         Ok(())
+    }
+
+    /// The line from `a` to `b` becomes lines through `mid`, each with its style. One already there keeps its own,
+    /// unless it has none and is newer (a cut just made it along the old line).
+    fn split_line(&mut self, a: Id, b: Id, mid: &[Id], look: &mut Lookup) {
+        let group = self.vertices.get(&a).and_then(|v| v.group);
+        let chain: Vec<Id> = std::iter::once(a).chain(mid.iter().copied()).chain(std::iter::once(b)).collect();
+        let old = self.find_edge_with(a, b, look).and_then(|id| Some((id, self.edges.remove(&id)?)));
+        look.drop_edge(a, b);
+        for w in chain.windows(2) {
+            let styled = |a: Id, b: Id| match &old {
+                Some((_, o)) => Edge { a, b, ..o.clone() },
+                None => Edge { a, b, group, ..Default::default() },
+            };
+            match self.find_edge_with(w[0], w[1], look) {
+                None => {
+                    let e = styled(w[0], w[1]);
+                    let id = self.new_id();
+                    self.edges.insert(id, e);
+                }
+                Some(id) if old.as_ref().is_some_and(|(was, _)| id > *was) => {
+                    if let Some(e) = self.edges.get_mut(&id).filter(|e| **e == Edge { a: e.a, b: e.b, group: e.group, ..Default::default() }) {
+                        *e = styled(e.a, e.b);
+                    }
+                }
+                Some(_) => {}
+            }
+        }
     }
 
     /// `fid` lies on faces of its group that face the other way, only partly (cuts side by side: a pocket beside a
@@ -2446,6 +2583,10 @@ impl Model {
                 self.annotations.remove(i);
             } else if self.instances.remove(id).is_some() {
                 // component placement removed; its definition stays in the library
+            } else if let Some(i) = self.guides.iter().position(|g| g.id == *id) {
+                // one construction guide (#732); the others stay
+                self.guides.remove(i);
+                self.photo_guides.retain(|p| p != id);
             } else if self.groups.contains_key(id) {
                 gone_groups.push(*id);
             } else {
@@ -2477,7 +2618,7 @@ impl Model {
 
     /// Merge faces `a` and `b` into one when they lie flat together: the same plane, the same side out, the same group
     /// and the same visibility. Every side the two share leaves the outline; the edges themselves stay as lines, as in
-    /// SketchUp. The bigger face keeps its id, material and picture placement; per-corner data (texture coordinates,
+    /// SketchUp. The bigger face (the older, when they are the same size) keeps its id, material and picture placement; per-corner data (texture coordinates,
     /// vertex colours) carries over when both faces have it. Returns None, changing nothing, when the faces don't lie
     /// flat together or the merged outline isn't one face (it would pass a corner twice, or have two outlines).
     pub(crate) fn heal(&mut self, a: Id, b: Id, edge: (Id, Id)) -> Option<Healed> {
@@ -2527,7 +2668,9 @@ impl Model {
         if outers.len() != 1 {
             return None;
         }
-        let (keep, gone) = if self.face_area(a) >= self.face_area(b) { (a, b) } else { (b, a) };
+        // of two the same size (the last digits are rounding), the older one: a script has to be able to tell which is left
+        let (old, new) = (a.min(b), a.max(b));
+        let (keep, gone) = if self.face_area(new) > self.face_area(old) * (1.0 + SAME_SIZE) { (new, old) } else { (old, new) };
         let old = self.faces.remove(&gone)?;
         let gone_sides = old.loops().flat_map(|l| pairs(l)).map(|(x, y)| (x.min(y), x.max(y))).collect();
         let kept = self.faces[&keep].clone();
@@ -2698,7 +2841,7 @@ impl Model {
                         r
                     });
                     let axes = g.axes.map(|[o, x, y]| [(DVec3::from(o) + by).to_array(), x, y]);
-                    self.groups.insert(new, Group { name: name.unwrap_or_else(|| format!("{} copy", g.name)), tag: g.tag.clone(), hidden: false, parent, locked: false, recipe, axes });
+                    self.groups.insert(new, Group { name: name.unwrap_or_else(|| format!("{} copy", g.name)), tag: g.tag.clone(), hidden: false, parent, locked: false, recipe, axes, cut: g.cut.clone() });
                     if let Some(p) = parent {
                         index.kids.entry(p).or_default().push(new);
                     }
@@ -3767,9 +3910,9 @@ impl Model {
             }
         }
         // a file from outside may hold an HDRI over the size a command takes (the renders read it with the same limits)
-        if self.hdri.as_ref().is_some_and(|h| h.data.len() > crate::hdri::MAX_FILE_BYTES / 3 * 4 + 16) {
+        if let Some(Err(e)) = self.hdri.as_ref().map(|h| crate::hdri::decode_data(&h.data).and_then(|b| crate::hdri::size(&b))) {
             self.hdri = None;
-            out.push("HDRI: over the size limit".to_string());
+            out.push(format!("HDRI: {e}"));
         }
         for v in self.views.iter_mut() {
             if let Some((w, h)) = v.photo.as_deref().and_then(bad) {
@@ -3807,14 +3950,6 @@ impl Model {
         let comps: usize = self.definitions.values().map(|d| d.name.len() + d.source.as_ref().map_or(0, String::len) + attr_bytes(&d.attrs) + d.model.text_bytes()).sum();
         let all = self.text_bytes();
         format!("placements {}, components {}, everything else {}", mb(places), mb(comps), mb(all.saturating_sub(places + comps)))
-    }
-
-    /// Bytes of bulk data the model holds: texture images, photos on views, scan points (components' own too).
-    pub fn bulk_bytes(&self) -> usize {
-        let tex: usize = self.materials.values().map(|m| m.texture.as_ref().map_or(0, |t| t.data.len())).sum();
-        let photos: usize = self.views.iter().map(|v| v.photo.as_ref().map_or(0, String::len)).sum();
-        let clouds: usize = self.clouds.values().map(|c| 4 * c.points.len() + c.colors.len()).sum();
-        tex + photos + clouds + self.definitions.values().map(|d| d.model.bulk_bytes()).sum::<usize>()
     }
 
     /// Bytes of names, notes and other free text the model holds (counted

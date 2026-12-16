@@ -198,3 +198,26 @@ describe("observers, dialogs, timers and textures", () => {
     expect(r.error).toMatch(/without a network/);
   });
 });
+
+describe("Ruby as it is written", () => {
+  it("compiles names strict JavaScript keeps, and letters beyond ASCII beside a minus", () => {
+    const r = runRuby({
+      files: {
+        "odd.rb": `# ©é²
+def both(static, let: 2)
+  arguments, package = [static, let]
+  yielded = [arguments, package].map { |interface| interface + 1 }
+  for pair in [[1, 2]]
+    package, interface = pair
+    package = [package, interface].map { |n| n }.sum
+  end
+  [1, -(arguments * package), yielded]
+end
+puts both(3).inspect
+puts "é² ©"`,
+      },
+    });
+    expect(r.error).toBeUndefined();
+    expect(r.out).toBe("[1, -9, [4, 3]]\né² ©\n");
+  });
+});

@@ -3,7 +3,8 @@
 // snapped, a move, Enter, Escape...) and answers its next state and, when a gesture is done, the one engine command
 // it makes. PaperView feeds it and runs the command; app/tests/sheeteditor.test.ts drives it directly.
 
-import { dimModeFor, dimOffsetAt, tableFromFrame, TEXT_HEIGHT } from "./items";
+import { dimModeFor, tableFromFrame, TEXT_HEIGHT } from "./items";
+import { dimOffsetAt } from "../viewmath";
 import { MIN_SIZE, rectOf, roundP, roundRect, type P, type Rect } from "./snap";
 
 export type PaperTool = "select" | "viewport" | "line" | "polyline" | "rect" | "arc" | "text" | "table" | "dimension" | "trim" | "extend" | "offset" | "erase";

@@ -1,0 +1,8 @@
+{
+  "name": "sketchcraft-viewmath-build",
+  "private": true,
+  "description": "What tools/viewmath/build.mjs needs: wasm2js, to make the plain JavaScript copy for old web views.",
+  "dependencies": {
+    "binaryen": "132.0.0"
+  }
+}

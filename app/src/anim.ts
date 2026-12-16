@@ -3,7 +3,10 @@
 
 export type Interp = "linear" | "stepped" | "auto" | "flat";
 export type Ease = "none" | "in" | "out" | "in_out";
-export type ChannelId = "px" | "py" | "pz" | "rx" | "ry" | "rz" | "sx" | "sy" | "sz" | "vis";
+export type ObjectChannel = "px" | "py" | "pz" | "rx" | "ry" | "rz" | "sx" | "sy" | "sz" | "vis";
+export type ChannelId = ObjectChannel | CameraChannel;
+/** the camera's: where it stands, what it looks at (m), how wide it sees (degrees) */
+export type CameraChannel = "ex" | "ey" | "ez" | "tx" | "ty" | "tz" | "fov";
 
 export interface AnimKey {
   t: number;
@@ -16,11 +19,17 @@ export interface AnimData {
   fps: number;
   start?: number | null;
   end?: number | null;
-  /** by group or component id */
+  /** by group or component id; the camera's under CAMERA */
   tracks: Record<string, { channels: Partial<Record<ChannelId, AnimKey[]>> }>;
 }
 
-export const CHANNELS: ChannelId[] = ["px", "py", "pz", "rx", "ry", "rz", "sx", "sy", "sz", "vis"];
+/** the id the camera's keys go by (no object has it) */
+export const CAMERA = 0;
+export const CAMERA_CHANNELS: CameraChannel[] = ["ex", "ey", "ez", "tx", "ty", "tz", "fov"];
+/** an object's channels */
+export const CHANNELS: ObjectChannel[] = ["px", "py", "pz", "rx", "ry", "rz", "sx", "sy", "sz", "vis"];
+/** every channel there is, an object's or the camera's */
+export const ALL_CHANNELS: ChannelId[] = [...CHANNELS, ...CAMERA_CHANNELS];
 
 // @deprecate 12-31-2026 reason: tombstone pass #404 found no reference in app/, tests, tools or plugins; remove in 0.3.19
 // /** the channels in the order the dope sheet lists them, by what they change */
@@ -34,7 +43,7 @@ export const CHANNELS: ChannelId[] = ["px", "py", "pz", "rx", "ry", "rz", "sx", 
 export const INTERPS: Interp[] = ["auto", "linear", "stepped", "flat"];
 export const EASES: Ease[] = ["none", "in", "out", "in_out"];
 
-/** what an unkeyed channel holds */
+/** what an object's unkeyed channel holds */
 export const rest = (c: ChannelId): number => (c === "vis" || c[0] === "s" ? 1 : 0);
 
 /** the least time (seconds) between two keys the sheet treats as different: a thousandth of a second */
@@ -52,6 +61,9 @@ export function hasKeys(a: AnimData | null | undefined): boolean {
  * keys, so a model somebody sends still plays without the plugin.
  */
 export const animShown = (scene: { anim?: AnimData | null } | null | undefined, pluginOn: boolean): boolean => pluginOn || hasKeys(scene?.anim);
+
+/** Does the camera have keys? */
+export const cameraKeyed = (a: AnimData | null | undefined): boolean => Object.values(a?.tracks[CAMERA]?.channels ?? {}).some((k) => (k?.length ?? 0) > 0);
 
 /** The range played, as the engine works it out: the set start and end, or the first and last key (at least a frame long). */
 export function animRange(a: AnimData | null | undefined): [number, number] {

@@ -103,7 +103,7 @@ fn nested_import() -> Engine {
     outer.instances.insert(pid, sketchcraft::model::Instance { parent: None, ..inner.clone() });
     e.model.next_id += 1;
     let did = e.model.next_id;
-    e.model.definitions.insert(did, sketchcraft::model::Definition { name: "outer part".into(), model: std::sync::Arc::new(outer), attrs: Default::default(), source: None, cuts: false, face_me: false });
+    e.model.definitions.insert(did, sketchcraft::model::Definition { name: "outer part".into(), model: std::sync::Arc::new(outer), attrs: Default::default(), source: None, cuts: false, face_me: false, cut: None });
     let placed = e.model.instances.get_mut(&iid).unwrap();
     placed.def = did;
     placed.transform = glam::DMat4::IDENTITY;

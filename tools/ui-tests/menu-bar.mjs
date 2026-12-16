@@ -429,12 +429,16 @@ const isMac = process.platform === 'darwin';
   const links = await dlg.locator('.about-links a').evaluateAll((els) => els.map((e) => [e.textContent, e.getAttribute('href')]));
   check(links.length === 4 && links.some(([, h]) => h === 'https://trysketchcraft.com/') && links.some(([, h]) => h === 'https://github.com/jasonsutter87/sketchcraft') && links.some(([, h]) => /LICENSE$/.test(h)) && links.some(([, h]) => /CHANGELOG\.md$/.test(h)), `it links the website, the repository, the license and the changelog (${links.map((l) => l[0]).join(', ')})`);
   check((await dlg.getByRole('heading', { name: 'Thank you' }).count()) === 1, 'it has a Thank you section');
-  const thanked = await dlg.locator('.about-thanks li').allInnerTexts();
+  const thanked = await dlg.locator('.about-thanks:not(.about-supporters) li').allInnerTexts();
   const { readContributors } = await import(path.join(ROOT, 'app/contributors.mjs'));
   const expected = readContributors(ROOT).map((c) => c.name);
   check(expected.length > 0 && JSON.stringify(thanked) === JSON.stringify(expected), `the contributors are the git history's authors (${thanked.join(', ')})`);
   check(thanked.includes('Jason Sutter') && thanked.includes('Kad26') && thanked[0] === 'Jason Sutter', 'including the owner (first) and Kad26');
   check(!/dependabot|github-actions|\[bot\]/i.test(text), 'and no bots');
+  // the Supporters section is separate from the contributors (code signing sponsors, kept by hand)
+  check((await dlg.getByRole('heading', { name: 'Supporters' }).count()) === 1, 'it has a Supporters section');
+  const supporters = await dlg.locator('.about-supporters li').allInnerTexts();
+  check(!supporters.some((s) => expected.includes(s)), 'the supporters are not mixed into the contributors');
   await p.keyboard.press('Escape');
   await wait(200);
   check((await dlg.count()) === 0, 'Escape closes About');

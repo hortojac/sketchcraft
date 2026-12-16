@@ -6,7 +6,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { exec, type Reply, type Scene } from "../engine";
 import { PAPER_FONT } from "./draw";
-import { cellAt, cellRect, cutPath, describe, dimLines, distToItem, isDim, isShape, isTable, isText, itemAt, itemPoints, movedItem, nextCell, pasteCommand, polylineOf, tableRect, textBox, titleBlock, type PaperItem, type TableItem, type TextItem } from "./items";
+import { cellAt, cellRect, cutPath, describe, dimLines, distToItem, isDim, isShape, isTable, isText, itemAt, itemPoints, movedItem, nextCell, pasteCommand, polylineOf, tableRect, textBox, type PaperItem, type TableItem, type TextItem } from "./items";
+import { titleBlock } from "../viewmath";
 import { STANDARD_VIEWS, viewArgs, type SheetInfo, type ViewportItem } from "./pages";
 import { handlePoints, HANDLE_CURSORS, mergeGuides, nudge, ortho, pageGuides, rectGuides, rectOf, roundRect, snapMove, snapPoint, snapResize, SNAP_PX, type Guides, type Marker, type P, type Rect, type SnapOpts } from "./snap";
 import { useLocale } from "../locale";
@@ -372,34 +373,38 @@ export function useEditor(P: EditorProps) {
     setSt(stRef.current);
   };
 
-  const dbl = (ev: React.MouseEvent, s: [number, number]) => {
-    if (!cam) return;
+  /** true when there was something to edit there */
+  const dbl = (ev: React.MouseEvent, s: [number, number]): boolean => {
+    if (!cam) return false;
     const raw = paperAt(s);
     if (tool === "select" || tool === "table") {
       const tb = items.find((i) => i.id === hitItem(raw, isTable));
       const c = tb && isTable(tb) ? cellAt(tb, raw) : null;
       if (tb && isTable(tb) && c) {
         editCell(tb, c[0], c[1]);
-        return;
+        return true;
       }
-      if (tool === "table") return;
+      if (tool === "table") return true;
     }
     if (tool === "select" || tool === "text") {
       const it = items.find((i) => i.id === hitItem(raw, isText));
       if (it && isText(it)) {
         stRef.current = { t: "text", at: it.at_mm, id: it.id, text: it.paragraphs.join("\n"), width: it.box_mm?.[0] };
         setSt(stRef.current);
-        return;
+        return true;
       }
       if (tool === "select") {
+        if (hitItem(raw) != null) return true;
         const tb = titleBlock(w, h);
         const inside = (r: Rect) => raw[0] >= r[0] && raw[0] <= r[0] + r[2] && raw[1] >= r[1] && raw[1] <= r[1] + r[3];
         if (inside(tb.project)) setEditField({ key: "project", rect: tb.project, value: page.fields?.project ?? "" });
         else if (inside(tb.title)) setEditField({ key: "name", rect: tb.title, value: page.name });
+        else return false;
       }
-      return;
+      return true;
     }
     feed({ type: "dbl", p: stRef.current.t === "dim" ? stRef.current.at : drawPoint(raw).p, shift: ev.shiftKey });
+    return true;
   };
 
   // ---- keys ---------------------------------------------------------------------------------------------------------

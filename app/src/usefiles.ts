@@ -1,5 +1,6 @@
 // File actions: New, Open, Save, the imports and the exports. Each runs engine commands and
 // says what happened.
+import { pickDimension } from "./dimsel";
 import { isHeavyImport } from "./simplify";
 import { type ExampleData, exampleText } from "./templates";
 import { stopWatching as stopPhotoCraft } from "./photocraft";
@@ -108,6 +109,7 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
     if (!r.ok) return;
     setCurrentFile(null);
     setSel(EMPTY);
+    pickDimension(null); // a picked dimension belonged to the document before
     api.current?.fitSoon();
     await refresh();
     say(`Opened the ${name} example. File › Save As… keeps a copy of your own.`);
@@ -277,6 +279,7 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
       await run({ cmd: "new", figure: figureToday(figure) });
       setCurrentFile(null);
       setSel(EMPTY);
+      pickDimension(null); // a picked dimension belonged to the document before
       say("New model. ⌘Z brings the last one back.");
     },
     open: async () => {
@@ -291,6 +294,7 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
         if (!ok) return;
         setCurrentFile(null);
         setSel(EMPTY);
+        pickDimension(null); // a picked dimension belonged to the document before
         return;
       }
       if (inBrowser) {
@@ -307,6 +311,7 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
           await refresh();
           setCurrentFile(null);
           setSel(EMPTY);
+          pickDimension(null); // a picked dimension belonged to the document before
           return;
         }
         // A LayOut document replaces the model atomically in the engine.
@@ -315,6 +320,7 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
         if (!ok) return;
         setCurrentFile(null);
         setSel(EMPTY);
+        pickDimension(null); // a picked dimension belonged to the document before
         return;
       }
       const path = await pickOpen();
@@ -328,16 +334,20 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
         api.current?.fitSoon();
         await refresh();
         setSel(EMPTY);
+        pickDimension(null); // a picked dimension belonged to the document before
         return;
       }
       // A LayOut document replaces the model atomically in the engine.
       if (!path.toLowerCase().endsWith(".layout")) {
         stopWatching();
         await run({ cmd: "new" });
+        setSel(EMPTY);
+        pickDimension(null); // a picked dimension belonged to the document before
       }
       if (await importPath(path, true)) {
         setCurrentFile(null);
         setSel(EMPTY);
+        pickDimension(null); // a picked dimension belonged to the document before
       }
     },
     save: async (as = false) => {
@@ -459,6 +469,7 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
       if (!ok) return false;
       setCurrentFile(null);
       setSel(EMPTY);
+      pickDimension(null); // a picked dimension belonged to the document before
       return true;
     }
     stopWatching();
@@ -470,6 +481,7 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
     setCurrentFile(path);
     addRecent(path);
     setSel(EMPTY);
+    pickDimension(null); // a picked dimension belonged to the document before
     api.current?.fitSoon();
     await refresh();
     return true;

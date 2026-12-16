@@ -7,7 +7,7 @@
 use crate::model::{Id, Model};
 use anyhow::{bail, Result};
 use glam::DVec3;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 pub struct Cage {
     pub points: Vec<DVec3>,
@@ -24,87 +24,31 @@ fn key(a: usize, b: usize) -> (usize, usize) {
 
 /// One Catmull-Clark step: every face becomes quads (one per corner).
 pub fn step(c: &Cage) -> Cage {
-    let n = c.points.len();
-    // face points
-    let fp: Vec<DVec3> = c.faces.iter().map(|f| f.iter().map(|&i| c.points[i]).sum::<DVec3>() / f.len() as f64).collect();
-    // edges and the faces on them
-    let mut edge_faces: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
-    for (fi, f) in c.faces.iter().enumerate() {
-        for k in 0..f.len() {
-            edge_faces.entry(key(f[k], f[(k + 1) % f.len()])).or_default().push(fi);
-        }
-    }
-    let sharp = |e: &(usize, usize), fs: &Vec<usize>| fs.len() != 2 || c.creases.contains(e);
-    // edge points
-    let mut ep: HashMap<(usize, usize), usize> = HashMap::new();
-    let mut points: Vec<DVec3> = Vec::with_capacity(n + edge_faces.len() + c.faces.len());
-    // new positions for the old points come first (same indexes)
-    let mut sum_f: Vec<DVec3> = vec![DVec3::ZERO; n];
-    let mut cnt_f: Vec<usize> = vec![0; n];
-    for (fi, f) in c.faces.iter().enumerate() {
-        for &i in f {
-            sum_f[i] += fp[fi];
-            cnt_f[i] += 1;
-        }
-    }
-    let mut mid_sum: Vec<DVec3> = vec![DVec3::ZERO; n];
-    let mut valence: Vec<usize> = vec![0; n];
-    let mut sharp_nb: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for (e, fs) in &edge_faces {
-        let mid = (c.points[e.0] + c.points[e.1]) / 2.0;
-        for v in [e.0, e.1] {
-            mid_sum[v] += mid;
-            valence[v] += 1;
-        }
-        if sharp(e, fs) {
-            sharp_nb[e.0].push(e.1);
-            sharp_nb[e.1].push(e.0);
-        }
-    }
-    for i in 0..n {
-        let p = c.points[i];
-        let v = match sharp_nb[i].len() {
-            // a corner (3+ sharp edges) stays put
-            k if k > 2 => p,
-            // on a crease or a border: only the crease neighbors pull
-            2 => (p * 6.0 + c.points[sharp_nb[i][0]] + c.points[sharp_nb[i][1]]) / 8.0,
-            _ if valence[i] == 0 || cnt_f[i] == 0 => p,
-            _ => {
-                let nv = valence[i] as f64;
-                let f = sum_f[i] / cnt_f[i] as f64;
-                let r = mid_sum[i] / nv;
-                (f + r * 2.0 + p * (nv - 3.0)) / nv
-            }
-        };
-        points.push(v);
-    }
-    for (e, fs) in &edge_faces {
-        let mid = (c.points[e.0] + c.points[e.1]) / 2.0;
-        let p = if sharp(e, fs) { mid } else { (c.points[e.0] + c.points[e.1] + fp[fs[0]] + fp[fs[1]]) / 4.0 };
-        ep.insert(*e, points.len());
-        points.push(p);
-    }
-    let base = points.len();
-    points.extend(fp.iter().copied());
-    // new faces: one quad per corner of every old face
-    let mut faces = Vec::with_capacity(c.faces.len() * 4);
-    let mut materials = Vec::with_capacity(c.faces.len() * 4);
-    for (fi, f) in c.faces.iter().enumerate() {
-        let m = f.len();
-        for k in 0..m {
-            let (prev, cur, next) = (f[(k + m - 1) % m], f[k], f[(k + 1) % m]);
-            faces.push(vec![cur, ep[&key(cur, next)], base + fi, ep[&key(prev, cur)]]);
-            materials.push(c.materials[fi].clone());
-        }
-    }
-    // a crease splits in two and stays a crease
-    let mut creases = HashSet::new();
-    for e in &c.creases {
-        if let Some(&mid) = ep.get(&key(e.0, e.1)) {
-            creases.insert(key(e.0, mid));
-            creases.insert(key(mid, e.1));
-        }
-    }
+    use viewmath::smooth::{self, Around, Edge, Mesh, Out, Side, Work};
+    let sizes: Vec<u32> = c.faces.iter().map(|f| f.len() as u32).collect();
+    let corners: Vec<u32> = c.faces.iter().flatten().map(|&i| i as u32).collect();
+    let creased: Vec<u8> = match c.creases.is_empty() {
+        true => vec![0; corners.len()],
+        false => c.faces.iter().flat_map(|f| (0..f.len()).map(|k| c.creases.contains(&key(f[k], f[(k + 1) % f.len()])) as u8)).collect(),
+    };
+    let (n, k) = (c.points.len(), corners.len());
+    let mut points = vec![DVec3::ZERO; n + k + sizes.len()];
+    let mut quads = vec![0; 4 * k];
+    let mut sharp = vec![0; 4 * k];
+    let work = Work {
+        centres: &mut vec![DVec3::ZERO; sizes.len()],
+        around: &mut vec![Around::default(); n],
+        edges: &mut vec![Edge::default(); k],
+        sides: &mut vec![Side::default(); k],
+        order: &mut vec![0; 2 * k],
+        starts: &mut vec![0; n + 1],
+    };
+    let mesh = Mesh { points: &c.points, sizes: Some(&sizes), corners: &corners, creased: &creased };
+    let made = smooth::step(&mesh, work, Out { points: &mut points, corners: &mut quads, creased: &mut sharp });
+    points.truncate(made.expect("a cage's faces have corners, all of them in its points"));
+    let faces: Vec<Vec<usize>> = quads.chunks_exact(4).map(|q| q.iter().map(|&i| i as usize).collect()).collect();
+    let creases = faces.iter().zip(sharp.chunks_exact(4)).flat_map(|(f, s)| (0..4).filter(|&k| s[k] != 0).map(|k| key(f[k], f[(k + 1) % 4]))).collect();
+    let materials = c.faces.iter().zip(&c.materials).flat_map(|(f, m)| std::iter::repeat_n(m.clone(), f.len())).collect();
     Cage { points, faces, materials, creases }
 }
 
@@ -142,10 +86,10 @@ pub fn fill(m: &mut Model, mut cage: Cage, levels: usize, g: Id) -> Result<()> {
     for (f, mat) in cage.faces.iter().zip(&cage.materials) {
         let p: Vec<DVec3> = f.iter().map(|&i| cage.points[i]).collect();
         // two triangles per quad (always flat), split along the shorter diagonal
-        if p.len() == 4 {
-            let (a, b) = if p[0].distance(p[2]) <= p[1].distance(p[3]) { ([p[0], p[1], p[2]], [p[0], p[2], p[3]]) } else { ([p[0], p[1], p[3]], [p[1], p[2], p[3]]) };
-            mesh.face(&a, &[], mat.clone());
-            mesh.face(&b, &[], mat.clone());
+        if let Ok(quad) = <&[DVec3; 4]>::try_from(&p[..]) {
+            for half in viewmath::smooth::halves(quad) {
+                mesh.face(&half.map(|i| quad[i]), &[], mat.clone());
+            }
         } else {
             let c = p.iter().copied().sum::<DVec3>() / p.len() as f64;
             for k in 0..p.len() {
@@ -234,6 +178,16 @@ impl Editable {
                 None
             })
             .collect()
+    }
+
+    /// The cage as the window takes it: with each point's mirror partner when it is symmetric, to move the two together
+    /// while one is dragged.
+    pub fn for_window(&self) -> serde_json::Value {
+        let mut v = serde_json::to_value(self).unwrap_or_default();
+        if self.symmetry.is_some() {
+            v["mirror"] = serde_json::json!(self.mirrors());
+        }
+        v
     }
 
     /// Is the cage symmetric across a plane through its middle? Finds the axis.

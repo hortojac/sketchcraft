@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { openingSpot } from "../src/viewport/openingspot";
+import { openingSpot } from "../src/viewmath";
 
 // the front of a 6 m wall along x, 2.7 m tall, facing -y
 const face: [number, number, number][] = [[0, -0.1, 0], [6, -0.1, 0], [6, -0.1, 2.7], [0, -0.1, 2.7]];

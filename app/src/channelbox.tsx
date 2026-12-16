@@ -18,7 +18,7 @@ import { useLocale } from "./locale";
 import type { Sel } from "./selection";
 import type { ViewportApi } from "./Viewport";
 import { formatLength, parseLength } from "./units";
-import { keyAt, rest, snap, toFrame, type ChannelId } from "./anim";
+import { keyAt, rest, snap, toFrame, type ObjectChannel } from "./anim";
 import { setAnim, useAnim } from "./animstore";
 import { poseValues, splitTransform, turnBetween, type V3 } from "./animkey";
 import { breakChannel, deleteKeysAt, setKeys } from "./animops";
@@ -140,21 +140,21 @@ export function ChannelBox({ scene, sel, run, api, animate, onToast, onGraph, on
   const own = !animate && objs.length === 1 && objs[0].kind === "instance" ? splitTransform(scene.instances.find((i) => i.id === objs[0].id)!.transform) : null;
 
   // ---- what each channel field shows
-  const chIndex = (c: ChannelId) => ({ px: 0, py: 1, pz: 2, rx: 0, ry: 1, rz: 2, sx: 0, sy: 1, sz: 2, vis: 0 })[c];
-  const value = (c: ChannelId): number | null => {
+  const chIndex = (c: ObjectChannel) => ({ px: 0, py: 1, pz: 2, rx: 0, ry: 1, rz: 2, sx: 0, sy: 1, sz: 2, vis: 0 })[c];
+  const value = (c: ObjectChannel): number | null => {
     if (animate) return common(objs.map((o) => poses[o.id]?.[c] ?? rest(c)));
     const k = chIndex(c);
     if (c[0] === "p") return common(pivots.map((p) => p[k]));
     if (own) return c[0] === "r" ? own.rotation[k] : c[0] === "s" ? own.scale[k] : null;
     return c[0] === "r" ? 0 : c[0] === "s" ? 1 : null;
   };
-  const stateOf = (c: ChannelId): "key" | "tween" | "none" => {
+  const stateOf = (c: ObjectChannel): "key" | "tween" | "none" => {
     if (!animate) return "none";
     const tracks = objs.map((o) => scene.anim?.tracks[String(o.id)]).filter(Boolean);
     if (tracks.some((tr) => keyAt(tr, c, frameT))) return "key";
     return tracks.some((tr) => (tr!.channels[c]?.length ?? 0) > 0) ? "tween" : "none";
   };
-  const keyList = (c: ChannelId[]) => {
+  const keyList = (c: ObjectChannel[]) => {
     const all = new Set<number>();
     for (const o of objs) for (const ch of c) for (const k of scene.anim?.tracks[String(o.id)]?.channels[ch] ?? []) all.add(toFrame(k.t, fps));
     return [...all].sort((x, y) => x - y);
@@ -167,7 +167,7 @@ export function ChannelBox({ scene, sel, run, api, animate, onToast, onGraph, on
     for (const c of cmds) await exec(c);
     await run(b.ok && typeof b.batch === "number" ? { cmd: "end_batch", id: b.batch } : { cmd: "end_batch" });
   };
-  const commit = async (c: ChannelId, v: number) => {
+  const commit = async (c: ObjectChannel, v: number) => {
     if (!ids.length) return;
     if (animate) {
       const r = await run({ cmd: "anim_key", ids, time: frameT, values: { [c]: v } });
@@ -202,7 +202,7 @@ export function ChannelBox({ scene, sel, run, api, animate, onToast, onGraph, on
   };
 
   // ---- the right-click menu of a field
-  const [menu, setMenu] = useState<{ x: number; y: number; c: ChannelId } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; c: ObjectChannel } | null>(null);
   useEffect(() => {
     if (!menu) return;
     const close = () => setMenu(null);
@@ -211,7 +211,7 @@ export function ChannelBox({ scene, sel, run, api, animate, onToast, onGraph, on
     window.addEventListener("keydown", key);
     return () => (window.removeEventListener("pointerdown", close), window.removeEventListener("keydown", key));
   }, [menu]);
-  const onMenu = (c: ChannelId) => (e: React.MouseEvent) => {
+  const onMenu = (c: ObjectChannel) => (e: React.MouseEvent) => {
     if (!animate || !ids.length) return;
     e.preventDefault();
     setMenu({ x: e.clientX, y: e.clientY, c });
@@ -234,7 +234,7 @@ export function ChannelBox({ scene, sel, run, api, animate, onToast, onGraph, on
   // ---- the key picked, for the inspector below the fields
   const picked = a.picked && ids.includes(Number(a.picked.id)) && a.picked.ch ? a.picked : null;
   const pickedKey = picked ? keyAt(scene.anim?.tracks[picked.id], picked.ch!, picked.t) : undefined;
-  const pick = (c: ChannelId) => {
+  const pick = (c: ObjectChannel) => {
     if (!animate || ids.length !== 1) return;
     const k = keyAt(scene.anim?.tracks[String(ids[0])], c, frameT);
     if (k) setAnim({ picked: { id: String(ids[0]), ch: c, t: k.t } });
@@ -283,13 +283,13 @@ export function ChannelBox({ scene, sel, run, api, animate, onToast, onGraph, on
   const hiddenNone = objs.every((o) => !o.hidden);
   const visNow = animate ? value("vis") : hiddenAll ? 0 : hiddenNone ? 1 : null;
 
-  const section = (title: string, c: ChannelId[]) => (
+  const section = (title: string, c: ObjectChannel[]) => (
     <div className="cb-sec">
       {title}
       {animate && keyList(c).length > 0 && <small>{t("cb.keysAt")} {keyList(c).slice(0, 8).join(" · ")}{keyList(c).length > 8 ? " …" : ""}</small>}
     </div>
   );
-  const field = (label: string, c: ChannelId, show: (v: number) => string, parse: (s: string) => number, unit?: string, tip?: string) => (
+  const field = (label: string, c: ObjectChannel, show: (v: number) => string, parse: (s: string) => number, unit?: string, tip?: string) => (
     <Num key={c} label={label} testid={`cb-${c}`} value={value(c)} show={show} parse={parse} unit={unit} tip={tip} state={stateOf(c)} commit={(v) => void commit(c, v)} onMenu={onMenu(c)} onFocus={() => pick(c)} />
   );
   const tipFor = (kind: "p" | "r" | "s") => (animate ? t(kind === "p" ? "cb.tip.animMove" : kind === "r" ? "cb.tip.animTurn" : "cb.tip.animScale") : kind === "p" ? t("cb.tip.pivot") : own ? t(kind === "r" ? "cb.tip.ownTurn" : "cb.tip.ownScale") : t(kind === "r" ? "cb.tip.turn" : "cb.tip.scale"));

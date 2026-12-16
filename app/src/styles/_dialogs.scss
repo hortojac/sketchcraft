@@ -216,6 +216,71 @@
     }
   }
 
+  .mp-panel {
+    max-height: calc(100% - 28px);
+    overflow-y: auto;
+
+    .mp-known {
+      margin-top: 12px;
+    }
+
+    .mp-blue {
+      margin: 0 0 10px;
+    }
+
+    .mp-note,
+    .mp-wrong {
+      margin: 8px 0 0;
+      font-size: $font-s;
+    }
+
+    .mp-wrong {
+      color: #d1333a;
+    }
+  }
+
+  .mp-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 6px;
+
+    input {
+      width: 84px;
+      min-width: 0;
+
+      &[aria-invalid="true"] {
+        border-color: #d1333a;
+      }
+    }
+
+    b {
+      width: 14px;
+    }
+
+    output {
+      width: 76px;
+      font-weight: 600;
+    }
+
+    select {
+      flex: 1;
+      min-width: 0;
+    }
+  }
+
+  .mp-add {
+    margin-top: 2px;
+  }
+
+  .mp-size {
+    font-size: 13px;
+    font-weight: 700;
+    stroke-width: 4px;
+    paint-order: stroke;
+    pointer-events: none;
+  }
+
   .mp-key {
     display: inline-block;
     @include size(10px);
@@ -392,6 +457,159 @@
 
     .ghost {
       margin-left: auto;
+    }
+  }
+}
+
+// Cut plan: the parts list and the stock form
+.cut-plan {
+  .cut-fields,
+  .cut-band-pick {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 8px 10px;
+    margin-bottom: 8px;
+  }
+  // the label above its box
+  .cut-fields .field,
+  .cut-band-pick .field {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 3px;
+    margin: 0;
+    input,
+    select {
+      width: 100%;
+      box-sizing: border-box;
+    }
+  }
+  .cut-fields .field {
+    flex: 1 1 120px;
+    min-width: 96px;
+    &.wide {
+      flex: 1 1 280px;
+    }
+  }
+  .cut-band-pick {
+    .field {
+      flex: 0 1 190px;
+    }
+    p {
+      flex: 1 1 240px;
+      margin: 0;
+    }
+  }
+  .cut-check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 32px;
+  }
+  fieldset {
+    margin: 0 0 10px;
+    padding: 8px 10px 2px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+  legend {
+    padding: 0 4px;
+    font-weight: 600;
+  }
+  .cut-bad {
+    color: var(--bad, #e5383b);
+  }
+  .cut-lines {
+    width: 100%;
+    margin-bottom: 14px;
+    border-collapse: collapse;
+    table-layout: fixed;
+    // the sections' columns line up: Qty, Part, Size, Cut to, Edge banding, Grain, Cut
+    th:nth-child(1) {
+      width: 44px;
+    }
+    th:nth-child(3),
+    th:nth-child(4) {
+      width: 22%;
+    }
+    th:nth-child(5) {
+      width: 104px;
+    }
+    th:nth-child(6) {
+      width: 136px;
+    }
+    th:nth-child(7) {
+      width: 64px;
+    }
+    td select {
+      width: 100%;
+    }
+    caption {
+      padding: 4px 0;
+      text-align: left;
+    }
+    th {
+      font-weight: 500;
+      text-align: left;
+      opacity: 0.7;
+    }
+    th,
+    td {
+      padding: 4px 8px 4px 0;
+      border-bottom: 1px solid var(--line);
+      vertical-align: middle;
+    }
+    td:nth-child(2) {
+      overflow-wrap: anywhere;
+    }
+    .skipped td:not(:last-child) {
+      opacity: 0.45;
+    }
+  }
+  // a part seen from above: each side is a button
+  .cut-edges {
+    position: relative;
+    display: inline-block;
+    width: 56px;
+    height: 30px;
+    background: #ecdec4;
+  }
+  .cut-edge {
+    position: absolute;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: rgb(0 0 0 / 18%);
+    cursor: pointer;
+    &.top,
+    &.bottom {
+      left: 9px;
+      right: 9px;
+      height: 8px;
+    }
+    &.left,
+    &.right {
+      top: 0;
+      bottom: 0;
+      width: 8px;
+    }
+    &.top {
+      top: 0;
+    }
+    &.bottom {
+      bottom: 0;
+    }
+    &.left {
+      left: 0;
+    }
+    &.right {
+      right: 0;
+    }
+    &:hover {
+      background: rgb(190 60 40 / 45%);
+    }
+    &.on {
+      background: #be3c28;
     }
   }
 }

@@ -21,6 +21,7 @@
 @use "themes";
 @use "outliner";
 @use "photo-model";
+@use "photo-scan";
 @use "learn";
 @use "tools";
 @use "update-card";
@@ -53,5 +54,6 @@
 @use "tray";
 @use "channelbox";
 @use "scratchpad";
+@use "arrange";
 @use "animate";
 @use "phone";

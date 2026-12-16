@@ -11,11 +11,12 @@ import { useLocale } from "./locale";
 import type { Run } from "./panelkit";
 import { isEmpty, type Sel } from "./selection";
 import {
-  about, cornerKey, coverage, edgeIdsFor, fitView, flip, fromScreen, hitEdge, hitIsland, hitVertex, indexOf, islandCorners, islandFaces, islandPaths, islandsSelected, isFlat, livePins, loopEdges, marquee, marqueeIslands, nudge, outside,
+  cornerKey, coverage, edgeIdsFor, fitView, flip, fromScreen, hitEdge, hitIsland, hitVertex, indexOf, islandCorners, islandFaces, islandPaths, islandsSelected, livePins, loopEdges, marquee, marqueeIslands, nudge, outside,
   panBy, parseKey, pictureMaterial, pinList, pivotOf, selectedEdges, setCommand, toScreen, translation, transformed, wholeIslandsCommand, zoomAt,
-  type Aff, type UvInfo, type V2, type View,
+  type UvInfo, type V2, type View,
 } from "./uveditor";
 import { clampUvRadius, decodePixels, extendUvStroke, Painter, sampleRgba, type Pixels, stepUvRadius, stroke2DCommand, type TPaintSettings } from "./texturepaint";
+import { mapIsFlat, turnMap, type Aff } from "./viewmath";
 
 /** A thing drawn under the wireframe, in UV space (the picture, a checker, later a paint layer). */
 export interface UvLayer {
@@ -250,7 +251,7 @@ export function UvPanel({ scene, sel, setSel, run, color, setColor, tpaint, setT
 
   /** Apply a transform to the chosen corners (an island moves with one `uv_transform`) and keep it. */
   const commit = async (m: Aff, from: UvInfo = info) => {
-    if (isFlat(m) || !chosen.size) return;
+    if (mapIsFlat(m) || !chosen.size) return;
     const whole = wholeIslandsCommand(from, chosen, m, set);
     const cmd = whole ?? setCommand(from, transformed(from, chosen, m), set);
     setPreview(null);
@@ -311,7 +312,7 @@ export function UvPanel({ scene, sel, setSel, run, color, setColor, tpaint, setT
     const remove = addUvLayer(layer);
     const st = { painter, canvas, pts: [] as [number, number][], material: material!, erase: e.altKey, remove };
     strokeRef.current = st;
-    for (const p of extendUvStroke(st.pts, uv, tpaint.uvRadius)) painter.dab2D(p, tpaint.uvRadius);
+    painter.dab2D(extendUvStroke(st.pts, uv, tpaint.uvRadius), tpaint.uvRadius);
     flushPaint(st);
     drag.current = { kind: "paint", from: s, px: s, moved: false, view0: view, add: false };
   };
@@ -378,7 +379,7 @@ export function UvPanel({ scene, sel, setSel, run, color, setColor, tpaint, setT
     if (d.kind === "paint") {
       const st = strokeRef.current;
       if (!st) return;
-      for (const p of extendUvStroke(st.pts, fromScreen(view, s), tpaint.uvRadius)) st.painter.dab2D(p, tpaint.uvRadius);
+      st.painter.dab2D(extendUvStroke(st.pts, fromScreen(view, s), tpaint.uvRadius), tpaint.uvRadius);
       flushPaint(st);
       return;
     }
@@ -430,9 +431,9 @@ export function UvPanel({ scene, sel, setSel, run, color, setColor, tpaint, setT
     const q = fromScreen(view, s);
     if (m.kind === "grab") return translation(q[0] - m.from[0], q[1] - m.from[1]);
     const [a, b] = [Math.atan2(m.from[1] - m.pivot[1], m.from[0] - m.pivot[0]), Math.atan2(q[1] - m.pivot[1], q[0] - m.pivot[0])];
-    if (m.kind === "rotate") return about(m.pivot, ((b - a) * 180) / Math.PI);
+    if (m.kind === "rotate") return turnMap(m.pivot, ((b - a) * 180) / Math.PI);
     const [d0, d1] = [Math.hypot(m.from[0] - m.pivot[0], m.from[1] - m.pivot[1]), Math.hypot(q[0] - m.pivot[0], q[1] - m.pivot[1])];
-    return about(m.pivot, 0, d0 > 1e-9 ? d1 / d0 : 1);
+    return turnMap(m.pivot, 0, d0 > 1e-9 ? d1 / d0 : 1);
   };
   const modalMove = (s: V2) => {
     if (modal) setPreview(transformed(info, chosen, modalMatrix(modal, s)));
@@ -648,7 +649,7 @@ export function UvPanel({ scene, sel, setSel, run, color, setColor, tpaint, setT
           <button className="btn small ghost" onClick={() => startModal("scale")} title={t("uv.scale.tip")} data-testid="uv-scale">
             {t("uv.scale")}
           </button>
-          <button className="btn small ghost" onClick={() => apply((p) => about(p, 90))} title={t("uv.turn90.tip")} data-testid="uv-turn90">
+          <button className="btn small ghost" onClick={() => apply((p) => turnMap(p, 90))} title={t("uv.turn90.tip")} data-testid="uv-turn90">
             {t("uv.turn90")}
           </button>
           <button className="btn small ghost" onClick={() => apply((p) => flip(p, "h"))} title={t("uv.flipH.tip")} data-testid="uv-flip-h">

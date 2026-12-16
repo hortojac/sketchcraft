@@ -2,7 +2,7 @@
 // Each one is a few engine commands; the engine holds the keys (core/src/anim.rs) and works out every pose.
 
 import { exec, type Reply } from "./engine";
-import { CHANNELS, keyAt, snap, type AnimData, type AnimKey, type ChannelId, type Interp } from "./anim";
+import { ALL_CHANNELS, CAMERA, keyAt, snap, type AnimData, type AnimKey, type ChannelId, type Interp } from "./anim";
 
 type Run = (cmd: Record<string, unknown>) => Promise<Reply>;
 
@@ -13,6 +13,11 @@ export const KIND_CHANNELS: Record<KeyKind, ChannelId[] | null> = { all: null, t
 /** Key these objects at `time` (seconds) on the channels given: every channel as the animation holds it there. */
 export async function setKeys(run: Run, ids: number[], time: number, fps: number, channels?: ChannelId[] | null): Promise<Reply> {
   return run({ cmd: "anim_key", ids, time: snap(time, fps), ...(channels?.length ? { channels } : {}) });
+}
+
+/** Key the camera at `time` (seconds) where the view is now. */
+export async function keyCamera(run: Run, view: { eye: number[]; target: number[]; fov: number }, time: number, fps: number): Promise<Reply> {
+  return run({ cmd: "anim_key", ids: [CAMERA], time: snap(time, fps), eye: view.eye, target: view.target, fov: view.fov });
 }
 
 /** Delete the keys these objects have at `time` (all channels, or the ones given). */
@@ -37,7 +42,7 @@ export function copyKeys(anim: AnimData | null | undefined, ids: number[], time:
   for (const id of ids) {
     const tr = anim?.tracks[String(id)];
     const keys: Partial<Record<ChannelId, AnimKey>> = {};
-    for (const c of CHANNELS) {
+    for (const c of ALL_CHANNELS) {
       const k = keyAt(tr, c, time);
       if (k) (keys[c] = k, n++);
     }
@@ -70,7 +75,7 @@ export async function setTangent(anim: AnimData | null | undefined, ids: number[
   let n = 0;
   for (const id of ids) {
     const tr = anim?.tracks[String(id)];
-    for (const c of channels ?? CHANNELS) {
+    for (const c of channels ?? ALL_CHANNELS) {
       if (c === "vis") continue;
       const k = keyAt(tr, c, time);
       if (!k) continue;
@@ -86,7 +91,7 @@ export async function setTangent(anim: AnimData | null | undefined, ids: number[
 export async function moveKey(anim: AnimData | null | undefined, id: number, ch: ChannelId | null, from: number, to: number): Promise<void> {
   const track = anim?.tracks[String(id)];
   if (!track || Math.abs(from - to) < 1e-3 || to < 0) return;
-  const chans = ch ? [ch] : CHANNELS.filter((c) => keyAt(track, c, from));
+  const chans = ch ? [ch] : ALL_CHANNELS.filter((c) => keyAt(track, c, from));
   const b = await exec({ cmd: "begin_batch" });
   for (const c of chans) {
     const k = keyAt(track, c, from);

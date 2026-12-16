@@ -1,18 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { axisAngleToMat, eulerToMat, frameTicks, matToEuler, turnBetween } from "../src/animkey";
+import { frameTicks, keyedAfter, splitTransform, turnBetween, type Edit } from "../src/animkey";
 
 describe("the animation rotation maths", () => {
-  it("turns Euler degrees into a matrix and back (R = Rz·Ry·Rx)", () => {
-    for (const e of [[0, 0, 0], [30, 0, 0], [10, 20, 30], [-45, 60, 15]] as const) {
-      const back = matToEuler(eulerToMat([...e] as [number, number, number]));
-      for (let i = 0; i < 3; i++) expect(back[i]).toBeCloseTo(e[i], 6);
-    }
+  it("takes a component's transform apart: place, turn and size", () => {
+    // turned 90 degrees about Z, twice as long along its own X
+    const t = splitTransform([0, 2, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 5, 6, 7, 1]);
+    expect(t.position).toEqual([5, 6, 7]);
+    expect(t.scale).toEqual([2, 1, 1]);
+    [0, 0, 90].forEach((v, i) => expect(t.rotation[i]).toBeCloseTo(v, 9));
   });
-  it("an axis and angle about Z is the Z rotation", () => {
-    const m = axisAngleToMat([0, 0, 1], 90);
-    const e = matToEuler(m);
-    expect(e[2]).toBeCloseTo(90, 6);
-    expect(e[0]).toBeCloseTo(0, 6);
+  it("keys an animated object where an edit on top of its pose puts it", () => {
+    const at = (e: Edit) => keyedAfter({ position: [1, 0, 0], rotation: [0, 0, 20], scale: [1, 1, 1], pivot: [2, 0, 0] }, e);
+    expect(at({ cmd: "move", by: [0, 1, 2] })).toMatchObject({ px: 1, py: 1, pz: 2, rz: expect.closeTo(20, 9) });
+    // the pivot is at 3, 0: a quarter turn about the origin takes it to 0, 3
+    expect(at({ cmd: "rotate", center: [0, 0, 0], axis: [0, 0, 2], angle: 90 })).toMatchObject({ px: expect.closeTo(-2, 9), py: expect.closeTo(3, 9), rz: expect.closeTo(110, 9) });
+    expect(at({ cmd: "scale", center: [0, 0, 0], factor: [2, 1, 3] })).toMatchObject({ px: 4, py: 0, sx: 2, sy: 1, sz: 3 });
   });
   it("the turn between two orientations is the one that was applied", () => {
     const t = turnBetween([0, 0, 20], [0, 0, 50]);

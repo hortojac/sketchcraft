@@ -156,3 +156,18 @@ fn a_face_naming_a_missing_corner_is_deleted_without_a_panic() {
     let r = e.exec_json(&json!({"cmd": "delete", "ids": [line]}).to_string());
     assert!(r.get("ok").is_some(), "a reply, not a panic: {r}");
 }
+
+/// Two halves the same size: the older face is the one kept, whatever the rounding says, so a script replaying its
+/// edits can tell which id is left.
+#[test]
+fn of_two_faces_the_same_size_the_older_is_kept() {
+    for x in [0.1, 0.3, 0.7, 1.1, 2.3] {
+        let mut e = Engine::new();
+        ok(&mut e, json!({"cmd": "rect", "from": [0, 0, 0], "to": [2.0 * x, 0.7, 0]}));
+        ok(&mut e, json!({"cmd": "line", "points": [[x, 0, 0], [x, 0.7, 0]]}));
+        let oldest = *faces_at_z(&e, 0.0).iter().min().unwrap();
+        let id = edge_at(&e, [x, 0.0, 0.0], [x, 0.7, 0.0]);
+        ok(&mut e, json!({"cmd": "delete", "ids": [id]}));
+        assert_eq!(faces_at_z(&e, 0.0), vec![oldest]);
+    }
+}

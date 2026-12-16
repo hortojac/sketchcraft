@@ -1,0 +1,10 @@
+{
+  "name": "My plugin",
+  "version": "1.0.0",
+  "requires": "0.3.19",
+  "author": "Your name",
+  "description": "Puts a row of posts where you want a fence.",
+  "commands": [
+    { "id": "posts", "label": "Row of posts…", "hint": "Posts in a row, from a count and a spacing" }
+  ]
+}

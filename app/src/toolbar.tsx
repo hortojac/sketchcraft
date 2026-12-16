@@ -24,6 +24,10 @@ export interface ExtraButton {
   run: () => void;
 }
 let EXTRA = new Map<string, ExtraButton>();
+/** every plugin button there is, whichever bar it is on (set by App before the bars are drawn) */
+export const setExtraButtons = (all: ExtraButton[]) => void (EXTRA = new Map(all.map((b) => [b.id, b])));
+/** a plugin button runs its command; anything else picks the tool */
+const pickWith = (chooseTool: (id: string) => void) => (id: string) => (EXTRA.has(id) ? EXTRA.get(id)!.run() : chooseTool(id));
 
 const toolInfo = (id: string, language: Language) => (EXTRA.has(id) ? { name: translate(language, "toolbar.plugin").replace("{name}", () => String(EXTRA.get(id)!.name)), key: keyText(id) } : { ...TOOL_INFO[id as ToolId], name: translate(language, `tool.${id}`, TOOL_INFO[id as ToolId]?.name), key: keyText(`tool:${id}`) });
 /** The tool's icon: the worn skin's own image if it has one, else the built-in. */
@@ -34,6 +38,32 @@ const icon = (id: string, style: ToolIconStyle) => {
   if (img) return <img className="skin-icon" src={img} alt="" draggable={false} />;
   return (style === "workshop" ? verticalToolIcon(id) : undefined) ?? Icons[id as keyof typeof Icons]?.();
 };
+
+/** The buttons of some tool sets, in a grid `cols` wide (0: one long row that wraps), for the sets that were moved off the bar (#627). */
+export function ToolButtons({ groups, tool, choose: chooseTool, iconStyle, cols, chip }: { groups: string[][]; tool: string; choose: (id: string) => void; iconStyle: ToolIconStyle; cols: number; chip?: ReactNode }) {
+  const { language } = useLocale();
+  useKeymap();
+  const choose = pickWith(chooseTool);
+  return (
+    <div className={`tool-buttons${cols ? " grid" : ""}`} style={cols ? ({ "--tool-cols": cols } as React.CSSProperties) : undefined}>
+      {groups.map((g, i) => (
+        <div key={i} className="tool-group">
+          {g.map((id) => {
+            const inf = toolInfo(id, language);
+            return (
+              <Fragment key={id}>
+                <button className={`tool ${tool === id ? "on" : ""}`} onClick={() => choose(id)} title={inf.key ? `${inf.name} (${inf.key})` : inf.name} aria-label={inf.name}>
+                  {icon(id, iconStyle)}
+                </button>
+                {id === "paint" && chip}
+              </Fragment>
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export function Toolbar({
   groups: toolGroups,
@@ -47,6 +77,7 @@ export function Toolbar({
   oneColumn = false,
   reserve = 0,
   grow = "down",
+  grip,
 }: {
   groups: string[][];
   tool: string;
@@ -65,14 +96,14 @@ export function Toolbar({
   reserve?: number;
   /** along the top or bottom: which way extra rows of tools go when the bar is made taller (#338) */
   grow?: "up" | "down";
+  /** the handle that moves a set of tools, or the whole bar (the first) off it (#627) */
+  grip?: (group: string[], first: boolean) => ReactNode;
 }) {
   const { language, t } = useLocale();
   const info = (id: string) => toolInfo(id, language);
   useKeymap();
-  EXTRA = new Map(extra.map((b) => [b.id, b]));
   const groups = useMemo(() => (extra.length ? [...toolGroups, extra.map((b) => b.id)] : toolGroups), [toolGroups, extra]);
-  // a plugin button runs its command; anything else picks the tool
-  const choose = (id: string) => (EXTRA.has(id) ? EXTRA.get(id)!.run() : chooseTool(id));
+  const choose = pickWith(chooseTool);
   const nav = useRef<HTMLElement>(null);
   const [room, setRoom] = useState(Infinity);
   const [tall, setTall] = useState(Infinity);
@@ -289,6 +320,8 @@ export function Toolbar({
   const activeHidden = hidden.includes(tool);
   const groupEl = (g: string[], i: number) => (
         <div key={i} className="tool-group">
+          {/* the whole set goes, also the tools of it that are under "more" */}
+          {grip?.(groups.find((w) => w.includes(g[0])) ?? g, g[0] === groups[0]?.[0])}
           {g.map((id) => {
             const inf = info(id);
             return (

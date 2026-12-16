@@ -232,7 +232,17 @@ const wallFaces = (st) => st.faces.filter((f) => f.normal && Math.abs(f.normal[2
 const before2 = await roomArea('Room 2');
 const wallsBefore = wallFaces(await scene());
 await drag([[7, 1, 0], [8.5, 1.5, 0], [10, 2, 0]], { release: false });
-let liveText = (await p.locator('.label.live span').allInnerTexts()).join(' | ');
+/** The live label once it shows `re`: it follows the last move a frame or two later (up to 2 s). */
+const liveLabel = async (re) => {
+  let t = '';
+  for (let i = 0; i < 20; i++) {
+    t = (await p.locator('.label.live span').allInnerTexts()).join(' | ');
+    if (re.test(t)) break;
+    await wait(100);
+  }
+  return t;
+};
+let liveText = await liveLabel(/Combine with Room 2 · 12\.2 m²/);
 check(/Combine with Room 2 · 12\.2 m²/.test(liveText), `while dragging over a room the label says what will happen, with the result's area (${liveText})`);
 check(/Alt/.test(await coach()), `and the step hint explains the Alt modifier (${(await coach()).replace(/\s+/g, ' ').slice(0, 130)})`);
 await p.mouse.up();
@@ -251,7 +261,7 @@ check(shape(s) === two, 'one Undo takes the combine back completely');
 // ---- hold Alt (Option) and it subtracts: a notch out of the room --------------------------------------------------------
 await p.keyboard.down('Alt');
 await drag([[7, 1, 0], [8.5, 1.5, 0], [10, 2, 0]], { release: false });
-liveText = (await p.locator('.label.live span').allInnerTexts()).join(' | ');
+liveText = await liveLabel(/Subtract from Room 2 · 9\.4 m²/);
 check(/Subtract from Room 2 · 9\.4 m²/.test(liveText), `with Alt held the label says Subtract, with the result's area (${liveText})`);
 await p.mouse.up();
 await wait(450);

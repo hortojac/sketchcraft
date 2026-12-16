@@ -25,3 +25,15 @@ app/src/**/*mobile*              # phone layout code
 app/src/learn.tsx                # lessons: depend on the person's progress
 app/src/contributors*            # About box credits
 core/src/mcp.rs::*               # the MCP server runs under an AI agent, not under the test runs
+
+# Rust the tests on one computer can't reach (the 2026-12-15 pass)
+core/src/clock.rs                # the browser build's clock (/try)
+core/src/par.rs::web::*          # the browser build has no threads
+core/src/par.rs::native::*       # its second copy, also for the browser build
+core/src/plugnet.rs              # downloads: the tests don't use the network
+core/src/geo.rs                  # map tiles, the same
+core/src/blender.rs::reg*        # the Windows registry
+core/src/denoise/mod.rs::*avx2   # Intel only
+core/src/http.rs                 # the bridge as a program of its own (the browser suites run it)
+core/src/**::*Debug*             # {:?} for a failing test
+core/src/**::*is_empty           # goes with len

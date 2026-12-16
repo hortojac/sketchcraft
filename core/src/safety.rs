@@ -163,9 +163,9 @@ pub fn sweep_stale(base: &Path, prefixes: &[&str], older_than: std::time::Durati
     gone
 }
 
-/// At startup: the video and Blender folders a run that never finished left in the temp folder, a day old or more.
+/// At startup: the video, Blender and photo scan folders a run that never finished left in the temp folder, a day old or more.
 pub fn sweep_render_leftovers() -> usize {
-    sweep_stale(&std::env::temp_dir(), &["sketchcraft-video", "sketchcraft-blender"], std::time::Duration::from_secs(24 * 3600))
+    sweep_stale(&std::env::temp_dir(), &["sketchcraft-video", "sketchcraft-blender", "sketchcraft-scan"], std::time::Duration::from_secs(24 * 3600))
 }
 
 /// What a file looked like when it was last read or written: its modification time, size and (where the system

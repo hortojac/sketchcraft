@@ -43,7 +43,8 @@ Not sure where to start? Open **Library › Examples › Townhouse** and look ar
 **Furniture and woodworking.** Draw a bookcase or a cabinet and SketchCraft
 tells you what to cut and what to buy: a cut list with real lumber names
 (2×4, 1×6) and board feet, then **Tools › Cut plan…** lays the parts onto
-sheets and boards with cutting diagrams, prices and printable labels. Lay every
+sheets and boards with edge banding, leftovers, cutting diagrams, prices and
+printable labels. Lay every
 part out flat with one click, add dados, rabbets and tenons, and export a CNC
 file for every part.
 

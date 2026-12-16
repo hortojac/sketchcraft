@@ -34,6 +34,18 @@ export interface Row {
   hasKids: boolean;
 }
 
+/** Whether two lists of rows show the same thing. */
+export function sameRows(a: Row[], b: Row[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((x, i) => {
+      const y = b[i];
+      const [n, m] = [x.node, y.node];
+      return x.depth === y.depth && x.parentHidden === y.parentHidden && x.hasKids === y.hasKids && n.id === m.id && n.kind === m.kind && n.name === m.name && n.hidden === m.hidden && n.locked === m.locked && n.tag === m.tag && n.faces === m.faces;
+    })
+  );
+}
+
 const byKindThenName = (a: TreeNode, b: TreeNode) => (a.kind === b.kind ? a.name.localeCompare(b.name, undefined, { numeric: true }) : a.kind === "groups" ? -1 : 1);
 
 /** Groups and placements as a tree, by their parent links: groups first, then by name. Nodes whose parents come round to

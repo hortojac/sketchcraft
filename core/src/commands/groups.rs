@@ -29,7 +29,7 @@ impl Engine {
                 let n = name.unwrap_or_else(|| format!("Group {}", m.groups.len() + 1));
                 json!({"group": m.group(&ids, n)?})
             }
-            Command::Faces { group, facing, outlines } => {
+            Command::Faces { group, facing, outlines, edges } => {
                 let dir = facing.map(|f| v3(f).normalize_or_zero());
                 let list: Vec<Value> = m
                     .faces
@@ -51,14 +51,41 @@ impl Engine {
                             "material": f.material,
                             "tag": m.group_tag(f.group),
                         });
+                        if f.hidden {
+                            o["hidden"] = json!(true);
+                        }
                         if outlines {
+                            let r = |v: DVec3| if edges { v.to_array() } else { r(v) };
                             o["outer"] = json!(m.pts(&f.outer).into_iter().map(r).collect::<Vec<_>>());
                             o["inner"] = json!(f.holes.iter().map(|h| m.pts(h).into_iter().map(r).collect::<Vec<_>>()).collect::<Vec<_>>());
+                            if edges {
+                                o["normal"] = json!(m.normal(id).to_array());
+                                o["corners"] = json!(f.loops().collect::<Vec<_>>());
+                            }
                         }
                         o
                     })
                     .collect();
-                json!({"faces": list})
+                let mut out = json!({"faces": list});
+                if edges {
+                    let at = |id: Id| m.vertices.get(&id).map_or([0.0; 3], |v| v.p.to_array());
+                    let list: Vec<Value> = m
+                        .edges
+                        .iter()
+                        .filter(|(_, e)| group.is_none() || e.group == group)
+                        .map(|(&id, e)| {
+                            let mut o = json!({"id": id, "a": e.a, "b": e.b, "from": at(e.a), "to": at(e.b), "group": e.group});
+                            for (k, on) in [("soft", e.soft), ("hidden", e.hidden)] {
+                                if on {
+                                    o[k] = json!(true);
+                                }
+                            }
+                            o
+                        })
+                        .collect();
+                    out["edges"] = json!(list);
+                }
+                out
             }
             Command::Triangles { ids } => {
                 if ids.len() > MAX_TRIANGLE_IDS {

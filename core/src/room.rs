@@ -285,11 +285,7 @@ impl Model {
 
     /// Work out where a room dragged from `a` to `b` (wall centre lines) would go: snap its sides onto neighbours' walls
     /// that are within one thickness, take the thickness of the walls it shares, and refuse anything that overlaps.
-    pub fn room_plan(&self, a: DVec3, b: DVec3, thickness: f64) -> Result<RoomPlan> {
-        self.room_plan_mode(a, b, thickness, RoomMode::New)
-    }
-
-    /// As `room_plan`, in a mode: `Combine` and `Subtract` act on the one room the dragged box overlaps (and `Combine`
+    /// `Combine` and `Subtract` act on the one room the dragged box overlaps (and `Combine`
     /// over bare ground is just a new room); `plan.mode` says which really applies.
     pub fn room_plan_mode(&self, a: DVec3, b: DVec3, thickness: f64, mode: RoomMode) -> Result<RoomPlan> {
         if ![a.x, a.y, a.z, b.x, b.y, b.z].iter().all(|v| v.is_finite()) || !(thickness > 0.0 && thickness <= 1.5) {

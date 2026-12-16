@@ -1,0 +1,446 @@
+@use "variables" as *;
+@use "mixins" as *;
+
+/* ---------- tool sets and panels pulled out, docked and locked (#627) ---------- */
+
+@mixin dots($color, $size: 4px) {
+  background-image: radial-gradient(circle, $color 1px, transparent 1.3px);
+  background-size: $size $size;
+}
+
+/* the handle: a few dots. On the tool bar it lies over the line before its set, so the bar keeps its size; the first
+   one moves the whole bar and always shows, the others when the pointer is on the bar */
+.arr-grip {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: grab;
+  touch-action: none;
+
+  &:active {
+    cursor: grabbing;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 0;
+    border-radius: 3px;
+  }
+}
+
+.toolbar .tool-group {
+  position: relative;
+
+  > .arr-grip {
+    position: absolute;
+    z-index: 1;
+    left: -5px;
+    top: 0;
+    bottom: 0;
+    width: 9px;
+    opacity: 0;
+
+    &::before {
+      content: "";
+      position: absolute;
+      left: 1px;
+      top: 50%;
+      width: 7px;
+      height: 18px;
+      margin-top: -9px;
+      @include dots(var(--muted));
+      background-color: var(--panel);
+    }
+
+    &:hover::before {
+      @include dots(var(--accent));
+      background-color: var(--panel);
+    }
+  }
+
+  &:first-child > .arr-grip {
+    opacity: 0.75;
+  }
+}
+
+.toolbar:hover .tool-group > .arr-grip,
+.toolbar .tool-group > .arr-grip:focus-visible {
+  opacity: 1;
+}
+
+/* down the left side the sets are one under another: the handle is above each */
+.app.dock-left .toolbar .tool-group > .arr-grip {
+  left: 0;
+  right: 0;
+  top: -5px;
+  bottom: auto;
+  width: auto;
+  height: 9px;
+
+  &::before {
+    left: 50%;
+    top: 1px;
+    width: 18px;
+    height: 7px;
+    margin: 0 0 0 -9px;
+  }
+}
+
+/* ----- a set off the bar: docked in a strip, or floating ----- */
+/* (said as .app .tool-buttons.tool-buttons: the Vertical layout stacks every .tool-group there is) */
+.app .tool-buttons.tool-buttons {
+  display: flex;
+  flex-wrap: wrap;
+
+  .tool {
+    @include size(34px);
+    border-radius: 9px;
+  }
+
+  .tool-group {
+    display: flex;
+    justify-content: flex-start;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+
+    & + .tool-group {
+      margin-left: 5px;
+      padding-left: 5px;
+      border-left: 1px solid var(--line);
+    }
+  }
+
+  &.grid {
+    display: block;
+
+    .tool-group {
+      display: grid;
+      grid-template-columns: repeat(var(--tool-cols, 1), max-content);
+
+      & + .tool-group {
+        margin: 5px 0 0;
+        padding: 5px 0 0;
+        border-left: 0;
+        border-top: 1px solid var(--line);
+      }
+    }
+  }
+
+  .chip {
+    align-self: center;
+    justify-self: center;
+    margin: 0 3px;
+  }
+}
+
+.tool-set {
+  display: flex;
+  background: var(--panel);
+
+  > .arr-grip.bar {
+    position: relative;
+    flex: none;
+    border-radius: 4px;
+
+    &::before {
+      content: "";
+      position: absolute;
+      inset: 2px;
+      width: 20px;
+      height: 8px;
+      margin: auto;
+      @include dots(var(--muted));
+      background-position: center;
+    }
+
+    &:hover::before {
+      @include dots(var(--accent));
+      background-position: center;
+    }
+  }
+
+  &.float {
+    position: fixed;
+    z-index: 24;
+    flex-direction: column;
+    gap: 3px;
+    width: max-content;
+    padding: 4px;
+    border: 1px solid var(--line-strong);
+    border-radius: 12px;
+    box-shadow: var(--shadow);
+
+    > .arr-grip.bar {
+      height: 12px;
+    }
+  }
+}
+
+.tool-dock {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  background: var(--panel);
+
+  &[data-edge="left"],
+  &[data-edge="right"] {
+    grid-row: 3;
+    flex-direction: column;
+    gap: 6px;
+    padding: 4px;
+    overflow: hidden auto;
+    scrollbar-width: none;
+
+    .tool-set {
+      flex-direction: column;
+      gap: 2px;
+
+      > .arr-grip.bar {
+        height: 11px;
+      }
+
+      & + .tool-set {
+        padding-top: 4px;
+        border-top: 1px solid var(--line);
+      }
+    }
+  }
+
+  &[data-edge="left"] {
+    grid-column: 3;
+    border-right: 1px solid var(--line);
+  }
+
+  &[data-edge="right"] {
+    grid-column: 5;
+    border-left: 1px solid var(--line);
+  }
+
+  &[data-edge="top"],
+  &[data-edge="bottom"] {
+    grid-column: 3 / 6;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    padding: 3px 6px;
+
+    .tool-set {
+      gap: 3px;
+
+      > .arr-grip.bar {
+        width: 11px;
+
+        &::before {
+          width: 8px;
+          height: 20px;
+        }
+      }
+    }
+  }
+
+  &[data-edge="top"] {
+    grid-row: 2;
+    border-bottom: 1px solid var(--line);
+  }
+
+  &[data-edge="bottom"] {
+    grid-row: 4;
+    border-top: 1px solid var(--line);
+  }
+}
+
+/* the app's grid once something is docked elsewhere: every panel, dock and the model on a track of its own (arrange.ts, `tracks`).
+   Said twice to come before the layouts' own placing */
+.app.arranged.arranged {
+  > .panel.left {
+    grid-column: var(--col-left);
+    grid-row: 2 / -1;
+  }
+
+  > .panel.right {
+    grid-column: var(--col-right);
+    grid-row: 2 / -1;
+    border-top: 0;
+  }
+
+  > .stage {
+    grid-column: 4;
+    grid-row: 3;
+    min-width: 0;
+  }
+
+  > .panel.at-right {
+    border-right: 0;
+    border-left: 1px solid var(--line);
+  }
+
+  > .panel.at-left {
+    border-left: 0;
+    border-right: 1px solid var(--line);
+  }
+}
+
+/* ----- a side panel's handle, and the panel floating ----- */
+.panel-grip {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  flex: none;
+  display: flex;
+  justify-content: center;
+  height: 0;
+
+  .arr-grip {
+    position: relative;
+    width: 44px;
+    height: 10px;
+    border-radius: 0 0 5px 5px;
+    opacity: 0;
+
+    &::before {
+      content: "";
+      position: absolute;
+      inset: 2px 8px 1px;
+      @include dots(var(--muted));
+    }
+
+    &:hover::before {
+      @include dots(var(--accent));
+    }
+  }
+}
+
+.panel:hover > .panel-grip .arr-grip,
+.panel-grip .arr-grip:focus-visible {
+  opacity: 1;
+}
+
+.app .panel.floating {
+  position: fixed;
+  z-index: 23;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+
+.panel-bar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  padding: 0 6px 0 10px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  font-size: $font-m;
+
+  /* the whole bar is the handle */
+  .arr-grip.bar {
+    position: absolute;
+    inset: 0 32px 0 0;
+
+    &::before {
+      content: "";
+      position: absolute;
+      right: 4px;
+      top: 9px;
+      width: 24px;
+      height: 8px;
+      @include dots(var(--muted));
+    }
+  }
+
+  b {
+    pointer-events: none;
+    font-weight: 600;
+  }
+
+  .panel-dock-btn {
+    margin-left: auto;
+    width: 22px;
+    height: 22px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--muted);
+    font-size: 17px;
+    line-height: 1;
+
+    &:hover {
+      color: var(--text);
+      background: var(--panel);
+    }
+  }
+}
+
+.panel-size {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  order: 99;
+  flex: none;
+  align-self: flex-end;
+  width: 16px;
+  height: 16px;
+  margin-top: auto;
+  cursor: nwse-resize;
+  touch-action: none;
+  background: linear-gradient(135deg, transparent 50%, var(--line-strong) 50% 58%, transparent 58% 70%, var(--line-strong) 70% 78%, transparent 78%);
+}
+
+/* ----- while dragging ----- */
+.arr-drag {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  pointer-events: none;
+}
+
+.arr-zone {
+  position: fixed;
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+
+  &.on {
+    border-style: solid;
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+}
+
+.arr-ghost {
+  position: fixed;
+  padding: 4px;
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  opacity: 0.9;
+
+  b {
+    display: block;
+    padding: 4px 10px;
+    font-size: $font-m;
+  }
+}
+
+.arr-say {
+  position: fixed;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: #1d1e24;
+  color: $white;
+  font-size: $font-s;
+  white-space: nowrap;
+}
+
+.arr-menu {
+  position: fixed;
+  inset: 0;
+  z-index: 85;
+}

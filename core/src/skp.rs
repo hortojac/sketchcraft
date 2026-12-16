@@ -2348,7 +2348,7 @@ impl Build<'_> {
         let id = m.new_id();
         self.defs.insert((key, paint), id);
         let label = if label.is_empty() { format!("Component {}", self.defs.len()) } else { label.clone() };
-        m.definitions.insert(id, Definition { name: label, model: Default::default(), attrs: Default::default(), source: None, cuts: false, face_me: false });
+        m.definitions.insert(id, Definition { name: label, model: Default::default(), attrs: Default::default(), source: None, cuts: false, face_me: false, cut: None });
         let mut dm = Model::default();
         let (plain, tagged) = self.split(ents);
         self.faces += fill(&mut dm, &plain, file, paint);

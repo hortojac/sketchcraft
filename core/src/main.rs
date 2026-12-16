@@ -15,6 +15,10 @@
 //!       Write one of the generated big test models (see `bigfix::NAMES`: nested-8m is #296's size) for the
 //!       benchmark (tools/bench/big-models.mjs) and the big-model UI test. Same name and seed, same file.
 //!
+//!   sketchcraft check-plugin PLUGIN.zip [--entry ENTRY.json] [--taken id,id] [--main OUT.js]
+//!       Check a plugin for the community library, as the app would install it (nothing is installed). Prints a
+//!       JSON report and exits with 1 when something has to be fixed.
+//!
 //!   sketchcraft mcp [--doc model.sketchcraft] [--workspace DIR | --any-path]
 //!       MCP server on stdio for AI agents. With --doc, the model is loaded
 //!       from FILE (if it exists) and saved back after every change. The
@@ -27,7 +31,7 @@ use serde_json::json;
 use std::io::{BufRead, Write};
 
 fn usage() -> ! {
-    eprintln!("usage:\n  sketchcraft run <script.jsonl> [--open FILE] [--save FILE] [--keep-going]\n  sketchcraft serve [--open FILE]\n  sketchcraft bridge [--port 5175]\n  sketchcraft fixture NAME [--seed N] --out FILE\n  sketchcraft mcp [--doc FILE] [--workspace DIR | --any-path]");
+    eprintln!("usage:\n  sketchcraft run <script.jsonl> [--open FILE] [--save FILE] [--keep-going]\n  sketchcraft serve [--open FILE]\n  sketchcraft bridge [--port 5175]\n  sketchcraft fixture NAME [--seed N] --out FILE\n  sketchcraft check-plugin PLUGIN.zip [--entry ENTRY.json] [--taken id,id] [--main OUT.js]\n  sketchcraft mcp [--doc FILE] [--workspace DIR | --any-path]");
     std::process::exit(2)
 }
 
@@ -98,6 +102,27 @@ fn main() {
             let r = engine.exec_json(&json!({"cmd": "save", "path": out}).to_string());
             println!("{r}");
             std::process::exit(if r["ok"] == true { 0 } else { 1 });
+        }
+        Some("check-plugin") => {
+            let Some(zip) = args.get(1).filter(|a| !a.starts_with("--")) else { usage() };
+            let read = |p: &str| {
+                std::fs::read(p).unwrap_or_else(|e| {
+                    eprintln!("can't read {p}: {e}");
+                    std::process::exit(2)
+                })
+            };
+            // an entry that isn't JSON is the author's mistake to fix, not a crash: it is checked as "not an object"
+            let entry = flag(&args, "--entry").map(|p| serde_json::from_slice(&read(&p)).unwrap_or(serde_json::Value::Null));
+            let taken: Vec<String> = flag(&args, "--taken").map(|t| t.split(',').map(String::from).collect()).unwrap_or_default();
+            let report = sketchcraft::plugcheck::check(&read(zip), entry.as_ref(), &taken);
+            if let (Some(out), Some(main)) = (flag(&args, "--main"), &report.main) {
+                if let Err(e) = std::fs::write(&out, main) {
+                    eprintln!("can't write {out}: {e}");
+                    std::process::exit(2);
+                }
+            }
+            println!("{}", report.json());
+            std::process::exit(if report.problems.is_empty() { 0 } else { 1 });
         }
         Some("bridge") => {
             std::thread::spawn(|| {

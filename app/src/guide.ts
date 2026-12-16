@@ -97,7 +97,7 @@ export function guide(tool: Tool, c: GuideCtx, language: Language = "en"): Guide
       if (!busy) return g("Rotate", "Click the center of rotation (on a face, it turns in that face's plane).", [["Option / Ctrl", "rotate a copy"]]);
       return c.stage === 1 ? g("Rotate", "Click a point to start the angle from.", [ESC]) : g("Rotate", "Swing it around and click.", [["Type", "degrees, then Enter"], ESC]);
     case "scale":
-      return busy ? g("Scale", "Move to resize, then click.", [["Type", "a factor (2 doubles it)"], ESC]) : g("Scale", c.selected ? "Click to start resizing the selection." : "Click something to resize it.", []);
+      return busy ? g("Scale", "Move to resize, then click (or let go).", [["Type", "a factor (2 doubles it) or a size (2m)"], ["⇧", "keep the proportions"], ["Option / Ctrl", "about the middle"], ESC]) : g("Scale", c.selected ? "Drag a handle. A corner keeps the proportions; the others stretch it one or two ways." : "Click something to get its handles.", []);
     case "tape":
       return busy ? g("Tape Measure", "Click to drop a guide here (or read the distance).", [TYPE, LOCK, ESC]) : g("Tape Measure", "Click a point or an edge to measure from.", [["After measuring", "type the real length to resize the model"]]);
     case "dimension":

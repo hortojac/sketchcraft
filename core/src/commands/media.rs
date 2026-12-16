@@ -41,16 +41,30 @@ impl Engine {
                 let fs = crate::timeline::frames(model, &model.timeline, fps, &|d, t| timeline_sun(model, d, t))?;
                 json!({"fps": fps, "frames": fs})
             }
-            Command::AnimKey { ids, time, frame, channels, position, rotation, scale, visible, values, interp, ease } => {
-                use crate::anim::{Channel, Ease, Interp, Key};
+            Command::AnimKey { mut ids, camera, view, mut eye, mut target, mut fov, time, frame, channels, position, rotation, scale, visible, values, interp, ease } => {
+                use crate::anim::{Channel, Ease, Interp, Key, CAMERA, CAMERA_CHANNELS};
                 let fps = self.model.anim.fps;
                 // no time given: where the timeline is showing the model (Set Key from a plugin or an agent), else the start
                 let t = anim_time(time, frame, fps)?.or(self.anim_at).unwrap_or(0.0);
+                if camera && !ids.contains(&CAMERA) {
+                    ids.push(CAMERA);
+                }
                 if ids.is_empty() {
-                    bail!("anim_key needs ids: the groups or components to key");
+                    bail!("anim_key needs ids: the groups or components to key (or camera: true)");
+                }
+                let of_camera = ids.contains(&CAMERA);
+                if let Some(name) = &view {
+                    let Some(v) = self.model.views.iter().find(|v| v.name == *name) else { bail!("there is no saved view called {name:?}") };
+                    (eye, target, fov) = (eye.or(Some(v.eye)), target.or(Some(v.target)), fov.or(Some(v.fov)));
+                }
+                if of_camera && ids.len() > 1 {
+                    bail!("key the camera on its own, not together with objects");
+                }
+                if !of_camera && (eye.is_some() || target.is_some() || fov.is_some()) {
+                    bail!("eye, target and fov are the camera's: say camera: true");
                 }
                 for id in &ids {
-                    if !self.model.groups.contains_key(id) && !self.model.instances.contains_key(id) {
+                    if *id != CAMERA && !self.model.groups.contains_key(id) && !self.model.instances.contains_key(id) {
                         bail!("{id} isn't a group or a component");
                     }
                 }
@@ -61,7 +75,7 @@ impl Engine {
                         set.insert(c, *v);
                     }
                 }
-                for (cs, v) in [([Channel::Px, Channel::Py, Channel::Pz], position), ([Channel::Rx, Channel::Ry, Channel::Rz], rotation)] {
+                for (cs, v) in [([Channel::Px, Channel::Py, Channel::Pz], position), ([Channel::Rx, Channel::Ry, Channel::Rz], rotation), ([Channel::Ex, Channel::Ey, Channel::Ez], eye), ([Channel::Tx, Channel::Ty, Channel::Tz], target)] {
                     for (c, x) in cs.iter().zip(v.into_iter().flatten()) {
                         set.insert(*c, x);
                     }
@@ -76,6 +90,9 @@ impl Engine {
                     }
                     Some(_) => bail!("scale is a number or three numbers"),
                 }
+                if let Some(v) = fov {
+                    set.insert(Channel::Fov, v);
+                }
                 if let Some(v) = visible {
                     set.insert(Channel::Vis, if v { 1.0 } else { 0.0 });
                 }
@@ -87,10 +104,13 @@ impl Engine {
                         }
                         out
                     }
+                    // a first camera key says where it all is, so nothing is left to the view that frames the model
+                    None if of_camera && (eye.is_some() || target.is_some() || set.is_empty() || (values.is_none() && !self.model.anim.camera.has_keys())) => CAMERA_CHANNELS.to_vec(),
                     // values given: those channels; nothing given: all (Set Key keys the object as it is)
                     None if !set.is_empty() => set.keys().copied().collect(),
                     None => crate::anim::CHANNELS.to_vec(),
                 };
+                let cam = of_camera.then(|| crate::anim::camera_at(&self.model, t).unwrap_or_else(|| crate::render::camera_for(&self.model, &Default::default())));
                 let mut n = 0;
                 for id in &ids {
                     // what the animation already holds at that time, for channels without a given value
@@ -98,6 +118,15 @@ impl Engine {
                     for &c in &chans {
                         let v = match set.get(&c) {
                             Some(v) => *v,
+                            None if c.is_camera() => cam.as_ref().map_or(c.rest(), |k| match c {
+                                Channel::Ex => k.eye[0],
+                                Channel::Ey => k.eye[1],
+                                Channel::Ez => k.eye[2],
+                                Channel::Tx => k.target[0],
+                                Channel::Ty => k.target[1],
+                                Channel::Tz => k.target[2],
+                                _ => k.fov,
+                            }),
                             None => held.as_ref().map_or(c.rest(), |p| match c {
                                 Channel::Px => p.position[0],
                                 Channel::Py => p.position[1],
@@ -109,10 +138,11 @@ impl Engine {
                                 Channel::Sy => p.scale[1],
                                 Channel::Sz => p.scale[2],
                                 Channel::Vis => if p.visible { 1.0 } else { 0.0 },
+                                _ => c.rest(),
                             }),
                         };
                         // a key already there keeps its curve unless this call says otherwise
-                        let old = self.model.anim.tracks.get(id).and_then(|tr| tr.channels.get(&c)).and_then(|ks| ks.iter().find(|k| (k.t - t).abs() < 1e-6)).copied();
+                        let old = self.model.anim.track(*id).and_then(|tr| tr.channels.get(&c)).and_then(|ks| ks.iter().find(|k| (k.t - t).abs() < 1e-6)).copied();
                         let key = Key {
                             t,
                             v,
@@ -125,9 +155,12 @@ impl Engine {
                 }
                 json!({"time": t, "frame": (t * fps).round(), "keys": n, "ids": ids})
             }
-            Command::AnimClear { ids, all, channels, time, frame } => {
+            Command::AnimClear { mut ids, all, camera, channels, time, frame } => {
+                if camera {
+                    ids.get_or_insert_default().push(crate::anim::CAMERA);
+                }
                 if ids.is_none() && !all {
-                    bail!("anim_clear needs ids, or all: true to clear every object's keys");
+                    bail!("anim_clear needs ids, camera: true, or all: true to clear every key");
                 }
                 let t = anim_time(time, frame, self.model.anim.fps)?;
                 let chans = match channels {
@@ -165,11 +198,12 @@ impl Engine {
             Command::AnimShow { time, frame } => {
                 let t = anim_time(time, frame, self.model.anim.fps)?;
                 self.anim_at = t;
-                json!({"anim_at": t})
+                // where the keyed camera is then, for a view that looks through it
+                json!({"anim_at": t, "camera": t.and_then(|t| crate::anim::camera_at(&self.model, t))})
             }
             Command::AnimCurve { id, channels, from, to, samples } => {
                 let a = &self.model.anim;
-                let Some(tr) = a.tracks.get(&id) else { bail!("{id} has no keys") };
+                let Some(tr) = a.track(id) else { bail!("{id} has no keys") };
                 let (rs, re) = a.range();
                 let (from, to) = (from.unwrap_or(rs), to.unwrap_or(re));
                 if !from.is_finite() || !to.is_finite() || to < from {
@@ -193,8 +227,8 @@ impl Engine {
                 }
                 json!({"id": id, "from": from, "to": to, "samples": samples.clamp(2, 2000), "curves": curves})
             }
-            Command::AnimExport { path, fps, opts } => {
-                json!({"path": path, "frames": crate::anim::export(&self.model, &path, fps, &opts)?})
+            Command::AnimExport { path, fps, fixed_camera, opts } => {
+                json!({"path": path, "frames": crate::anim::export(&self.model, &path, fps, &opts, fixed_camera)?})
             }
             Command::AnimInfo { ids } => {
                 let model = &self.model;
@@ -213,11 +247,11 @@ impl Engine {
                         json!({"id": id, "kind": kind, "name": name, "channels": tr.channels.iter().map(|(c, k)| (c.name(), k)).collect::<std::collections::BTreeMap<_, _>>()})
                     })
                     .collect();
-                json!({"fps": a.fps, "start": s, "end": e, "has_keys": a.has_keys(), "tracks": tracks})
+                json!({"fps": a.fps, "start": s, "end": e, "has_keys": a.has_keys(), "tracks": tracks, "camera": a.camera.channels.iter().map(|(c, k)| (c.name(), k)).collect::<std::collections::BTreeMap<_, _>>()})
             }
             Command::AnimEval { time, frame, ids } => {
                 let t = anim_time(time, frame, self.model.anim.fps)?.or(self.anim_at).unwrap_or(0.0);
-                json!({"time": t, "poses": crate::anim::eval(&self.model, t, ids.as_deref())})
+                json!({"time": t, "poses": crate::anim::eval(&self.model, t, ids.as_deref()), "camera": crate::anim::camera_at(&self.model, t)})
             }
             Command::VideoFrame { session, index, data } => {
                 use base64::Engine as _;

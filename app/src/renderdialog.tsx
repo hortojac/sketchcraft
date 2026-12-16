@@ -5,7 +5,7 @@ import { HDRI_STRENGTH_MAX, readHdriFile } from "./hdri";
 import type { Run } from "./panelkit";
 import { savedSettings } from "./skins";
 import { pickSave, pickBlender, pickFolder } from "./files";
-import { animRange, hasKeys, type AnimData } from "./anim";
+import { animRange, cameraKeyed, hasKeys, type AnimData } from "./anim";
 import { blenderArg, blenderProblem, blenderState, locateBlender, type BlenderState } from "./blenderpath";
 import type { Cam } from "./Viewport";
 import { SheetClose, SheetHead, useEscapeToClose } from "./sheet";
@@ -335,8 +335,10 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
     const goal = (more && progress ? progress.done : 0) + preset.samples;
     let per = 1;
     let base = -1;
+    /** samples of this go so far */
+    let made = more && progress ? progress.done : 0;
     while (!stopRef.current) {
-      const r = await exec({ cmd: "photoreal", width: w, height: h, samples: per, progressive: true, camera: cam.current, ...sun, ...look });
+      const r = await exec({ cmd: "photoreal", width: w, height: h, samples: per, progressive: true, last_pass: made + per >= goal, camera: cam.current, ...sun, ...look });
       if (!r.ok) {
         onToast(r.error ?? t("render.failed"), true);
         break;
@@ -345,6 +347,7 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
       // a fresh start or carrying on from an earlier render of the same view
       if (base < 0) base = more ? 0 : spp - per;
       const done = spp - base;
+      made = done;
       setImg(r.data as string);
       setSecs((performance.now() - t0) / 1000);
       setProgress({ done, goal });
@@ -439,6 +442,9 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
   const animOn = hasKeys(anim);
   const [mode, setMode] = useState<"image" | "animation">("image");
   const animating = animOn && mode === "animation";
+  // the video moves with the keyed camera, unless it is told to stay with the view as it is
+  const camKeys = cameraKeyed(anim);
+  const [follow, setFollow] = useState(true);
   const modelFps = anim?.fps ?? 24;
   const [vfps, setVfps] = useState(modelFps);
   const [lo, hi] = animRange(anim);
@@ -468,7 +474,7 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
     const preset = QUALITY.find((x) => x.id === q)!;
     const [w, h] = sizeNow();
     const sunArgs = sunMode === "real" ? { date, time: clock, ...offsetFor(real?.lon) } : sunMode === "manual" ? { sun_azimuth: az, sun_altitude: alt } : { sun_altitude: alt };
-    const common = { width: w, height: h, camera: cam.current, start: vFrom, end: vTo, fps: vfps, exposure: Math.pow(2, adv.ev), denoise: adv.denoise, ground: adv.ground, ground_color: adv.groundColor, ...(adv.backdrop === "color" ? { background: adv.backdropColor } : {}), ...sunArgs };
+    const common = { width: w, height: h, camera: cam.current, ...(camKeys && !follow ? { fixed_camera: true } : {}), start: vFrom, end: vTo, fps: vfps, exposure: Math.pow(2, adv.ev), denoise: adv.denoise, ground: adv.ground, ground_color: adv.groundColor, ...(adv.backdrop === "color" ? { background: adv.backdropColor } : {}), ...sunArgs };
     const blenderSamples = { preview: 32, good: 128, final: 512 }[preset.id as "preview" | "good" | "final"] ?? 64;
     const started =
       via === "photoreal"
@@ -590,6 +596,12 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
                 <span className="muted small">{t("render.frames.at")}</span>
                 <input type="number" min={1} max={60} value={vfps} onChange={(e) => setVfps(Math.max(1, Math.min(60, Number(e.target.value) || 1)))} disabled={busy} aria-label={t("render.fps")} />
                 <span className="muted small">{t("render.fps")}</span>
+                {camKeys && (
+                  <label className="field check" title={t("render.video.followTip")}>
+                    <input type="checkbox" data-testid="render-follow" checked={follow} onChange={(e) => setFollow(e.target.checked)} disabled={busy} />
+                    <span>{t("render.video.follow")}</span>
+                  </label>
+                )}
               </div>
               <label className="field">
                 <span>{t("render.size")}</span>

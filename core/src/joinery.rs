@@ -145,10 +145,11 @@ fn replace(m: &mut Model, target: Id, polys: &[Poly]) -> Result<Id> {
             child.parent = Some(new);
         }
     } else if let Some(instance) = m.instances.get(&target) {
-        let (parent, tag) = (instance.parent, instance.tag.clone());
+        let (parent, tag, cut) = (instance.parent, instance.tag.clone(), m.definitions.get(&instance.def).and_then(|d| d.cut.clone()));
         let g = m.groups.get_mut(&new).ok_or_else(|| anyhow!("the new board is missing"))?;
         g.parent = parent;
         g.tag = tag;
+        g.cut = cut;
     }
     if m.active_group == Some(target) {
         m.active_group = Some(new);

@@ -1,10 +1,11 @@
 // What is on a page besides viewports, as the editor sees it: paper line work, text and dimensions (from
 // `sheets_info`), their shapes in paper mm, hit testing, the points they snap to, and the title block's place.
-// Pure (unit tested in app/tests/sheeteditor.test.ts). The engine draws them (draft/sheet.rs, dims.rs); this only
-// has to agree with it closely enough to pick and preview.
+// Unit tested in app/tests/sheeteditor.test.ts. The engine draws them (draft/sheet.rs, dims.rs); where an arc, a dimension
+// and the title block lie is the same code here and there (viewmath/src/paper.rs).
 
 import type { SheetInfo, SheetItemInfo } from "./pages";
-import { MARGIN, type P, type Rect, type SnapPoint } from "./snap";
+import { arcThrough, dimSpans } from "../viewmath";
+import type { P, Rect, SnapPoint } from "./snap";
 
 export type ShapeKind = "line" | "polyline" | "arc" | "rect";
 export interface ShapeItem {
@@ -75,24 +76,6 @@ export function paperItems(s: SheetInfo | undefined): PaperItem[] {
 
 const sub = (a: P, b: P): P => [a[0] - b[0], a[1] - b[1]];
 const dist = (a: P, b: P) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-
-/** The circle through three points (an arc's start, a point on it, its end): centre, radius, start angle, signed sweep. */
-export function arcThrough(a: P, m: P, b: P): { c: P; r: number; a0: number; sweep: number } | null {
-  const d = 2 * (a[0] * (m[1] - b[1]) + m[0] * (b[1] - a[1]) + b[0] * (a[1] - m[1]));
-  if (Math.abs(d) < 1e-9) return null;
-  const sq = (p: P) => p[0] * p[0] + p[1] * p[1];
-  const cx = (sq(a) * (m[1] - b[1]) + sq(m) * (b[1] - a[1]) + sq(b) * (a[1] - m[1])) / d;
-  const cy = (sq(a) * (b[0] - m[0]) + sq(m) * (a[0] - b[0]) + sq(b) * (m[0] - a[0])) / d;
-  const c: P = [cx, cy];
-  const ang = (p: P) => Math.atan2(p[1] - cy, p[0] - cx);
-  const a0 = ang(a);
-  const norm = (t: number) => ((t % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
-  const toM = norm(ang(m) - a0);
-  const toB = norm(ang(b) - a0);
-  // the way round that passes the middle point
-  const sweep = toM <= toB ? toB : toB - 2 * Math.PI;
-  return { c, r: dist(a, c), a0, sweep };
-}
 
 /** A shape as points along it (arcs in short steps): what the overlay draws and hit tests. */
 export function polylineOf(kind: ShapeKind, pts: P[], arcSteps = 48): P[] {
@@ -199,62 +182,10 @@ export function tableFromFrame(r: Rect): { size: [number, number]; cols_mm: numb
 /** A rough text width (no canvas: tests, or before the font loads): Inter averages about 0.55 of its size. */
 export const roughWidth = (s: string, sizeMm: number) => s.length * sizeMm * 0.55;
 
-/** The dimension's measured line on paper, per span (as draft/dims.rs places it), and its extension lines. */
+/** The dimension's measured line on paper, per span (as the engine draws it), and its extension lines. */
 export function dimLines(pts: P[], mode: string | undefined, offset: number): { spans: [P, P][]; ext: [P, P][] } {
-  const n = pts.length;
-  if (n < 2) return { spans: [], ext: [] };
-  let dir: P;
-  if (mode === "horizontal") dir = [1, 0];
-  else if (mode === "vertical") dir = [0, 1];
-  else {
-    const d = sub(pts[n - 1], pts[0]);
-    const l = Math.hypot(d[0], d[1]);
-    dir = l < 1e-9 ? [1, 0] : [d[0] / l, d[1] / l];
-  }
-  const nrm: P = [dir[1], -dir[0]];
-  const dot = (p: P, v: P) => p[0] * v[0] + p[1] * v[1];
-  const sign = offset >= 0 ? 1 : -1;
-  const ns = pts.map((p) => dot(p, nrm));
-  const nref = sign > 0 ? Math.max(...ns) : Math.min(...ns);
-  const spans: [P, P][] = [];
-  const ext: [P, P][] = [];
-  const pairs: [number, number][] = mode === "baseline" ? pts.slice(1).map((_, k) => [0, k + 1]) : pts.slice(1).map((_, k) => [k, k + 1]);
-  pairs.forEach(([i, j], k) => {
-    const c = nref + offset + (mode === "baseline" ? sign * 7 * k : 0);
-    const on = (p: P): P => [dir[0] * dot(p, dir) + nrm[0] * c, dir[1] * dot(p, dir) + nrm[1] * c];
-    const a = on(pts[i]);
-    const b = on(pts[j]);
-    spans.push([a, b]);
-    ext.push([pts[i], a], [pts[j], b]);
-  });
-  return { spans, ext };
-}
-
-/**
- * The `offset_mm` that puts a dimension's line through the paper point `at` (a positive offset goes up the sheet for
- * a level line, right for a plumb one: draft/dims.rs). Past the points on either side it is that far beyond the
- * outermost point; between them it goes to the nearer side.
- */
-export function dimOffsetAt(pts: P[], mode: string | undefined, at: P): number {
-  const n = pts.length;
-  if (n < 2) return 8;
-  let dir: P;
-  if (mode === "horizontal") dir = [1, 0];
-  else if (mode === "vertical") dir = [0, 1];
-  else {
-    const d = sub(pts[n - 1], pts[0]);
-    const l = Math.hypot(d[0], d[1]);
-    dir = l < 1e-9 ? [1, 0] : [d[0] / l, d[1] / l];
-  }
-  const nrm: P = [dir[1], -dir[0]];
-  const ns = pts.map((p) => p[0] * nrm[0] + p[1] * nrm[1]);
-  const hi = Math.max(...ns);
-  const lo = Math.min(...ns);
-  const c = at[0] * nrm[0] + at[1] * nrm[1];
-  const raw = c >= (hi + lo) / 2 ? Math.max(0, c - hi) : Math.min(0, c - lo);
-  // never right on the points (a zero offset draws the line over the model): at least 2 mm out
-  const off = Math.abs(raw) < 2 ? (raw < 0 || (raw === 0 && c < (hi + lo) / 2) ? -2 : 2) : raw;
-  return Math.round(off * 10) / 10;
+  const spans = dimSpans(pts, mode, offset);
+  return { spans, ext: spans.flatMap(([a, b], k): [P, P][] => [[pts[mode === "baseline" ? 0 : k], a], [pts[k + 1], b]]) };
 }
 
 /** Horizontal or vertical, whichever the points spread along more (Auto); or what was chosen. */
@@ -373,17 +304,6 @@ export function cutPath(i: ShapeItem, from: P, to: P): P[] {
     run += len;
   }
   return out.length >= 2 ? out : [from, to];
-}
-
-// ---- the title block ------------------------------------------------------------------------------------------------
-
-/** Where the title block is (draft/sheet.rs `title_block`): its frame, and the project and page-name rows. */
-export function titleBlock(w: number, h: number): { rect: Rect; project: Rect; title: Rect } {
-  const tw = Math.min(110, w * 0.4);
-  const th = 32;
-  const tx = w - MARGIN - tw;
-  const ty = h - MARGIN - th;
-  return { rect: [tx, ty, tw, th], project: [tx, ty, tw, 14], title: [tx, ty + 14, tw, 18] };
 }
 
 /** A shape's kind and size in words, for screen readers. */

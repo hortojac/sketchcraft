@@ -1,6 +1,6 @@
 // Tools > Make faces and Flatten to height…: what to ask the engine for, and the toast that says what it did.
 // The engine's `make_faces` and `flatten` commands do the work (core/src/makefaces.rs, core/src/flatten.rs,
-// docs/dev/small-tools.md); this is only the words. The Curve tool's maths is in curvemath.ts.
+// docs/dev/small-tools.md); this is only the words. The Curve tool's maths is in viewmath/src/curve.rs.
 import type { Sel } from "./selection";
 
 type Tr = (id: string) => string;

@@ -11,13 +11,23 @@
 //! writes to the model while it is worked out: `eval` gives numbers, and `posed` gives a *copy* of the model with
 //! the poses applied, for pictures and playback to show. The model itself stays as the person drew it.
 
+//!
+//! The camera has a track of its own (`Anim::camera`, #615): where it stands, what it looks at and how wide it sees,
+//! on the same timeline. While it has keys, videos are seen through it. It is kept beside the objects' tracks, so an
+//! older SketchCraft that opens the file just doesn't see it. Commands name it by the id `CAMERA`.
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{bail, Result};
-use glam::{DMat3, DMat4, DVec3, EulerRot};
+use glam::{DMat3, DMat4, DVec3};
 use serde::{Deserialize, Serialize};
 
 use crate::model::{Id, Model};
+
+/// The id commands and the windows use for the camera: no group or component has it (ids start at 1).
+pub const CAMERA: Id = 0;
+/// How wide the camera may see, degrees top to bottom.
+const FOV: (f64, f64) = (2.0, 150.0);
 
 /// Most keys one channel holds, and most animated objects in a model.
 pub const MAX_KEYS: usize = 5000;
@@ -27,6 +37,7 @@ pub const MAX_TRACKS: usize = 5000;
 pub const MAX_GLB_SAMPLES: usize = 1_000_000;
 /// Most frames one animation export renders.
 pub const MAX_EXPORT_FRAMES: usize = 720;
+pub const NOTHING_KEYED: &str = "there is nothing animated: key a group, a component or the camera first";
 /// Longest the animation runs: one hour.
 pub const MAX_SECONDS: f64 = 3600.0;
 
@@ -44,8 +55,21 @@ pub enum Channel {
     Sz,
     /// 1 shown, 0 hidden (always stepped)
     Vis,
+    // the camera's (meters): where it stands, what it looks at
+    Ex,
+    Ey,
+    Ez,
+    Tx,
+    Ty,
+    Tz,
+    /// how wide it sees, degrees top to bottom
+    Fov,
 }
 
+/// The camera's channels.
+pub const CAMERA_CHANNELS: [Channel; 7] = [Channel::Ex, Channel::Ey, Channel::Ez, Channel::Tx, Channel::Ty, Channel::Tz, Channel::Fov];
+
+/// An object's channels.
 pub const CHANNELS: [Channel; 10] =
     [Channel::Px, Channel::Py, Channel::Pz, Channel::Rx, Channel::Ry, Channel::Rz, Channel::Sx, Channel::Sy, Channel::Sz, Channel::Vis];
 
@@ -54,8 +78,14 @@ impl Channel {
     pub fn rest(self) -> f64 {
         match self {
             Channel::Sx | Channel::Sy | Channel::Sz | Channel::Vis => 1.0,
+            Channel::Fov => 40.0,
             _ => 0.0,
         }
+    }
+
+    /// The camera's channel, not an object's?
+    pub fn is_camera(self) -> bool {
+        CAMERA_CHANNELS.contains(&self)
     }
 
     pub fn name(self) -> &'static str {
@@ -70,6 +100,13 @@ impl Channel {
             Channel::Sy => "sy",
             Channel::Sz => "sz",
             Channel::Vis => "vis",
+            Channel::Ex => "ex",
+            Channel::Ey => "ey",
+            Channel::Ez => "ez",
+            Channel::Tx => "tx",
+            Channel::Ty => "ty",
+            Channel::Tz => "tz",
+            Channel::Fov => "fov",
         }
     }
 
@@ -91,7 +128,16 @@ impl Channel {
             "rotation" | "rot" | "rotate" => vec![Rx, Ry, Rz],
             "scale" => vec![Sx, Sy, Sz],
             "all" => CHANNELS.to_vec(),
-            other => bail!("{other:?} isn't a channel: use px py pz rx ry rz sx sy sz vis, or position, rotation, scale, visibility"),
+            "ex" => vec![Ex],
+            "ey" => vec![Ey],
+            "ez" => vec![Ez],
+            "tx" => vec![Tx],
+            "ty" => vec![Ty],
+            "tz" => vec![Tz],
+            "fov" | "lens" => vec![Fov],
+            "eye" => vec![Ex, Ey, Ez],
+            "target" => vec![Tx, Ty, Tz],
+            other => bail!("{other:?} isn't a channel: use px py pz rx ry rz sx sy sz vis, or position, rotation, scale, visibility; the camera has ex ey ez tx ty tz fov, or eye, target, fov"),
         })
     }
 }
@@ -157,11 +203,24 @@ pub struct Track {
     pub channels: BTreeMap<Channel, Vec<Key>>,
 }
 
+impl Track {
+    pub fn has_keys(&self) -> bool {
+        self.channels.values().any(|k| !k.is_empty())
+    }
+
+    fn no_keys(&self) -> bool {
+        !self.has_keys()
+    }
+}
+
 /// The whole animation: tracks by group or component id, and the playback settings.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Anim {
     #[serde(default)]
     pub tracks: BTreeMap<Id, Track>,
+    /// the camera's keys (only `CAMERA_CHANNELS`)
+    #[serde(default, skip_serializing_if = "Track::no_keys")]
+    pub camera: Track,
     #[serde(default = "default_fps")]
     pub fps: f64,
     /// the range played, seconds (None: from the first key to the last)
@@ -177,23 +236,40 @@ fn default_fps() -> f64 {
 
 impl Default for Anim {
     fn default() -> Self {
-        Anim { tracks: BTreeMap::new(), fps: default_fps(), start: None, end: None }
+        Anim { tracks: BTreeMap::new(), camera: Track::default(), fps: default_fps(), start: None, end: None }
     }
 }
 
 impl Anim {
     /// A model with no animation writes nothing to its file.
     pub fn is_empty(&self) -> bool {
-        self.tracks.is_empty() && self.fps == default_fps() && self.start.is_none() && self.end.is_none()
+        self.tracks.is_empty() && self.camera.no_keys() && self.fps == default_fps() && self.start.is_none() && self.end.is_none()
     }
 
     pub fn has_keys(&self) -> bool {
-        self.tracks.values().any(|t| t.channels.values().any(|k| !k.is_empty()))
+        self.camera.has_keys() || self.tracks.values().any(Track::has_keys)
+    }
+
+    /// As the app's windows read it: the camera's track is with the others, under its id.
+    pub fn for_window(&self) -> serde_json::Value {
+        let mut v = serde_json::json!(self);
+        if let (Some(cam), Some(tracks)) = (v.as_object_mut().and_then(|o| o.remove("camera")), v.get_mut("tracks").and_then(|t| t.as_object_mut())) {
+            tracks.insert(CAMERA.to_string(), cam);
+        }
+        v
+    }
+
+    /// The keys of one object, or of the camera.
+    pub fn track(&self, id: Id) -> Option<&Track> {
+        if id == CAMERA {
+            return self.camera.has_keys().then_some(&self.camera);
+        }
+        self.tracks.get(&id)
     }
 
     /// First and last key times, if there are keys.
     pub fn key_span(&self) -> Option<(f64, f64)> {
-        let mut it = self.tracks.values().flat_map(|t| t.channels.values()).flatten().map(|k| k.t);
+        let mut it = self.tracks.values().chain([&self.camera]).flat_map(|t| t.channels.values()).flatten().map(|k| k.t);
         let first = it.next()?;
         Some(it.fold((first, first), |(a, b), t| (a.min(t), b.max(t))))
     }
@@ -211,13 +287,17 @@ impl Anim {
         if !key.t.is_finite() || !key.v.is_finite() || key.t < 0.0 || key.t > MAX_SECONDS {
             bail!("a key's time is 0 to {MAX_SECONDS} seconds, and its value a number");
         }
+        if ch.is_camera() != (id == CAMERA) {
+            bail!("{} is {} channel", ch.name(), if ch.is_camera() { "the camera's" } else { "an object's" });
+        }
         let n = self.tracks.len();
-        let track = self.tracks.entry(id).or_default();
-        if track.channels.is_empty() && n >= MAX_TRACKS {
+        let track = if id == CAMERA { &mut self.camera } else { self.tracks.entry(id).or_default() };
+        if id != CAMERA && track.channels.is_empty() && n >= MAX_TRACKS {
             bail!("that's {MAX_TRACKS} animated objects, the most there can be");
         }
         let keys = track.channels.entry(ch).or_default();
         let key = if ch == Channel::Vis { Key { interp: Interp::Stepped, ease: Ease::None, v: if key.v >= 0.5 { 1.0 } else { 0.0 }, ..key } } else { key };
+        let key = if ch == Channel::Fov { Key { v: key.v.clamp(FOV.0, FOV.1), ..key } } else { key };
         match keys.iter().position(|k| (k.t - key.t).abs() < 1e-6) {
             Some(i) => keys[i] = Key { t: keys[i].t, ..key },
             None => {
@@ -236,11 +316,11 @@ impl Anim {
     pub fn clear(&mut self, ids: Option<&[Id]>, channels: Option<&[Channel]>, time: Option<f64>) -> usize {
         let mut gone = 0;
         let who: Vec<Id> = match ids {
-            Some(i) => i.iter().copied().filter(|i| self.tracks.contains_key(i)).collect(),
-            None => self.tracks.keys().copied().collect(),
+            Some(i) => i.iter().copied().filter(|i| *i == CAMERA || self.tracks.contains_key(i)).collect(),
+            None => self.tracks.keys().copied().chain([CAMERA]).collect(),
         };
         for id in who {
-            let Some(tr) = self.tracks.get_mut(&id) else { continue };
+            let Some(tr) = (if id == CAMERA { Some(&mut self.camera) } else { self.tracks.get_mut(&id) }) else { continue };
             for (ch, keys) in tr.channels.iter_mut() {
                 if channels.is_some_and(|c| !c.contains(ch)) {
                     continue;
@@ -328,7 +408,7 @@ impl Pose {
 
 /// The matrix of a change: scale and turn about `pivot`, then move.
 pub fn delta_matrix(position: [f64; 3], rotation: [f64; 3], scale: [f64; 3], pivot: DVec3) -> DMat4 {
-    let r = DMat3::from_euler(EulerRot::ZYX, rotation[2].to_radians(), rotation[1].to_radians(), rotation[0].to_radians());
+    let r = viewmath::turn::rotation(DVec3::from(rotation));
     let lin = r * DMat3::from_diagonal(DVec3::from(scale));
     let about = DMat4::from_translation(pivot) * DMat4::from_mat3(lin) * DMat4::from_translation(-pivot);
     DMat4::from_translation(DVec3::from(position)) * about
@@ -423,6 +503,24 @@ pub fn eval(m: &Model, t: f64, only: Option<&[Id]>) -> Vec<Pose> {
         });
     }
     out
+}
+
+/// The keyed camera at `t` seconds (None: the camera has no keys). A channel with no keys of its own stays where the
+/// view that frames the model has it.
+pub fn camera_at(m: &Model, t: f64) -> Option<crate::render::CameraSpec> {
+    let tr = &m.anim.camera;
+    if !tr.has_keys() {
+        return None;
+    }
+    let base = crate::render::camera_for(m, &crate::render::RenderOpts::default());
+    let g = |c: Channel, rest: f64| tr.channels.get(&c).and_then(|k| value_at(k, t)).unwrap_or(rest);
+    let eye = DVec3::new(g(Channel::Ex, base.eye[0]), g(Channel::Ey, base.eye[1]), g(Channel::Ez, base.eye[2]));
+    let mut target = DVec3::new(g(Channel::Tx, base.target[0]), g(Channel::Ty, base.target[1]), g(Channel::Tz, base.target[2]));
+    // a camera that passes through what it looks at still looks somewhere
+    if eye.distance(target) < 1e-6 {
+        target = eye + DVec3::Y;
+    }
+    Some(crate::render::CameraSpec { eye: eye.to_array(), target: target.to_array(), fov: g(Channel::Fov, base.fov).clamp(FOV.0, FOV.1) })
 }
 
 /// A copy of the model with every pose at `t` seconds put on: the moved groups' corners, the moved components'
@@ -572,7 +670,7 @@ pub fn glb_plan(m: &Model) -> Option<GlbPlan> {
         let mut last: Option<[f32; 4]> = None;
         for k in 0..n {
             let (pos, rot, scale, visible) = values_at(tr, rs + k as f64 * step);
-            let r = DMat3::from_euler(EulerRot::ZYX, rot[2].to_radians(), rot[1].to_radians(), rot[0].to_radians());
+            let r = viewmath::turn::rotation(DVec3::from(rot));
             let rg = c * r * c.transpose();
             let mut q = glam::DQuat::from_mat3(&rg).normalize();
             // the short way round between samples
@@ -593,11 +691,11 @@ pub fn glb_plan(m: &Model) -> Option<GlbPlan> {
 }
 
 /// Render the animation (the range, at `fps`) to `path`, a .gif or an .mp4 (which needs ffmpeg): each frame is the model
-/// posed at its time, seen from one camera (the one the opts name, else the one that frames the model at rest). Returns the
-/// number of frames. The model itself is not touched.
-pub fn export(m: &Model, path: &str, fps: Option<f64>, base: &crate::render::RenderOpts) -> Result<usize> {
+/// posed at its time, seen through the keyed camera, or (with no camera keys, or `fixed`) from one camera: the one the
+/// opts name, else the one that frames the model at rest. Returns the number of frames. The model itself is not touched.
+pub fn export(m: &Model, path: &str, fps: Option<f64>, base: &crate::render::RenderOpts, fixed: bool) -> Result<usize> {
     if !m.anim.has_keys() {
-        bail!("there is nothing animated: key a group or a component first");
+        bail!("{NOTHING_KEYED}");
     }
     let ext = std::path::Path::new(path).extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
     if ext != "gif" && ext != "mp4" {
@@ -609,16 +707,18 @@ pub fn export(m: &Model, path: &str, fps: Option<f64>, base: &crate::render::Ren
     if n > MAX_EXPORT_FRAMES {
         bail!("that's {n} frames; the most is {MAX_EXPORT_FRAMES} (shorten the range or lower the frame rate)");
     }
-    let cam = crate::render::camera_for(m, base);
+    let one = crate::render::camera_for(m, base);
     let ms = vec![((1000.0 / fps).round() as u32).max(10); n];
     crate::flipbook::encode(path, &ext, &ms, |sink| {
         for k in 0..n {
             crate::deadline::check()?;
-            let posed = posed(m, rs + k as f64 / fps);
+            let t = rs + k as f64 / fps;
+            let cam = if fixed { None } else { camera_at(m, t) }.unwrap_or_else(|| one.clone());
+            let posed = posed(m, t);
             // flat figures turn to face this camera, as in a render
             let turned = posed.facing(DVec3::from(cam.eye));
-            let fixed = crate::render::RenderOpts { camera: Some(cam.clone()), ..base.clone() };
-            sink(k, crate::render::render(turned.as_ref().unwrap_or(&posed), &fixed))?;
+            let opts = crate::render::RenderOpts { camera: Some(cam), ..base.clone() };
+            sink(k, crate::render::render(turned.as_ref().unwrap_or(&posed), &opts))?;
         }
         Ok(())
     })

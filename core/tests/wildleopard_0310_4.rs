@@ -150,7 +150,7 @@ fn opening_a_file_nested_too_deep_brings_it_up_to_the_limit() {
         d
     };
     let did = nid(&mut src);
-    src.definitions.insert(did, sketchcraft::model::Definition { name: "Part".into(), model: std::sync::Arc::new(def_face_model), attrs: Default::default(), source: None, cuts: false, face_me: false });
+    src.definitions.insert(did, sketchcraft::model::Definition { name: "Part".into(), model: std::sync::Arc::new(def_face_model), attrs: Default::default(), source: None, cuts: false, face_me: false, cut: None });
     let iid = nid(&mut src);
     src.instances.insert(iid, sketchcraft::model::Instance { parent: Some(ids[depth - 3]), def: did, name: "Part".into(), transform: glam::DMat4::IDENTITY, tag: None, hidden: false, attrs: Default::default() });
     let faces = src.faces.len();
@@ -223,7 +223,7 @@ fn a_component_with_deep_groups_inside_is_repaired_and_a_restore_and_a_library_p
     chain(&mut part, MAX_GROUP_DEPTH + 40);
     let mut src = Model::default();
     let did = nid(&mut src);
-    src.definitions.insert(did, sketchcraft::model::Definition { name: "Tower".into(), model: std::sync::Arc::new(part.clone()), attrs: Default::default(), source: None, cuts: false, face_me: false });
+    src.definitions.insert(did, sketchcraft::model::Definition { name: "Tower".into(), model: std::sync::Arc::new(part.clone()), attrs: Default::default(), source: None, cuts: false, face_me: false, cut: None });
     let rep = {
         let mut m = src.clone();
         m.repair_group_nesting()

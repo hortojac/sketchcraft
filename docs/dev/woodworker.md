@@ -5,7 +5,8 @@ and joinery helpers. Issue #24, milestone "Makers". Part one, the cut plan, is d
 
 Code: `core/src/cutplan.rs` (stock, packing, cost, diagrams, labels), `core/src/cnc.rs` (CNC files), `core/src/joinery.rs`
 (dado, rabbet, tenon), commands in `core/src/commands/woodworker.rs`,
-app logic `app/src/cutplan.ts`, the dialog `app/src/cutplandialog.tsx`. Tests: `core/tests/cut_plan.rs`,
+app logic `app/src/cutplan.ts`, the dialog `app/src/cutplandialog.tsx` (its parts list `cutparts.tsx`, its stock form
+`cutstock.tsx`). Tests: `core/tests/cut_plan.rs`,
 `app/tests/cutplan.test.ts`, `tools/ui-tests/cut-plan.mjs`; part two: `core/tests/cnc_joinery.rs`, `app/src/joinery.ts`,
 `app/src/joinerydialog.tsx`, `app/tests/joinery.test.ts`, `tools/ui-tests/cnc-joinery.mjs`.
 
@@ -34,6 +35,26 @@ skeleton (so `cut_stock` is an undo step), and ignored by the drafting dirty che
 and money. `cut_stock` merges what it is given (a material given as `null` is removed; `reset` starts again) and checks
 the numbers (`CutStock::check`: kerf 0 to 50 mm, trim 0 to 0.5 m, sizes 0.05 to 20 m, prices 0 to 10 million, at most 200
 materials and 32 lengths).
+
+## Marks on parts, and more about stock (#565)
+
+Testers who use OpenCutList asked for its workflow. It is GPL-3.0 and SketchCraft is MIT, so none of it was read or reused:
+this follows what its public documentation says a person can do.
+
+- `cut_part {ids, edges?, turn?, skip?}` marks parts (`cutplan::PartMarks`). The marks live on the `Group` (`cut`), or on
+  the `Definition` for a component, so copies, exploding and joints keep them. `edges` are banding names on
+  [long, long, short, short]; a name nobody has described becomes a banding with the usual thickness.
+- The stock's `bands {name: {thickness, price (a meter), reduce, over}}`. With `reduce` a part is sawn smaller by what goes
+  on it. `over` (50 mm) is bought on top for each edge.
+- Per material: `kind` (auto, sheet, board, solid), `over` (an allowance [length, width, thickness]: a sheet's parts take the
+  first two, a board's the first), `sheets [{size, thickness?, price}]`, `leftovers [{size, count}]`, `density`, `waste`. Sizes
+  given for a part's very thickness replace the usual sheet; others are offered beside it.
+- A file with any of these says `needs: ["cut_parts"]`, so an older build opens it read-only instead of dropping them.
+- The packer takes `Offer`s (a size, a price, how many there are). For each group it tries every size as the usual one in
+  three orders and keeps the cheapest (the least area when a size has no price); then a sheet whose parts fit on a cheaper
+  size becomes that. Groups of more than 800 parts are packed one way only.
+- `cut_plan` replies also have each part's `cut` size, `lines` (the parts list), `bands` (what to buy), and `leftover` on a
+  sheet or board that was not bought. `export_cut_list {path .csv}` writes the lines.
 
 ## `cut_plan {ids?, kerf?, trim?}`
 
@@ -136,11 +157,12 @@ the pure part.
 
 ## Known limits
 
-- Grain is a property of the material, not of each part. A part that must run across the sheet in a grained material is not
-  supported yet.
 - Guillotine packing is a heuristic: it is usually a little less tight than a best-effort maxrects, in exchange for cuts a
-  panel saw can really make. It does not try several orders, and does not plan the cut sequence (which cut to make first).
-- Board packing wastes the offcut after each board; there is no reuse of offcuts between groups.
+  panel saw can really make. It does not plan the cut sequence (which cut to make first).
+- What is left of a sheet or board after a plan is not turned into leftovers for the next one: the person types them in.
+- Leftovers are always used when a part fits on one, even where that does not save a whole sheet.
+- Veneers, hardware and nesting of odd shapes (OpenCutList has them) are not supported; a part that is not a rectangle
+  takes the room of its bounding box.
 - Prices are one number per unit, no volume breaks, no tax, one currency sign for the model.
 - Parts that are not boxes (a leg turned on a lathe, a curved rail) are measured by their bounding box, like the Cut list.
 - CNC: arcs and circles are not recognised: a drilled hole is a faceted polygon in the model and stays one in the DXF. Pocket

@@ -1991,6 +1991,8 @@ fn subd_cages_edit_with_symmetry_loops_and_extrudes() {
     let c = &e.model.cages[&g];
     assert_eq!(c.points[5], [1.5, -1.2, 2.3]);
     assert_eq!(c.points[6], [1.5, 1.2, 2.3], "partner mirrored across y = 0");
+    // the window is told who the partners are, to move both while one is dragged
+    assert_eq!(sketchcraft::scene::build(&e.model, e.ctx)["cages"][g.to_string()]["mirror"], json!([3, 2, 1, 0, 7, 6, 5, 4]));
     // an edge loop around the box: across the vertical edge 0-4, all four sides split
     let r = run(&mut e, json!({"cmd":"cage_edit","id":g,"op":{"kind":"insert_loop","edge":[0,4],"t":0.5}}));
     assert_eq!(r["points"].as_array().unwrap().len(), 4, "a ring of 4 new points");

@@ -181,3 +181,26 @@ fn install_turn_off_and_remove_a_plugin() {
 
     std::fs::remove_dir_all(&home).ok();
 }
+
+/// A library other SketchUp extensions load from has a file for each thing it does: more than a plugin of ours may have.
+#[test]
+fn a_ruby_extension_may_have_many_files() {
+    let home = std::env::temp_dir().join(format!("sc-plugins-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    std::env::set_var("SKETCHCRAFT_DOC", home.join("live.sketchcraft"));
+    let mut e = Engine::new();
+    let names: Vec<String> = (0..100).map(|i| format!("big_lib/part{i}.rb")).collect();
+    let mut files: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "# a part")).collect();
+    files.push(("big_lib.rb", "require 'big_lib/part1'"));
+    let r = run(&mut e, json!({"cmd": "install_plugin", "data": b64(&zip_of(&files)), "name": "big_lib.rbz"}));
+    assert_eq!(r["ok"], true, "{r}");
+    let list = run(&mut e, json!({"cmd": "plugins"}));
+    let p = list["plugins"].as_array().unwrap().iter().find(|p| p["id"] == "big-lib").unwrap_or_else(|| panic!("{list}")).clone();
+    assert_eq!(p["files"].as_object().unwrap().len(), 101);
+
+    // a JavaScript plugin still has at most 64
+    files.push(("plugin.json", r#"{"name":"Many","version":"1.0.0"}"#));
+    files.push(("main.js", ""));
+    let r = run(&mut e, json!({"cmd": "install_plugin", "data": b64(&zip_of(&files))}));
+    assert_eq!(r["ok"], false, "{r}");
+}

@@ -98,6 +98,26 @@ scene.collection.objects.link(cam)
 cam.location = eye
 cam.rotation_euler = (target - eye).to_track_quat("-Z", "Y").to_euler()
 scene.camera = cam
+# a keyed camera: where it is at every frame, as keyframes of Blender's own (they can be edited in the saved scene)
+cameras = (anim or {}).get("cameras") or []
+if cameras:
+    cam.rotation_mode = "QUATERNION"
+    turn = None
+    for i, c in enumerate(cameras):
+        at, to = Vector(c["eye"]), Vector(c["target"])
+        q = (to - at).to_track_quat("-Z", "Y")
+        # the short way round from the frame before
+        if turn is not None and q.dot(turn) < 0:
+            q.negate()
+        turn = q
+        cam.location, cam.rotation_quaternion = at, q
+        cam_data.angle_y = math.radians(c["fov"])
+        f = scene.frame_start + i
+        cam.keyframe_insert("location", frame=f)
+        cam.keyframe_insert("rotation_quaternion", frame=f)
+        cam_data.keyframe_insert("lens", frame=f)
+    say("camera keys:", len(cameras))
+    scene.frame_set(scene.frame_start)
 
 # ---- the sun, and a sky to match (or an HDRI, which is the light itself) ----------------------------------------------------------------------------------
 to_sun = Vector(cfg["sun"]).normalized()  # pointing at the sun

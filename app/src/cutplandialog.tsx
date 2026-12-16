@@ -1,13 +1,16 @@
-// Tools > Cut plan…: the Cut list's parts packed onto sheets and boards. Three views: the cutting diagram, the stock
-// and prices form, and the shopping summary, with the diagrams and the part labels as PDF files. The engine does the work
+// Tools > Cut plan…: the Cut list's parts packed onto sheets and boards. Its views: the parts list (cutparts.tsx), the
+// cutting diagram, the stock and prices form (cutstock.tsx), and the shopping summary, with the diagrams and the part labels as PDF files. The engine does the work
 // (cut_stock, cut_plan, export_cut_diagrams, export_cut_labels); the numbers and shapes are cutplan.ts.
 import { unpricedNote } from "./cutplannote";
+import { PartsList } from "./cutparts";
+import { StockEditor } from "./cutstock";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { pickSave } from "./files";
 import { cncCommand, defaultToolText } from "./joinery";
 import { useLocale } from "./locale";
 import type { Run } from "./panelkit";
 import {
+  bandLength,
   boardDiagram,
   formFromStock,
   lengthWords,
@@ -18,6 +21,7 @@ import {
   stockTitle,
   stockUnits,
   usedMaterials,
+  weightWords,
   type CutPlanReply,
   type Diagram,
   type StockForm,
@@ -25,7 +29,7 @@ import {
 import type { Sel } from "./selection";
 import { Sheet, SheetHead } from "./sheet";
 
-type View = "diagram" | "stock" | "buy" | "cnc";
+type View = "parts" | "diagram" | "stock" | "buy" | "cnc";
 const TINTS = ["#ecdec4", "#dee8d2", "#d2e0ec", "#eed6d6"];
 
 function DiagramSvg({ d, label }: { d: Diagram; label: string }) {
@@ -35,6 +39,11 @@ function DiagramSvg({ d, label }: { d: Diagram; label: string }) {
       {d.shapes.map((s) => (
         <g key={s.key} data-part={s.number}>
           <rect x={s.x} y={s.y} width={s.w} height={s.h} fill={TINTS[s.tint]} stroke="#1a1a1f" strokeWidth={0.8} />
+          {s.band?.map((on, k) => {
+            const [l, t, r, b] = [s.x + 2, s.y + 2, s.x + s.w - 2, s.y + s.h - 2];
+            const [x1, y1, x2, y2] = [[l, t, r, t], [r, t, r, b], [l, b, r, b], [l, t, l, b]][k];
+            return on ? <line key={k} data-band x1={x1} y1={y1} x2={x2} y2={y2} stroke="#be3c28" strokeWidth={2.5} /> : null;
+          })}
           {s.w > 26 && s.h > 14 && (
             <text x={s.x + s.w / 2} y={s.y + s.h / 2 - (s.h > 40 ? 4 : 0)} textAnchor="middle" dominantBaseline="middle" fontSize={Math.min(13, s.h * 0.4)} fontWeight={600} fill="#1a1a1f">
               #{s.number}
@@ -55,7 +64,7 @@ function DiagramSvg({ d, label }: { d: Diagram; label: string }) {
 export function CutPlanDialog({ sel, units, run, onClose, onSay }: { sel: Sel; units: string; run: Run; onClose: () => void; onSay: (text: string, bad?: boolean) => void }) {
   const { t } = useLocale();
   const su = stockUnits(units);
-  const [view, setView] = useState<View>("diagram");
+  const [view, setView] = useState<View>("parts");
   const [plan, setPlan] = useState<CutPlanReply | null>(null);
   const [form, setForm] = useState<StockForm | null>(null);
   const [pick, setPick] = useState(0);
@@ -99,12 +108,20 @@ export function CutPlanDialog({ sel, units, run, onClose, onSay }: { sel: Sel; u
     setView("diagram");
   };
 
-  const save = async (kind: "diagrams" | "svg" | "labels") => {
-    const ext = kind === "svg" ? "svg" : "pdf";
-    const path = await pickSave(`${t(kind === "labels" ? "cut.labelsFile" : "cut.diagramsFile")}.${ext}`, ext, ext.toUpperCase());
+  const mark = async (ids: number[], patch: Record<string, unknown>) => {
+    const r = await run({ cmd: "cut_part", ids, ...patch });
+    if (!r.ok) return onSay(r.error ?? t("cut.err.generic"), true);
+    // a new banding joins the stock form
+    setForm(null);
+    await load();
+  };
+
+  const save = async (kind: "diagrams" | "svg" | "labels" | "list") => {
+    const ext = kind === "svg" ? "svg" : kind === "list" ? "csv" : "pdf";
+    const path = await pickSave(`${t(kind === "labels" ? "cut.labelsFile" : kind === "list" ? "cut.view.parts" : "cut.diagramsFile")}.${ext}`, ext, ext.toUpperCase());
     if (!path) return;
     const ids = [...sel.groups, ...sel.instances];
-    const r = await run({ cmd: kind === "labels" ? "export_cut_labels" : "export_cut_diagrams", path, ...(ids.length ? { ids } : {}) });
+    const r = await run({ cmd: kind === "labels" ? "export_cut_labels" : kind === "list" ? "export_cut_list" : "export_cut_diagrams", path, ...(ids.length ? { ids } : {}) });
     if (r.ok) onSay(t("cut.saved").replace("{file}", () => String(path.split("/").pop() ?? path)));
   };
 
@@ -121,70 +138,11 @@ export function CutPlanDialog({ sel, units, run, onClose, onSay }: { sel: Sel; u
     if (r.ok) onSay(t("cut.cnc.saved").replace("{file}", () => String(path.split("/").pop() ?? path)).replace("{n}", () => String(String(r.count ?? ""))));
   };
 
-  const imperial = su === "in";
   const body = () => {
     if (!plan) return null;
-    if (plan.summary.parts === 0) return <p>{t("cut.none")}</p>;
-    if (view === "stock" && form) {
-      const set = (k: keyof StockForm, v: string) => setForm({ ...form, [k]: v });
-      const unit = imperial ? "in" : "mm";
-      return (
-        <div className="cut-stock">
-          <div className="row gap" style={{ flexWrap: "wrap" }}>
-            <label className="field">
-              <span>{t("cut.kerf")} ({unit})</span>
-              <input value={form.kerf} onChange={(e) => set("kerf", e.target.value)} aria-label={t("cut.kerf")} inputMode="decimal" />
-            </label>
-            <label className="field">
-              <span>{t("cut.trim")} ({unit})</span>
-              <input value={form.trim} onChange={(e) => set("trim", e.target.value)} aria-label={t("cut.trim")} inputMode="decimal" />
-            </label>
-            <label className="field">
-              <span>{t("cut.sheetSize")} ({unit})</span>
-              <input value={form.sheet} onChange={(e) => set("sheet", e.target.value)} aria-label={t("cut.sheetSize")} />
-            </label>
-            <label className="field">
-              <span>{t("cut.boardLengths")} ({unit})</span>
-              <input value={form.boardLengths} onChange={(e) => set("boardLengths", e.target.value)} aria-label={t("cut.boardLengths")} />
-            </label>
-            <label className="field" style={{ width: 64 }}>
-              <span>{t("cut.currency")}</span>
-              <input value={form.currency} maxLength={8} onChange={(e) => set("currency", e.target.value)} aria-label={t("cut.currency")} />
-            </label>
-          </div>
-          <table className="cut-prices" style={{ width: "100%", margin: "10px 0" }}>
-            <thead>
-              <tr>
-                <th style={{ textAlign: "left" }}>{t("cut.material")}</th>
-                <th>{t("cut.pricePerSheet")}</th>
-                <th>{t("cut.pricePerBoard")}</th>
-                <th>{t("cut.pricePerBf")}</th>
-                <th>{t("cut.grain")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {Object.entries(form.materials).map(([name, m]) => {
-                const edit = (patch: Partial<typeof m>) => setForm({ ...form, materials: { ...form.materials, [name]: { ...m, ...patch } } });
-                return (
-                  <tr key={name} data-material={name}>
-                    <td>{name || t("cut.noMaterial")}</td>
-                    <td><input value={m.sheetPrice} inputMode="decimal" onChange={(e) => edit({ sheetPrice: e.target.value })} aria-label={`${name || t("cut.noMaterial")} ${t("cut.pricePerSheet")}`} /></td>
-                    <td><input value={m.boardPrice} inputMode="decimal" onChange={(e) => edit({ boardPrice: e.target.value })} aria-label={`${name || t("cut.noMaterial")} ${t("cut.pricePerBoard")}`} /></td>
-                    <td><input value={m.boardFootPrice} inputMode="decimal" onChange={(e) => edit({ boardFootPrice: e.target.value })} aria-label={`${name || t("cut.noMaterial")} ${t("cut.pricePerBf")}`} /></td>
-                    <td style={{ textAlign: "center" }}><input type="checkbox" checked={m.grain} onChange={(e) => edit({ grain: e.target.checked })} aria-label={`${name || t("cut.noMaterial")} ${t("cut.grain")}`} /></td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          <p className="muted" style={{ margin: "4px 0" }}>{t("cut.stockNote")}</p>
-          {error && <p role="alert" style={{ color: "var(--bad, #e5383b)" }}>{error}</p>}
-          <div className="row gap">
-            <button className="btn small primary" onClick={() => void apply()}>{t("cut.apply")}</button>
-          </div>
-        </div>
-      );
-    }
+    if (plan.lines.length === 0) return <p>{t("cut.none")}</p>;
+    if (view === "parts") return <PartsList plan={plan} units={su} mark={mark} />;
+    if (view === "stock" && form) return <StockEditor form={form} setForm={setForm} units={su} error={error} onApply={() => void apply()} />;
     if (view === "cnc") {
       return (
         <div className="cut-cnc">
@@ -214,7 +172,9 @@ export function CutPlanDialog({ sel, units, run, onClose, onSay }: { sel: Sel; u
                 <th style={{ textAlign: "left" }}>{t("cut.material")}</th>
                 <th>{t("cut.sheets")}</th>
                 <th>{t("cut.boards")}</th>
+                <th>{t("cut.leftoversUsed")}</th>
                 <th>{t("cut.boardFeet")}</th>
+                <th>{t("cut.weight")}</th>
                 <th>{t("cut.cost")}</th>
               </tr>
             </thead>
@@ -224,15 +184,24 @@ export function CutPlanDialog({ sel, units, run, onClose, onSay }: { sel: Sel; u
                   <td>{c.material || t("cut.noMaterial")}</td>
                   <td style={{ textAlign: "center" }}>{c.sheets}</td>
                   <td style={{ textAlign: "center" }}>{c.boards}</td>
-                  <td style={{ textAlign: "center" }}>{c.boards ? c.board_feet.toFixed(2) : "–"}</td>
+                  <td style={{ textAlign: "center" }}>{c.leftovers || "–"}</td>
+                  <td style={{ textAlign: "center" }}>{c.board_feet ? c.board_feet.toFixed(2) : "–"}</td>
+                  <td style={{ textAlign: "center" }}>{c.weight ? weightWords(c.weight, su) : "–"}</td>
                   <td style={{ textAlign: "center" }}>{c.priced ? money(plan.cost.currency, c.cost) : t("cut.noPrice")}</td>
+                </tr>
+              ))}
+              {plan.bands.map((b) => (
+                <tr key={`band ${b.name}`} data-band={b.name}>
+                  <td>{t("cut.banding")}: {b.name}</td>
+                  <td colSpan={5} style={{ textAlign: "center" }}>{bandLength(b.length, su)}</td>
+                  <td style={{ textAlign: "center" }}>{b.priced ? money(plan.cost.currency, b.cost) : t("cut.noPrice")}</td>
                 </tr>
               ))}
             </tbody>
           </table>
           <p style={{ margin: "10px 0 4px" }} data-total={plan.cost.total}>
             <b>{t("cut.total")}: {money(plan.cost.currency, plan.cost.total)}</b>
-            {unpricedNote(plan.cost.by_material, t("cut.noPrice"))} · {t("cut.waste").replace("{pct}", () => String(String(plan.summary.waste_pct)))}
+            {unpricedNote([...plan.cost.by_material, ...plan.bands.map((b) => ({ material: b.name, priced: b.priced }))], t("cut.noPrice"))} · {t("cut.waste").replace("{pct}", () => String(String(plan.summary.waste_pct)))}
           </p>
         </div>
       );
@@ -263,6 +232,7 @@ export function CutPlanDialog({ sel, units, run, onClose, onSay }: { sel: Sel; u
             <p className="muted" style={{ margin: "2px 0 6px" }}>
               {stockTitle("sheet", sheet.index, plan.sheets.length, sheet.material, t)} · {lengthWords(sheet.size[0], su)} × {lengthWords(sheet.size[1], su)} · {t("cut.waste").replace("{pct}", () => String(String(sheet.waste_pct)))}
               {sheet.grain ? ` · ${t("cut.grainLong")}` : ""}
+              {sheet.leftover ? ` · ${t("cut.leftover")}` : ""}
             </p>
             <DiagramSvg d={sheetDiagram(sheet, 720, su)} label={stockTitle("sheet", sheet.index, plan.sheets.length, sheet.material, t)} />
           </>
@@ -271,6 +241,7 @@ export function CutPlanDialog({ sel, units, run, onClose, onSay }: { sel: Sel; u
           <>
             <p className="muted" style={{ margin: "2px 0 6px" }}>
               {stockTitle("board", board.index, plan.boards.length, board.material, t, board.stock)} · {lengthWords(board.length, su)} · {t("cut.waste").replace("{pct}", () => String(String(board.waste_pct)))}
+              {board.leftover ? ` · ${t("cut.leftover")}` : ""}
             </p>
             <DiagramSvg d={boardDiagram(board, 720, su)} label={stockTitle("board", board.index, plan.boards.length, board.material, t, board.stock)} />
           </>
@@ -285,10 +256,10 @@ export function CutPlanDialog({ sel, units, run, onClose, onSay }: { sel: Sel; u
   };
 
   return (
-    <Sheet onClose={onClose} label={t("cut.title")} width={780} className="cut-plan">
+    <Sheet onClose={onClose} label={t("cut.title")} width={860} className="cut-plan">
       <SheetHead title={t("cut.title")} note={plan ? t("cut.note").replace("{parts}", () => String(String(plan.summary.parts))).replace("{sheets}", () => String(String(plan.summary.sheets))).replace("{boards}", () => String(String(plan.summary.boards))).replace("{total}", () => String(money(plan.cost.currency, plan.cost.total))) : ""} />
       <div className="row gap" role="tablist" style={{ margin: "8px 0" }}>
-        {(["diagram", "stock", "buy", "cnc"] as const).map((v) => (
+        {(["parts", "diagram", "stock", "buy", "cnc"] as const).map((v) => (
           <button key={v} role="tab" aria-selected={view === v} className={`btn small${view === v ? " primary" : " ghost"}`} data-view={v} onClick={() => setView(v)}>
             {t(`cut.view.${v}`)}
           </button>
@@ -296,6 +267,7 @@ export function CutPlanDialog({ sel, units, run, onClose, onSay }: { sel: Sel; u
       </div>
       <div style={{ minHeight: 120 }}>{body()}</div>
       <div className="row gap" style={{ flexWrap: "wrap", marginTop: 10 }}>
+        <button className="btn small" data-action="export-list" disabled={!plan || plan.summary.parts === 0} onClick={() => void save("list")}>{t("cut.exportList")}</button>
         <button className="btn small" data-action="export-diagrams" disabled={!plan || plan.summary.parts === 0} onClick={() => void save("diagrams")}>{t("cut.exportDiagrams")}</button>
         <button className="btn small" data-action="export-svg" disabled={!plan || plan.summary.parts === 0} onClick={() => void save("svg")}>{t("cut.exportSvg")}</button>
         <button className="btn small" data-action="export-cnc" disabled={!plan || plan.summary.parts === 0} onClick={() => (setError(null), setView("cnc"))}>{t("cut.exportCnc")}</button>

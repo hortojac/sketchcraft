@@ -2,7 +2,7 @@
 // that page's display list (`sheet_ir`). Read only while Layout is showing, and again whenever the model changes
 // (your edits, undo, an agent's edits), so the paper always shows the model as it is.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import { exec, type Reply, type Scene } from "../engine";
 import type { Ir } from "./draw";
 import { useLocale } from "../locale";
@@ -24,6 +24,8 @@ export interface LayoutState {
   /** runs an engine command as the person (one undo step), as the rest of the app does */
   run: Run;
   scene: Scene | null;
+  /** goes into a viewport of the page to move the model in it (the paper sets it while it shows) */
+  goInside: MutableRefObject<((viewport: number) => void) | null>;
   say: (t: string, bad?: boolean) => void;
   ir: Ir | null;
   /** drawing the page (the engine is building it) */
@@ -54,6 +56,7 @@ export function useLayout({ active, scene, run, say }: { active: boolean; scene:
   const [drawing, setDrawing] = useState(false);
   const [irError, setIrError] = useState("");
   const seq = useRef(0);
+  const goInside = useRef<((viewport: number) => void) | null>(null);
 
   // the sheets, whenever the model changes while Layout shows
   useEffect(() => {
@@ -150,5 +153,5 @@ export function useLayout({ active, scene, run, say }: { active: boolean; scene:
     await run(c);
   };
 
-  return { sheets: ordered, ready, page, setPage, viewport: vpOk ? viewport : null, setViewport, item: itemOk ? item : null, setItem, run, scene, say, ir: ir && ir.sheet === pid ? ir : null, drawing, irError, add, duplicate, remove, rename, reorder };
+  return { sheets: ordered, ready, page, setPage, viewport: vpOk ? viewport : null, setViewport, item: itemOk ? item : null, setItem, run, scene, goInside, say, ir: ir && ir.sheet === pid ? ir : null, drawing, irError, add, duplicate, remove, rename, reorder };
 }

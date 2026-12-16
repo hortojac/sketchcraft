@@ -590,9 +590,18 @@ export function PluginFormDialog({ form, plugin, units, done, stop }: { form: Pl
       />
     );
   useEscapeToClose(() => done(null));
+  // ready to type over the first box, then Enter (with a mouse at hand: on a phone it would bring the keyboard up over the form)
+  const formEl = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (!window.matchMedia("(pointer: fine)").matches) return;
+    const box = formEl.current?.querySelector<HTMLInputElement>(".plugin-fields .plugin-field input[type=text]");
+    box?.focus();
+    box?.select();
+  }, []);
   return (
     <div className="sheet-backdrop" onClick={() => done(null)}>
       <form
+        ref={formEl}
         className={`sheet plugin-form${fields.some((f) => f.type === "region") ? " wide" : ""}`}
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => {
