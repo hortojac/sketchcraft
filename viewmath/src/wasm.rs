@@ -4,6 +4,7 @@
 use crate::brush::{self, Disc, Painted, Tri};
 use crate::lay::{self, Affine, Op, Pin, Pins};
 use crate::marquee::{Mark, Marquee};
+use crate::papersnap::{self, Lines, Reach, Took};
 use crate::smooth;
 use crate::snap::{self, Ask, Edge, Guide, Hit, Plane, Ray, Recent, Scene, View};
 use crate::units::{self, Unit};
@@ -753,4 +754,56 @@ pub unsafe extern "C" fn lay_picture(plane: *const lay::Plane, m: *mut Affine) -
 #[no_mangle]
 pub unsafe extern "C" fn lay_perspective(w: f64, h: f64, to: *const [lay::P; 4], out: *mut [f64; 16]) -> u32 {
     give(lay::perspective(w, h, *to), out)
+}
+
+// ---- snapping on a sheet ----
+
+/// What a snap gives: the frame (or the point, in the first two), and the lines it took (-1: none).
+#[repr(C)]
+pub struct Landed {
+    at: papersnap::Rect,
+    x: f64,
+    y: f64,
+}
+fn landed(at: papersnap::Rect, took: Took) -> Landed {
+    let place = |i: Option<usize>| i.map_or(-1.0, |i| i as f64);
+    Landed { at, x: place(took.x), y: place(took.y) }
+}
+
+/// A frame at `r` snapped to the `nx` upright and then `ny` level lines at `lines`. `handle` 0 to 7: that handle is
+/// dragged to (px, py); 8: the whole frame was moved there; 9: only the point (px, py).
+///
+/// # Safety
+/// `lines` holds as many as said and `out` has room for a [`Landed`], apart from it.
+#[no_mangle]
+pub unsafe extern "C" fn paper_snap(r: *const papersnap::Rect, handle: u32, px: f64, py: f64, lines: *const f64, nx: usize, ny: usize, grid: f64, near: f64, out: *mut Landed) {
+    let reach = Reach { grid, near };
+    let lines = Lines { xs: std::slice::from_raw_parts(lines, nx), ys: std::slice::from_raw_parts(lines.add(nx), ny) };
+    let (at, took) = match handle {
+        0..=7 => reach.handle(*r, handle, [px, py], lines),
+        8 => reach.frame(*r, lines),
+        _ => {
+            let ([x, y], took) = reach.free([px, py], lines);
+            ([x, y, 0.0, 0.0], took)
+        }
+    };
+    *out = landed(at, took);
+}
+
+/// Which of the `n` points at `points` is within `near` of (px, py), or -1.
+///
+/// # Safety
+/// `points` holds `n`.
+#[no_mangle]
+pub unsafe extern "C" fn paper_snap_point(px: f64, py: f64, points: *const paper::P, n: usize, near: f64) -> i32 {
+    Reach { grid: 0.0, near }.point([px, py], std::slice::from_raw_parts(points, n)).map_or(-1, |i| i as i32)
+}
+
+/// (px, py) on the nearest level, upright or 45 degree line from (ax, ay), to `out`.
+///
+/// # Safety
+/// `out` has room for a flat point.
+#[no_mangle]
+pub unsafe extern "C" fn paper_straight(ax: f64, ay: f64, px: f64, py: f64, out: *mut paper::P) {
+    *out = papersnap::straight([ax, ay], [px, py]);
 }

@@ -35,6 +35,9 @@ interface Exports {
   length_label(m: number, units: number, out: number): number;
   length_typed(text: number, n: number, units: number): number;
   lengths_typed(text: number, n: number, units: number, out: number, room: number): number;
+  paper_snap(r: number, handle: number, px: number, py: number, lines: number, nx: number, ny: number, grid: number, near: number, out: number): void;
+  paper_snap_point(px: number, py: number, points: number, n: number, near: number): number;
+  paper_straight(ax: number, ay: number, px: number, py: number, out: number): void;
   lay_after(m: number, first: number): void;
   lay_apply(m: number, points: number, n: number): void;
   lay_turn(x: number, y: number, degrees: number, sx: number, sy: number, out: number): void;
@@ -748,4 +751,53 @@ export function boxOnScreen(w: number, h: number, to: [P2, P2, P2, P2]): number[
   put2(f64, base, to);
   const out = base + 64;
   return wasm.lay_perspective(w, h, base, out) ? Array.from(f64.subarray(out / 8, out / 8 + 16)) : null;
+}
+
+// ---- snapping on a sheet (viewmath/src/papersnap.rs): paper millimetres, y down -----------------------------------------
+
+/** x, y, width, height */
+export type PaperRect = [number, number, number, number];
+/** Where the upright and the level lines are, the grid's spacing (0: no grid), and how near counts */
+export interface PaperLines {
+  xs: readonly number[];
+  ys: readonly number[];
+  grid: number;
+  near: number;
+}
+const MOVED = 8;
+const POINTED = 9;
+function paperSnap(r: PaperRect, how: number, p: P2, l: PaperLines): { at: PaperRect; x: number; y: number } {
+  if (!wasm) return { at: r, x: -1, y: -1 };
+  const [nx, ny] = [l.xs.length, l.ys.length];
+  const { base, f64 } = room(wasm, Math.ceil((10 + nx + ny) / 3));
+  const at = base / 8;
+  f64.set(r, at);
+  f64.set(l.xs, at + 10);
+  f64.set(l.ys, at + 10 + nx);
+  wasm.paper_snap(base, how, p[0], p[1], base + 80, nx, ny, l.grid, l.near, base + 32);
+  const [x, y, w, h, i, j] = f64.subarray(at + 4, at + 10);
+  return { at: [x, y, w, h], x: i, y: j };
+}
+/** A frame moved to `r`, snapped, and which lines it took (their places in the lists, or -1) */
+export const paperFrame = (r: PaperRect, l: PaperLines) => paperSnap(r, MOVED, [0, 0], l);
+/** A frame with handle `handle` (0 top left, clockwise to 7 left) dragged to `p` */
+export const paperHandle = (r: PaperRect, handle: number, p: P2, l: PaperLines) => paperSnap(r, handle, p, l);
+/** A point on its own */
+export function paperPoint(p: P2, l: PaperLines): { at: P2; x: number; y: number } {
+  const s = paperSnap([p[0], p[1], 0, 0], POINTED, p, l);
+  return { at: [s.at[0], s.at[1]], x: s.x, y: s.y };
+}
+/** Which of `points` is nearest `p`, within `near`; -1 for none */
+export function paperNearest(p: P2, points: readonly P2[], near: number): number {
+  if (!wasm || !points.length) return -1;
+  const { base, f64 } = room(wasm, points.length);
+  put2(f64, base, points);
+  return wasm.paper_snap_point(p[0], p[1], base, points.length, near);
+}
+/** `p` moved so that its line from `a` is level, upright or at 45°, whichever is nearest */
+export function paperStraight(a: P2, p: P2): P2 {
+  if (!wasm) return p;
+  const { base, f64 } = room(wasm, 1);
+  wasm.paper_straight(a[0], a[1], p[0], p[1], base);
+  return take2(f64, base, 1)[0];
 }
