@@ -157,3 +157,54 @@ fn a_view_picked_for_a_viewport_is_pinned_on_that_view() {
     assert!(item.get("scene").is_none_or(|s| s.is_null()), "{item}");
     assert_eq!(item["anchor"], json!([3.0, 1.0, 1.2]), "{item}");
 }
+
+/// Look inside a viewport (a preview, which keeps the scene's copy of the model but no drawing).
+fn preview(e: &mut Engine, v: u64) {
+    ok(e, json!({"cmd": "viewport_look", "id": v, "pan_mm": [1, 0], "preview": true}));
+}
+
+#[test]
+fn a_scene_copy_kept_by_a_preview_does_not_outlive_a_change() {
+    let (mut e, s, a, _) = model();
+    let v = viewport(&mut e, s, "left", false);
+    e.drawings.clear();
+    preview(&mut e, v);
+    ok(&mut e, json!({"cmd": "delete", "ids": [a]}));
+    let kept = e.sheet_page(s as u32).unwrap().items;
+    assert!(kept == e.sheet_page_fresh(s as u32).unwrap().items, "a deleted box must not come back from a kept scene copy");
+}
+
+#[test]
+fn a_scene_copy_never_reaches_another_document() {
+    let dir = std::env::temp_dir().join(format!("sc-vpscene-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // document B: one box, a scene "left" from the same place
+    let mut b = Engine::new();
+    ok(&mut b, json!({"cmd": "units", "units": "m"}));
+    block(&mut b, 10.0);
+    ok(&mut b, json!({"cmd": "save_view", "name": "left", "eye": [-8, -12, 9], "target": [3, 1, 1], "fov": 40}));
+    let bs = ok(&mut b, json!({"cmd": "sheet_add", "paper": "a3"}))["sheet"].as_u64().unwrap();
+    viewport(&mut b, bs, "left", false);
+    let path = dir.join("b.sketchcraft");
+    ok(&mut b, json!({"cmd": "save", "path": path}));
+    // document A previewed, then B opened in the same engine
+    let (mut e, s, ..) = model();
+    let v = viewport(&mut e, s, "left", false);
+    e.drawings.clear();
+    preview(&mut e, v);
+    ok(&mut e, json!({"cmd": "open", "path": path}));
+    let s = e.model.sheets.keys().copied().next().unwrap();
+    let kept = e.sheet_page(s).unwrap().items;
+    assert!(kept == e.sheet_page_fresh(s).unwrap().items, "document A's scene must not be drawn on document B");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn only_a_few_scene_copies_are_kept() {
+    let (mut e, s, ..) = model();
+    for name in ["both", "left", "cut"] {
+        viewport(&mut e, s, name, false);
+    }
+    e.sheet_page(s as u32).unwrap();
+    assert!(e.drawings.scenes_kept() <= sketchcraft::draft::cache::SCENES_KEPT);
+}

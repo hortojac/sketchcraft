@@ -19,6 +19,9 @@ What changed in each SketchCraft release, newest first. The format follows
   saving the scene again updates the viewports that follow it. Picking a view for a viewport also centres it on
   that view, instead of where the old view was pinned, which could leave the drawing out of the frame.
 
+### Security
+- **Hardening for 0.3.21.**
+
 ## [0.3.20] - 2026-12-15
 
 ### Added
