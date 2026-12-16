@@ -47,7 +47,7 @@ pub enum Volume {
         z: Option<(f64, f64)>,
         floor: Option<f64>,
         half: Option<(DVec3, DVec3)>,
-        /// its camera comes from a saved view looked up by name
+        /// its camera comes from a saved view looked up by name, or it follows a scene
         views: bool,
     },
 }
@@ -70,7 +70,7 @@ impl Volume {
             let proj = Proj::new(DVec3::from(a), DVec3::NEG_Z, 1000.0 / d, centre);
             // from the floor (edges lying on it are left out, edges reaching 1 cm below it drawn) through the cut, and
             // overhead up to 2.8 m above the floor
-            return Volume::Prism { proj, rect, z: Some((floor - 0.02, z.max(floor + 2.8) + 0.05)), floor: Some(floor), half: None, views: false };
+            return Volume::Prism { proj, rect, z: Some((floor - 0.02, z.max(floor + 2.8) + 0.05)), floor: Some(floor), half: None, views: v.scene.is_some() };
         }
         let Some(d) = scale.filter(|_| !v.raster) else { return Volume::Raster };
         let Some(a) = v.anchor else { return Volume::All };
@@ -79,7 +79,8 @@ impl Volume {
             return Volume::All;
         }
         let proj = Proj::new(DVec3::from(a), look, 1000.0 / d, centre);
-        Volume::Prism { proj, rect, z: None, floor: None, half: super::project::section_of(v), views }
+        // a viewport that follows a scene changes with it (its tags, what it hides, its cut)
+        Volume::Prism { proj, rect, z: None, floor: None, half: super::project::section_of(v).or_else(|| super::project::clip_of(v)), views: views || v.scene.is_some() }
     }
 
     fn sees(&self, b: &Bx, below: f64) -> bool {
@@ -192,11 +193,14 @@ struct Inner {
     busy: usize,
     /// the model's world geometry, for the model as it is now (dropped with any change that reaches a drawing)
     world: Option<Arc<World>>,
+    /// the model as each saved view shows it, for viewports that follow one (#769), kept with the epoch it was made
+    /// in and dropped with any change that reaches a drawing
+    scenes: HashMap<String, (u64, Arc<SceneModel>)>,
 }
 
 impl Default for Inner {
     fn default() -> Self {
-        Inner { map: HashMap::new(), bytes: 0, budget: DEFAULT_BUDGET, clock: 0, epoch: 0, stats: Stats::default(), recent: Vec::new(), ticket: 0, busy: 0, world: None }
+        Inner { map: HashMap::new(), bytes: 0, budget: DEFAULT_BUDGET, clock: 0, epoch: 0, stats: Stats::default(), recent: Vec::new(), ticket: 0, busy: 0, world: None, scenes: HashMap::new() }
     }
 }
 
@@ -229,6 +233,23 @@ impl Drawings {
     /// The world geometry of the model as it is now, shared by the drawings until it changes.
     pub fn world(&self) -> Arc<World> {
         self.lock().world.get_or_insert_with(Default::default).clone()
+    }
+
+    /// `m` as the saved view `name` shows it (`SceneModel::of`), made once per scene and shared until the model
+    /// changes: a sheet's viewports that follow it, and every frame of moving inside one. `epoch` is the one `m` was
+    /// read at; a copy made from an older model is neither handed out nor kept.
+    pub fn scene_model(&self, m: &Model, name: &str, epoch: u64) -> Option<Arc<SceneModel>> {
+        if let Some((e, s)) = self.lock().scenes.get(name) {
+            if *e == epoch {
+                return Some(s.clone());
+            }
+        }
+        let made = Arc::new(SceneModel::of(m, name)?);
+        let mut g = self.lock();
+        if g.epoch == epoch {
+            g.scenes.insert(name.to_string(), (epoch, made.clone()));
+        }
+        Some(made)
     }
     pub fn bytes(&self) -> usize {
         self.lock().bytes
@@ -317,6 +338,7 @@ impl Drawings {
         // a drawing in progress may have read the model before the change
         g.epoch += 1;
         g.world = None;
+        g.scenes.clear();
         gone.len()
     }
 
@@ -326,6 +348,7 @@ impl Drawings {
         let n = g.map.len() as u64;
         g.map.clear();
         g.world = None;
+        g.scenes.clear();
         g.bytes = 0;
         g.stats.dropped += n;
         g.epoch += 1;
@@ -388,6 +411,40 @@ fn evict(g: &mut Inner) {
             g.bytes -= e.bytes;
             g.stats.evicted += 1;
         }
+    }
+}
+
+// ---- a scene's view of the model ----------------------------------------------------------------------------
+
+/// The model as a saved view shows it: the scene's tags, and what it hides or shows alone, applied to a copy (#769).
+/// A viewport that follows a scene is drawn from this, so what the 3D view shows now (another scene, something
+/// hidden by hand) doesn't reach the sheet. It has its own world geometry (`World` keeps the first model it sees).
+pub struct SceneModel {
+    pub m: Model,
+    /// without its environment, when it has one (else `m` is that too: see `bm()`)
+    without_env: Option<Model>,
+    pub world: Arc<World>,
+}
+
+impl SceneModel {
+    /// None when there is no scene `name`, or it only remembers a camera: the model is drawn as it is.
+    pub fn of(m: &Model, name: &str) -> Option<SceneModel> {
+        let v = m.views.iter().find(|v| v.name == name)?;
+        if v.tags.is_none() && v.hidden.is_none() && v.only.is_none() {
+            return None;
+        }
+        let mut c = m.clone();
+        c.apply_view(v);
+        let without_env = match crate::environment::without(&c) {
+            std::borrow::Cow::Owned(b) => Some(b),
+            std::borrow::Cow::Borrowed(_) => None,
+        };
+        Some(SceneModel { m: c, without_env, world: Default::default() })
+    }
+
+    /// The scene's model without its environment (what drawings measure the building by).
+    pub fn bm(&self) -> &Model {
+        self.without_env.as_ref().unwrap_or(&self.m)
     }
 }
 

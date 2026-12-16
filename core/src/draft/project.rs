@@ -380,6 +380,12 @@ pub(crate) fn section_of(v: &ViewportSpec) -> Option<(DVec3, DVec3)> {
     v.section.map(|s| (DVec3::new(s[0], s[1], s[2]), DVec3::new(s[3], s[4], 0.0).normalize_or_zero()))
 }
 
+/// The section cut of the scene a 3D viewport follows: the plane through the origin, keeping the side the normal
+/// points to (#769). Not a building section: it changes nothing about where the view looks from.
+pub(crate) fn clip_of(v: &ViewportSpec) -> Option<(DVec3, DVec3)> {
+    v.clip.map(|c| (DVec3::new(c[0], c[1], c[2]), DVec3::new(c[3], c[4], c[5]).normalize_or_zero())).filter(|(_, n)| n.length_squared() > 0.5)
+}
+
 /// Where a true elevation (or a section) is seen from: the way from the model toward the viewer.
 pub(crate) fn elev_dir_of(v: &ViewportSpec) -> Option<DVec3> {
     if let Some((_, look)) = section_of(v) {
@@ -442,7 +448,7 @@ pub(super) fn view(cv: &mut Cv, m: &Model, bm: &Model, v: &ViewportSpec, pens: &
     let k = 1000.0 / d;
     let proj = Proj::new(anchor, look, k, [v.x + v.w / 2.0, v.y + v.h / 2.0]);
     let rect = [v.x, v.y, v.w, v.h];
-    let hv = View { m, proj: proj.clone(), rect, clip: sec, beyond: v.beyond, pens, inject_panic: false, cover: true };
+    let hv = View { m, proj: proj.clone(), rect, clip: sec.or_else(|| clip_of(v)), beyond: v.beyond, pens, inject_panic: false, cover: true };
     let lines = hv.lines()?;
     cv.clipped(v.x * PT, y(v.y + v.h), v.w * PT, v.h * PT, |cv| {
         cv.out.extend(lines);
@@ -549,6 +555,10 @@ fn raster(cv: &mut Cv, m: &Model, v: &ViewportSpec, pens: &Pens, sec: Option<(DV
         o.camera = Some(CameraSpec { eye: eye.to_array(), target: center.to_array(), fov: 40.0 });
     } else {
         o.view = v.view.clone();
+    }
+    if o.clip.is_none() {
+        // the section cut of the scene it follows, as the 3D view shows it
+        o.clip = clip_of(v).map(|(p, n)| [p.x, p.y, p.z, n.x, n.y, n.z]);
     }
     if let Some(s) = &v.scale {
         if let Ok(d) = scale_of(s) {
