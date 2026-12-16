@@ -53,8 +53,18 @@ pub fn build_with(m: &Model, sheet: &str, project: &str, pages: Vec<PageSpec>, b
 
 /// `build_with`, with kept drawings and page numbers (`Opts`).
 #[allow(clippy::too_many_arguments)]
-pub fn build_opts(m: &Model, sheet: &str, project: &str, mut pages: Vec<PageSpec>, blueprint: bool, notes: &[String], date: &str, fill: bool, o: Opts) -> Result<Doc> {
+pub fn build_opts(m: &Model, sheet: &str, project: &str, pages: Vec<PageSpec>, blueprint: bool, notes: &[String], date: &str, fill: bool, o: Opts) -> Result<Doc> {
     let (sw, sh) = sheet_mm(sheet)?;
+    build_opts_size(m, sw, sh, project, pages, blueprint, notes, date, fill, o)
+}
+
+/// `build_opts` with the paper's size given in millimetres: a sheet of a size the named sizes don't cover (a LayOut
+/// page of its own size) is drawn as big as it is.
+#[allow(clippy::too_many_arguments)]
+pub fn build_opts_size(m: &Model, sw: f64, sh: f64, project: &str, mut pages: Vec<PageSpec>, blueprint: bool, notes: &[String], date: &str, fill: bool, o: Opts) -> Result<Doc> {
+    if !sw.is_finite() || !sh.is_finite() || sw <= 0.0 || sh <= 0.0 {
+        bail!("that sheet has no size");
+    }
     if fill {
         // saved views in a grid, or the four standard views
         let defaults = crate::layout::default_specs(m);

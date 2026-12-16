@@ -3963,6 +3963,7 @@ dependencies = [
  "image",
  "libc",
  "pdf-writer",
+ "quick-xml",
  "serde",
  "serde_json",
  "sketchcraft-viewmath",

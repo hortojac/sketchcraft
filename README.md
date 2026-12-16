@@ -82,8 +82,8 @@ Italiano, Français, Español, Deutsch, Português, 简体中文, 日本語, Bah
 You already know how. Same tools (Push/Pull, Follow Me, Offset, tape measure,
 groups and components, tags), the same way of typing sizes as you go (`5,4`,
 `8'6"`, `250cm`), and you can bring your SketchUp shortcuts with you. Your
-`.skp` files open, from SketchUp 6 up to today's, and many of SketchUp's free
-Ruby scripts run too.
+`.skp` and LayOut `.layout` files open, from SketchUp 6 up to today's, and many
+of SketchUp's free Ruby scripts run too.
 
 A side-by-side of the tools and shortcuts, and what is different, is in
 [Coming from SketchUp](docs/guide/11-from-sketchup.md).
@@ -93,6 +93,7 @@ A side-by-side of the tools and shortcuts, and what is different, is in
 | | |
 | --- | --- |
 | **SketchUp** (`.skp`) | versions 6 to 8 and 2013 onward |
+| **SketchUp LayOut** (`.layout`) | pages as editable linework, labels, dimensions and pictures |
 | **AutoCAD** (`.dwg`, `.dxf`) | DXF on its own; DWG with a free helper |
 | **Revit, ArchiCAD** (`.ifc`) | with a free helper; SketchCraft shows how to set it up |
 | **3D models** (`.fbx`, `.obj`) | |

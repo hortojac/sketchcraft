@@ -36,6 +36,7 @@ What changed in each SketchCraft release, newest first. The format follows
 ## [0.3.20] - 2026-12-15
 
 ### Added
+- **SketchUp LayOut documents open directly.** File > Open and File > Import now read `.layout` packages natively: each page becomes editable linework, labels, dimensions and picture faces, with LayOut layers kept as tags. Every page also becomes a sheet in the Layout workspace, showing the page at its own size with its text and dimensions as editable paper items, so opening a `.layout` lands you on its pages. Double-clicking a `.layout` file opens it in the desktop app, and browser and phone imports use the same reader.
 - **Photo scan (Refs #591).** Views > Photo scan…: photos taken all the way round a piece of furniture become a model at its
   real size, from one side you measured. On a Mac (macOS 13 or later) the photos are turned into a scan by Apple's Object
   Capture, on your own computer, with nothing uploaded. On any desktop, **Open a scan (.obj)…** takes a scan made elsewhere.

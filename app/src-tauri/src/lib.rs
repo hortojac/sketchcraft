@@ -50,19 +50,19 @@ fn handoff_close(app: tauri::AppHandle) {
     let _ = app;
 }
 
-/// .sketchcraft files the system asked this app to open (a double-click in Explorer or Finder, "Open with", a second
+/// .sketchcraft and .layout files the system asked this app to open (a double-click in Explorer or Finder, "Open with", a second
 /// launch) that the page has not taken yet. The page opens them with File > Open's own path (#377).
 #[derive(Default)]
 struct OpenQueue(Mutex<Vec<String>>);
 
-/// The first argument that names an existing .sketchcraft file; the program name (the first argument), flags and
-/// anything else are skipped.
-fn model_arg<I: IntoIterator<Item = String>>(args: I) -> Option<std::path::PathBuf> {
-    args.into_iter().skip(1).filter(|a| !a.starts_with('-')).map(std::path::PathBuf::from).find(|p| is_model_file(p))
+/// The first argument that names an existing file SketchCraft can open; the program name (the first argument), flags
+/// and anything else are skipped.
+fn open_arg<I: IntoIterator<Item = String>>(args: I) -> Option<std::path::PathBuf> {
+    args.into_iter().skip(1).filter(|a| !a.starts_with('-')).map(std::path::PathBuf::from).find(|p| is_openable_file(p))
 }
 
-fn is_model_file(p: &std::path::Path) -> bool {
-    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("sketchcraft")) && p.is_file()
+fn is_openable_file(p: &std::path::Path) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("sketchcraft") || e.eq_ignore_ascii_case("layout")) && p.is_file()
 }
 
 /// Queue a file for the page and tell it to look (it also looks once when it starts, so an early file isn't lost).
@@ -461,21 +461,22 @@ mod tests {
     }
 
     #[test]
-    fn the_first_existing_model_argument_is_the_one_to_open() {
+    fn the_first_existing_open_argument_is_the_one_to_open() {
         let dir = std::env::temp_dir().join(format!("sc377-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (a, b, other) = (dir.join("a.sketchcraft"), dir.join("B.SKETCHCRAFT"), dir.join("c.txt"));
-        for f in [&a, &b, &other] {
+        let (a, b, layout, other) = (dir.join("a.sketchcraft"), dir.join("B.SKETCHCRAFT"), dir.join("drawing.layout"), dir.join("c.txt"));
+        for f in [&a, &b, &layout, &other] {
             std::fs::write(f, "x").unwrap();
         }
         let s = |p: &std::path::Path| p.to_string_lossy().into_owned();
         let argv = |rest: Vec<String>| std::iter::once("sketchcraft.exe".to_string()).chain(rest);
-        assert_eq!(model_arg(argv(vec![])), None);
-        assert_eq!(model_arg(argv(vec!["--flag".into(), s(&other), s(&dir.join("missing.sketchcraft"))])), None);
-        assert_eq!(model_arg(argv(vec!["--x".into(), s(&other), s(&b), s(&a)])), Some(b.clone()));
-        assert_eq!(model_arg(argv(vec![s(&a), s(&b)])), Some(a.clone()));
+        assert_eq!(open_arg(argv(vec![])), None);
+        assert_eq!(open_arg(argv(vec!["--flag".into(), s(&other), s(&dir.join("missing.sketchcraft"))])), None);
+        assert_eq!(open_arg(argv(vec!["--x".into(), s(&other), s(&b), s(&a)])), Some(b.clone()));
+        assert_eq!(open_arg(argv(vec![s(&a), s(&b)])), Some(a.clone()));
+        assert_eq!(open_arg(argv(vec![s(&layout)])), Some(layout.clone()));
         // the program's own name is never taken, even if it looks like a model
-        assert_eq!(model_arg(vec![s(&a)]), None);
+        assert_eq!(open_arg(vec![s(&a)]), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -519,7 +520,7 @@ pub fn run() {
     #[cfg(desktop)]
     if let Some(dir) = &endpoint {
         let cwd = std::env::current_dir().unwrap_or_default();
-        let file = model_arg(std::env::args().enumerate().map(|(i, a)| if i == 0 { a } else { handoff::resolve(&a, &cwd).to_string_lossy().into_owned() }));
+        let file = open_arg(std::env::args().enumerate().map(|(i, a)| if i == 0 { a } else { handoff::resolve(&a, &cwd).to_string_lossy().into_owned() }));
         if handoff::forward(dir, file.as_deref()) {
             return;
         }
@@ -549,7 +550,7 @@ pub fn run() {
             }
             // Windows and Linux hand the double-clicked file over as an argument (macOS sends an Opened event, below)
             #[cfg(desktop)]
-            if let Some(p) = model_arg(std::env::args()) {
+            if let Some(p) = open_arg(std::env::args()) {
                 queue_open(app.handle(), &p);
             }
             // later launches hand their file to this one (the Drop removes the endpoint file on a normal exit)
@@ -594,7 +595,7 @@ pub fn run() {
             // macOS: Finder sends the file as an event, at launch and while running
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Opened { urls } = &event {
-                for p in urls.iter().filter_map(|u| u.to_file_path().ok()).filter(|p| is_model_file(p)) {
+                for p in urls.iter().filter_map(|u| u.to_file_path().ok()).filter(|p| is_openable_file(p)) {
                     queue_open(app, &p);
                 }
             }
