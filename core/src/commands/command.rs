@@ -1079,6 +1079,28 @@ pub enum Command {
         #[serde(default)]
         top_level: bool,
     },
+    /// Import a SketchUp LayOut document (.layout): its pages become editable linework, text, dimensions and pictures.
+    ImportLayout {
+        #[serde(default)]
+        path: Option<String>,
+        /// the package's bytes as base64, instead of a path (the browser and phone send this)
+        #[serde(default)]
+        data: Option<String>,
+        #[serde(default)]
+        at: [f64; 3],
+        #[serde(default)]
+        name: Option<String>,
+        /// one page only, counted from 1; all pages by default
+        #[serde(default)]
+        page: Option<usize>,
+        /// the person opened the document as the model: its pages land at the top level.
+        #[serde(default)]
+        top_level: bool,
+        /// replace the current model with the document, but only after the whole document has been read
+        /// successfully. The app uses this for File > Open and for a document opened by the desktop.
+        #[serde(default)]
+        replace: bool,
+    },
     /// Solid tools on closed groups / components: union, subtract,
     /// intersect, trim, split, outer_shell. Subtract and trim: the first
     /// cuts the second.

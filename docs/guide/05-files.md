@@ -95,8 +95,9 @@ says which one and why.
 
 | Format | From | Notes |
 | --- | --- | --- |
-| `.sketchcraft` | SketchCraft | your own models (**Import…** is named for it: **Import SketchCraft, SketchUp, CAD or OBJ…**) |
+| `.sketchcraft` | SketchCraft | your own models (**Import…** is named for it: **Import SketchCraft, SketchUp, LayOut, CAD or OBJ…**) |
 | `.skp` | SketchUp 6 to 8 and 2013 onward | geometry, groups, components, colors and textures |
+| `.layout` | SketchUp LayOut | each page becomes editable linework, labels, dimensions, filled shapes and picture faces; layers become tags |
 | `.dwg`, `.dxf` | AutoCAD and most CAD apps | DXF works on its own. DWG needs a free helper (below) |
 | `.ifc` | Revit, ArchiCAD and other BIM apps | needs a free helper (below). Each element becomes a group, tagged by storey |
 | `.fbx`, `.obj` | Blender, game and 3D apps | |
@@ -106,6 +107,12 @@ says which one and why.
 the model looks as it did in SketchUp. **Import…** keeps your current view. Pictures sit where SketchUp puts them, and
 a component shaped like a hole (a socket, a bench dog hole) shows its face with the outline cut out, so you can see into it.
 After importing from SketchUp, OBJ or FBX, **Tools › Mesh › Merge by distance** joins points that sit on top of each other.
+
+A SketchUp LayOut `.layout` file opens as a new, unsaved SketchCraft model and the Layout workspace opens with it: every
+page is a sheet showing the page at its own size, with its text and dimensions as editable items on the paper. The page's
+linework is an editable group, LayOut layers are tags, and text and dimensions remain editable annotations. Linear
+dimensions keep the measurement shown on the LayOut sheet (including its drawing scale). Pictures become textured faces.
+Unsupported LayOut entities are counted in the import message instead of being silently dropped.
 
 ### The DWG and IFC helpers
 

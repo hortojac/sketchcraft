@@ -27,8 +27,12 @@ impl Engine {
     /// How a saved sheet prints: its paper, project name, notes and blueprint look (from the sheet's own fields).
     fn sheet_look(&self, sheet: Id) -> Result<(String, String, Vec<String>, bool, f64, f64)> {
         let Some(s) = self.model.sheets.get(&sheet) else { bail!("no sheet {sheet} (sheets_info lists them)") };
-        let known = crate::layout::sheet_mm(&s.paper.name).ok().filter(|(w, h)| (w - s.paper.w_mm).abs() < 0.5 && (h - s.paper.h_mm).abs() < 0.5);
-        let Some((w, h)) = known else { bail!("sheet {sheet} is {} x {} mm, not a standard size the drawing knows", s.paper.w_mm, s.paper.h_mm) };
+        // a named size the drawing knows, or the sheet's own millimetres (a LayOut page of its own size)
+        let size = crate::layout::sheet_mm(&s.paper.name).ok().filter(|(w, h)| (w - s.paper.w_mm).abs() < 0.5 && (h - s.paper.h_mm).abs() < 0.5).or_else(|| {
+            let (w, h) = (s.paper.w_mm, s.paper.h_mm);
+            (w.is_finite() && h.is_finite() && (10.0..=3000.0).contains(&w) && (10.0..=3000.0).contains(&h)).then_some((w, h))
+        });
+        let Some((w, h)) = size else { bail!("sheet {sheet} is {} x {} mm, not a size the drawing knows", s.paper.w_mm, s.paper.h_mm) };
         let project = s.fields.get("project").cloned().unwrap_or_default();
         let notes = s.fields.get("notes").map(|n| n.lines().map(str::to_string).collect()).unwrap_or_default();
         let blueprint = s.fields.get("blueprint").is_some_and(|b| b == "true");
@@ -72,14 +76,14 @@ impl Engine {
     }
 
     fn draw_sheet(&self, sheet: Id, kept: bool) -> Result<Page> {
-        let (paper, project, notes, blueprint, ..) = self.sheet_look(sheet)?;
+        let (_paper, project, notes, blueprint, w, h) = self.sheet_look(sheet)?;
         let m = &self.model;
         let mut order: Vec<(i32, Id)> = m.sheets.iter().map(|(id, s)| (s.order, *id)).collect();
         order.sort();
         let n = order.iter().position(|(_, id)| *id == sheet).unwrap_or(0);
         let spec = super::sheets::page_of(m, sheet);
         let opts = crate::draft::sheet::Opts { cache: kept.then_some(&self.drawings), first: n, total: Some(order.len()) };
-        let mut doc = crate::draft::sheet::build_opts(m, &paper, &project, vec![spec], blueprint, &notes, &crate::layout::today(), false, opts)?;
+        let mut doc = crate::draft::sheet::build_opts_size(m, w, h, &project, vec![spec], blueprint, &notes, &crate::layout::today(), false, opts)?;
         doc.pages.pop().ok_or_else(|| anyhow::anyhow!("sheet {sheet} has no page"))
     }
 

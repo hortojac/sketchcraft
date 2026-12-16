@@ -72,17 +72,17 @@ function pickFileHere(accept?: string): Promise<File | null> {
 }
 
 /** what the phone can import from bytes (Open of a .sketchcraft and the scan/IFC imports still need a path) */
-const MOBILE_IMPORT = /\.(skp|fbx|dxf|obj)$/i;
+const MOBILE_IMPORT = /\.(skp|layout|fbx|dxf|obj)$/i;
 /** in a browser: picked files, not typed paths (scans, IFC and DWG still need the desktop app, which reads them from disk) */
 const inBrowser = !inTauri;
-const BROWSER_OPEN = /\.(sketchcraft|skp|fbx|dxf|obj)$/i;
-const BROWSER_ACCEPT = ".sketchcraft,.skp,.fbx,.dxf,.obj";
-const BROWSER_ONLY = "In a browser SketchCraft opens .sketchcraft, .skp, .fbx, .dxf and .obj files; scans, IFC and DWG open in the desktop app";
+const BROWSER_OPEN = /\.(sketchcraft|skp|layout|fbx|dxf|obj)$/i;
+const BROWSER_ACCEPT = ".sketchcraft,.skp,.layout,.fbx,.dxf,.obj";
+const BROWSER_ONLY = "In a browser SketchCraft opens .sketchcraft, .skp, .layout, .fbx, .dxf and .obj files; scans, IFC and DWG open in the desktop app";
 
 /** The model's name without its folder or extension (what a saved file is called after). */
 export const modelBase = (file: string | null) => (file?.split("/").pop() ?? "model").replace(/\.sketchcraft$/, "");
 
-export function useFileActions({ run, say, refresh, api, scene, figure, currentFile, setCurrentFile, setSel, onReport, onHeavy }: {
+export function useFileActions({ run, say, refresh, api, scene, figure, currentFile, setCurrentFile, setSel, onReport, onHeavy, onLayout }: {
   run: (cmd: Record<string, unknown>) => Promise<Reply>;
   say: (text: string, bad?: boolean) => void;
   refresh: () => Promise<void>;
@@ -96,6 +96,8 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
   onReport?: (r: NamedReport) => void;
   /** an import brought in a heavy mesh as one component (its id): offer to simplify it (#32) */
   onHeavy?: (instance: number) => void;
+  /** a LayOut document opened: show its pages (the Layout workspace) */
+  onLayout?: () => void;
 }) {
   const { t: tr } = useLocale();
   /** Open a bundled example (templates.ts EXAMPLES) in place of the model; the one open is kept in Backups first. */
@@ -139,11 +141,23 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
   /** say what an import made, then show it: from the view the file was saved with when it was opened as the model
    *  (a SketchUp file keeps its camera, #343), else fitted to what came in */
   const reportImport = async (r: Reply, name: string, opened = false) => {
-    const report = name.toLowerCase().endsWith(".skp") ? parseReport(r) : null;
+    if (opened) stopWatching();
+    const lower = name.toLowerCase();
+    const report = lower.endsWith(".skp") ? parseReport(r) : null;
     const left = report && report.skipped.length > 0;
-    say(`${r.layers != null ? cadSummary(name, r) : `Imported ${name}: ${r.faces} faces`}${importedSkips(r)}${report ? ` (${reportHeadline(report)})` : ""}`, importedSkips(r) !== "" || !!left);
+    const layoutSkipped = lower.endsWith(".layout") ? Number(r.skipped) || 0 : 0;
+    const summary = lower.endsWith(".layout")
+      ? `${opened ? "Opened" : "Imported"} ${name}: ${r.pages ?? 0} page${r.pages === 1 ? "" : "s"}${opened ? " in the Layout workspace" : ""}, ${r.edges ?? 0} editable edges, ${r.faces ?? 0} filled/picture faces, ${r.labels ?? 0} labels and ${r.dimensions ?? 0} dimensions${layoutSkipped ? `; ${layoutSkipped} unsupported item${layoutSkipped === 1 ? "" : "s"} skipped` : ""}`
+      : r.layers != null ? cadSummary(name, r) : `Imported ${name}: ${r.faces} faces`;
+    say(`${summary}${importedSkips(r)}${report ? ` (${reportHeadline(report)})` : ""}`, importedSkips(r) !== "" || layoutSkipped > 0 || !!left);
     if (report && onReport && shouldShow(report, readReportWhen())) onReport({ ...report, name });
     if (isHeavyImport(r)) onHeavy?.(r.instance as number);
+    // a LayOut document is a set of pages: show them in the Layout workspace
+    if (lower.endsWith(".layout") && opened) {
+      await refresh();
+      onLayout?.();
+      return;
+    }
     const cam = r.camera as { eye: Vec3; target: Vec3; fov: number } | undefined;
     if (opened && cam) {
       await refresh();
@@ -166,41 +180,52 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
     if (typeof r.instance === "number") setSel({ ...EMPTY, instances: [r.instance] });
   };
 
-  /** files dropped on the window (a browser gives File objects, the desktop app gives paths): a .sketchcraft model is
-   *  imported into the open one; anything else is pointed to File › Import / Open, never navigated to */
+  /** files dropped on the window (a browser gives File objects, the desktop app gives paths): a .sketchcraft model or
+   *  .layout document is imported into the open one; anything else is pointed to File › Import / Open, never navigated to */
   const dropFiles = async (items: (File | string)[]) => {
     const nameOf = (i: File | string) => (typeof i === "string" ? i.split(/[\\/]/).pop()! : i.name);
-    const models = items.filter((i) => /\.sketchcraft$/i.test(nameOf(i)));
-    if (models.length === 0) return say(`${nameOf(items[0])}: drop a .sketchcraft model here to import it; other files open with File › Import`, true);
+    const models = items.filter((i) => /\.(sketchcraft|layout)$/i.test(nameOf(i)));
+    if (models.length === 0) return say(`${nameOf(items[0])}: drop a .sketchcraft model or .layout document here to import it; other files open with File › Import`, true);
     for (const i of models) {
       if (typeof i === "string") await importPath(i);
       else await importFile(i);
     }
   };
 
-  const importFile = async (file: File, opened = false) => {
+  const importFile = async (file: File, opened = false): Promise<boolean> => {
     let r: Reply;
     const lower = file.name.toLowerCase();
-    if (fileTooBig(file)) return say(`${file.name} is too big to open here (the most is ${MAX_BROWSER_FILE / 1024 / 1024} MB)`, true);
+    if (fileTooBig(file)) {
+      say(`${file.name} is too big to open here (the most is ${MAX_BROWSER_FILE / 1024 / 1024} MB)`, true);
+      return false;
+    }
     if (lower.endsWith(".sketchcraft")) {
       const r = await run({ cmd: "import_sketchcraft", data: await file.text(), name: file.name.replace(/\.sketchcraft$/i, "") });
       if (r.ok) await reportModelImport(r, file.name);
-      return;
+      return r.ok;
     }
-    if (lower.endsWith(".skp") || lower.endsWith(".fbx")) {
+    if (lower.endsWith(".skp") || lower.endsWith(".layout") || lower.endsWith(".fbx")) {
       const bytes = new Uint8Array(await file.arrayBuffer());
       let bin = "";
       for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
       const fbx = lower.endsWith(".fbx");
-      r = await run({ cmd: fbx ? "import_fbx" : "import_skp", data: btoa(bin), name: file.name.replace(/\.(skp|fbx)$/i, ""), ...(opened && !fbx ? { top_level: true } : {}) });
+      const layout = lower.endsWith(".layout");
+      r = await run({
+        cmd: fbx ? "import_fbx" : layout ? "import_layout" : "import_skp",
+        data: btoa(bin),
+        name: file.name.replace(/\.(skp|layout|fbx)$/i, ""),
+        ...(opened && layout ? { top_level: true, replace: true } : opened && !fbx ? { top_level: true } : {}),
+      });
     } else if (lower.endsWith(".dxf")) {
       r = await run({ cmd: "import_dxf", text: await file.text(), name: file.name.replace(/\.dxf$/i, "") });
     } else if (lower.endsWith(".dwg")) {
-      return say("Open DWG files with File › Import (the desktop app converts them)", true);
+      say("Open DWG files with File › Import (the desktop app converts them)", true);
+      return false;
     } else {
       r = await run({ cmd: "import_obj", text: await file.text(), up: "y" });
     }
     if (r.ok) await reportImport(r, file.name, opened);
+    return r.ok;
   };
 
   const importPath = async (path: string, opened = false) => {
@@ -233,13 +258,15 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
     }
     const r = lower.endsWith(".skp")
       ? await run({ cmd: "import_skp", path, ...(opened ? { top_level: true } : {}) })
-      : lower.endsWith(".fbx")
-        ? await run({ cmd: "import_fbx", path })
-        : lower.endsWith(".dxf")
-          ? await run({ cmd: "import_dxf", path })
-          : lower.endsWith(".dwg")
-            ? await run({ cmd: "import_dwg", path })
-            : await run({ cmd: "import_obj", path, up: "y" });
+      : lower.endsWith(".layout")
+        ? await run({ cmd: "import_layout", path, ...(opened ? { top_level: true, replace: true } : {}) })
+        : lower.endsWith(".fbx")
+          ? await run({ cmd: "import_fbx", path })
+          : lower.endsWith(".dxf")
+            ? await run({ cmd: "import_dxf", path })
+            : lower.endsWith(".dwg")
+              ? await run({ cmd: "import_dwg", path })
+              : await run({ cmd: "import_obj", path, up: "y" });
     if (r.ok) await reportImport(r, path.split("/").pop()!, opened);
     return r.ok;
   };
@@ -256,9 +283,12 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
       if (onMobileApp) {
         const f = await pickFileHere();
         if (!f) return;
-        if (!MOBILE_IMPORT.test(f.name)) return say(`${f.name}: on the phone SketchCraft can open .skp, .fbx, .dxf and .obj files for now`, true);
-        await run({ cmd: "new" });
-        await importFile(f, true);
+        if (!MOBILE_IMPORT.test(f.name)) return say(`${f.name}: on the phone SketchCraft can open .skp, .layout, .fbx, .dxf and .obj files for now`, true);
+        // A LayOut document replaces the model atomically in the engine. The
+        // other formats still need a fresh model before they are imported.
+        if (!/\.layout$/i.test(f.name)) await run({ cmd: "new" });
+        const ok = await importFile(f, true);
+        if (!ok) return;
         setCurrentFile(null);
         setSel(EMPTY);
         return;
@@ -268,36 +298,47 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
         if (!f) return;
         if (!BROWSER_OPEN.test(f.name)) return say(`${f.name}: ${BROWSER_ONLY}`, true);
         if (fileTooBig(f)) return say(`${f.name} is too big to open here (the most is ${MAX_BROWSER_FILE / 1024 / 1024} MB)`, true);
-        stopWatching();
         if (/\.sketchcraft$/i.test(f.name)) {
           // no path in a browser: ⌘S asks where to save
           const r = await run({ cmd: "open", data: await f.text() });
           if (!r.ok) return;
+          stopWatching();
           api.current?.fitSoon();
           await refresh();
-        } else {
-          await run({ cmd: "new" });
-          await importFile(f, true);
+          setCurrentFile(null);
+          setSel(EMPTY);
+          return;
         }
+        // A LayOut document replaces the model atomically in the engine.
+        if (!/\.layout$/i.test(f.name)) await run({ cmd: "new" });
+        const ok = await importFile(f, true);
+        if (!ok) return;
         setCurrentFile(null);
         setSel(EMPTY);
         return;
       }
       const path = await pickOpen();
       if (!path) return;
-      stopWatching();
       if (path.toLowerCase().endsWith(".sketchcraft")) {
         const r = await run({ cmd: "open", path });
         if (!r.ok) return;
+        stopWatching();
         setCurrentFile(path);
         addRecent(path);
         api.current?.fitSoon();
         await refresh();
-      } else {
-        await run({ cmd: "new" });
-        if (await importPath(path, true)) setCurrentFile(null);
+        setSel(EMPTY);
+        return;
       }
-      setSel(EMPTY);
+      // A LayOut document replaces the model atomically in the engine.
+      if (!path.toLowerCase().endsWith(".layout")) {
+        stopWatching();
+        await run({ cmd: "new" });
+      }
+      if (await importPath(path, true)) {
+        setCurrentFile(null);
+        setSel(EMPTY);
+      }
     },
     save: async (as = false) => {
       // a remembered path is checked again here: it only ever names a .sketchcraft file
@@ -325,7 +366,7 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
       if (onMobileApp) {
         const f = await pickFileHere();
         if (!f) return;
-        if (!MOBILE_IMPORT.test(f.name)) return say(`${f.name}: on the phone SketchCraft can import .skp, .fbx, .dxf and .obj files for now`, true);
+        if (!MOBILE_IMPORT.test(f.name)) return say(`${f.name}: on the phone SketchCraft can import .skp, .layout, .fbx, .dxf and .obj files for now`, true);
         return importFile(f);
       }
       if (inBrowser) {
@@ -408,9 +449,18 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
       if (r.ok) say(`Rendered ${path.split("/").pop()}`);
     },
   };
-  /** Open a model by its path (a recent file): one that can't be opened any more comes off the list. */
+  /** Open a model by its path (a recent file or a file the system handed the app): one that can't be opened any more
+   *  comes off the recent list. A LayOut document opens into a new, unsaved SketchCraft model. */
   const openPath = async (path: string): Promise<boolean> => {
-    if (!isModelPath(path)) return false;
+    const layout = path.toLowerCase().endsWith(".layout");
+    if (!layout && !isModelPath(path)) return false;
+    if (layout) {
+      const ok = await importPath(path, true);
+      if (!ok) return false;
+      setCurrentFile(null);
+      setSel(EMPTY);
+      return true;
+    }
     stopWatching();
     const r = await run({ cmd: "open", path });
     if (!r.ok) {

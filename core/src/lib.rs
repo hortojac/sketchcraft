@@ -100,6 +100,7 @@ pub mod warehouse;
 pub mod policy;
 pub mod section;
 pub mod shapes;
+pub mod sketchup_layout;
 pub mod skp;
 pub mod subd;
 pub mod texmap;

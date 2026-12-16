@@ -65,7 +65,7 @@ export function BeaverBuilding() {
   );
 }
 
-export function AiPanel({ scene, run, refresh, say, importFile }: { scene: Scene | null; run: (c: Record<string, unknown>) => Promise<Reply>; refresh: () => Promise<void>; say: (t: string, bad?: boolean) => void; importFile: (f: File) => Promise<void> }) {
+export function AiPanel({ scene, run, refresh, say, importFile }: { scene: Scene | null; run: (c: Record<string, unknown>) => Promise<Reply>; refresh: () => Promise<void>; say: (t: string, bad?: boolean) => void; importFile: (f: File) => Promise<boolean> }) {
   const { t } = useLocale();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);

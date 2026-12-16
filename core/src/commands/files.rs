@@ -3,8 +3,90 @@
 
 use super::*;
 
+fn layout_result(r: crate::sketchup_layout::LayoutResult, group: Option<Id>) -> Value {
+    json!({"group": group, "pages": r.pages, "page_names": r.page_names, "layers": r.layers, "faces": r.faces, "edges": r.edges, "labels": r.labels, "dimensions": r.dimensions, "images": r.images, "fills": r.fills, "skipped": r.skipped, "units": r.units, "focus": [r.focus[0].to_array(), r.focus[1].to_array()]})
+}
+
 impl Engine {
+    /// Read a LayOut package before changing the model. The browser and phone send
+    /// base64; the desktop sends a path.
+    fn layout_source(
+        path: Option<String>,
+        data: Option<String>,
+        name: Option<String>,
+    ) -> Result<(Vec<u8>, String)> {
+        use base64::Engine as _;
+        let bytes = match (data, &path) {
+            (Some(b64), _) => {
+                let max = crate::sketchup_layout::MAX_LAYOUT_BYTES;
+                if b64.len() as u64 > max / 3 * 4 + 4 {
+                    bail!("that LayOut file is more than {} MB", max >> 20);
+                }
+                base64::engine::general_purpose::STANDARD.decode(b64.trim())?
+            }
+            (None, Some(p)) => {
+                let len = std::fs::metadata(p)?.len();
+                if len > crate::sketchup_layout::MAX_LAYOUT_BYTES {
+                    bail!(
+                        "{p} is {} MB; SketchCraft imports LayOut files up to {} MB",
+                        len >> 20,
+                        crate::sketchup_layout::MAX_LAYOUT_BYTES >> 20
+                    );
+                }
+                std::fs::read(p)?
+            }
+            _ => bail!("import_layout needs a path or data"),
+        };
+        // Check the bytes themselves as well as the encoded or on-disk size:
+        // the file may have grown between the metadata read and the read, and
+        // a base64 estimate must never be the only limit.
+        if bytes.len() as u64 > crate::sketchup_layout::MAX_LAYOUT_BYTES {
+            bail!(
+                "that LayOut file is more than {} MB",
+                crate::sketchup_layout::MAX_LAYOUT_BYTES >> 20
+            );
+        }
+        let label = name.unwrap_or_else(|| {
+            path.as_deref()
+                .and_then(|p| std::path::Path::new(p).file_stem())
+                .map(|s| crate::library::nice_name(&s.to_string_lossy()))
+                .unwrap_or_else(|| "SketchUp LayOut document".into())
+        });
+        Ok((bytes, label))
+    }
+
     pub(super) fn run_files(&mut self, cmd: Command) -> Result<Value> {
+        // Opening a LayOut document replaces the current model. Build the new
+        // model first and swap it in only after the whole package has imported
+        // successfully, so a bad document cannot erase what was open.
+        if matches!(&cmd, Command::ImportLayout { replace: true, .. }) {
+            if self.untrusted {
+                bail!("only the app can open a LayOut document as the model");
+            }
+            let Command::ImportLayout {
+                path,
+                data,
+                at,
+                name,
+                page,
+                top_level: _,
+                replace: _,
+            } = cmd
+            else {
+                unreachable!()
+            };
+            let (bytes, label) = Self::layout_source(path, data, name)?;
+            let mut opened = Model::default();
+            let r = crate::sketchup_layout::import(&mut opened, &bytes, &label, page, v3(at))?;
+            opened.ungroup(r.group)?;
+            self.model = opened;
+            self.oversize = self.model.over_limits();
+            self.read_only = None;
+            self.ctx = None;
+            self.batch = None;
+            self.names.clear();
+            return Ok(layout_result(r, None));
+        }
         let m: &mut Model = active_model!(self);
         Ok(match cmd {
             Command::Save { path } => {
@@ -204,6 +286,34 @@ impl Engine {
                     Some(r.group)
                 };
                 json!({"group": group, "version": r.version, "faces": r.faces, "components": r.components, "placed": r.placed, "dimensions": r.dimensions, "labels": r.labels, "skipped_annotations": r.skipped_annotations, "dimensions_attached": r.dimensions_attached, "dimensions_unattached": r.dimensions_unattached, "screen_texts": r.screen_texts, "skipped_labels": crate::policy::untrusted_text(&r.skipped_labels), "report": skp_report(&r), "openings_cut": r.openings_cut, "scenes": r.scenes, "camera": r.camera.map(|(eye, target, fov)| json!({"eye": eye, "target": target, "fov": fov}))})
+            }
+            Command::ImportLayout {
+                path,
+                data,
+                at,
+                name,
+                page,
+                top_level,
+                replace: false,
+            } => {
+                // the pages make their own groups and would land in an open component's table under ids that can
+                // match the model's: close it first
+                if self.ctx.is_some() {
+                    bail!("close the component you're editing first: a LayOut document's pages can't be imported inside one");
+                }
+                let (bytes, label) = Self::layout_source(path, data, name)?;
+                let r = crate::sketchup_layout::import(m, &bytes, &label, page, v3(at))?;
+                // opened as the model: the wrapper goes, the pages stay at the top level
+                let group = if top_level {
+                    m.ungroup(r.group)?;
+                    None
+                } else {
+                    Some(r.group)
+                };
+                layout_result(r, group)
+            }
+            Command::ImportLayout { replace: true, .. } => {
+                unreachable!("replacing the model is handled before the active model is borrowed")
             }
             Command::ImportSketchcraft { path, data, at, name } => {
                 // its components would land in the open component's own table, under ids that can match the model's: close it first

@@ -7,6 +7,7 @@ What changed in each SketchCraft release, newest first. The format follows
 ## [Unreleased]
 
 ### Added
+- **SketchUp LayOut documents open directly.** File > Open and File > Import now read `.layout` packages natively: each page becomes editable linework, labels, dimensions and picture faces, with LayOut layers kept as tags. Every page also becomes a sheet in the Layout workspace, showing the page at its own size with its text and dimensions as editable paper items, so opening a `.layout` lands you on its pages. Double-clicking a `.layout` file opens it in the desktop app, and browser and phone imports use the same reader.
 - **PBR maps and HDRI in the app (Refs #44).** The Materials panel's **PBR set** (for a picture material) has Roughness and
   Metalness sliders and Choose / Remove for the roughness, metalness and normal pictures, with a Normal strength slider.
   The Render window's More settings has **HDRI lighting**: Choose HDRI… (a .hdr file), Rotation and Strength. Live render

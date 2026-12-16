@@ -1,5 +1,5 @@
-// A .sketchcraft file the system asked the app to open (double-click in Explorer or Finder, "Open with", a second
-// launch): the app's backend queues the path; the page opens each one exactly as File > Open does, so the title,
+// A .sketchcraft or .layout file the system asked the app to open (double-click in Explorer or Finder, "Open with", a
+// second launch): the app's backend queues the path; the page opens each one exactly as File > Open does, so the title,
 // currentFile and the save destination all follow the document that is really loaded (#377).
 
 /** Open every queued file in order; the last one that opens is the one left showing. `failed` hears about each that couldn't be opened. */

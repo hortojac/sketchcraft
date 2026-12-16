@@ -46,6 +46,12 @@
         "name": "SketchCraft model",
         "description": "SketchCraft model",
         "role": "Editor"
+      },
+      {
+        "ext": ["layout"],
+        "name": "SketchUp LayOut document",
+        "description": "SketchUp LayOut document",
+        "role": "Editor"
       }
     ]
   },

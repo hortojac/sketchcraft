@@ -1,6 +1,6 @@
 //! Single-instance hand-off (#377), std only. The first SketchCraft listens on a loopback port; a second launch
-//! (double-clicking another .sketchcraft while the app is open) sends it the file and exits, instead of starting a
-//! second engine on the same live file.
+//! (double-clicking another .sketchcraft or .layout while the app is open) sends it the file and exits, instead of
+//! starting a second engine on the same live file.
 //!
 //! The listener is a local endpoint that any program on the machine can reach, so its input is untrusted:
 //!   * loopback only; a connection must open with the protocol magic within a short budget or it is dropped, and
@@ -9,7 +9,7 @@
 //!     answers with an HMAC of it that only a token holder can make, the client checks that, and only then does it send
 //!     its own HMAC proof and the file;
 //!   * messages are capped at 8 KiB and must arrive within a second or so;
-//!   * the only thing a message can do is name an existing .sketchcraft file for the page to open with File > Open's
+//!   * the only thing a message can do is name an existing .sketchcraft or .layout file for the page to open with File > Open's
 //!     own path (or ask for the window to come forward). Nothing is run, and nothing is read here;
 //!   * when the connection cap is reached the oldest connection that has not yet proved the token is evicted to make
 //!     room, so a flood of stalled sockets can't keep a real hand-off out;
@@ -157,7 +157,7 @@ fn same_secret(a: &[u8], b: &[u8]) -> bool {
 }
 
 /// Check a received second message against the token and the nonce this connection's server chose. Only an absolute
-/// path to an existing .sketchcraft file is accepted.
+/// path to an existing .sketchcraft or .layout file is accepted.
 pub fn parse(msg: &[u8], token: &str, server_nonce: &str) -> Result<Request, Reject> {
     if msg.len() > MAX_MESSAGE {
         return Err(Reject::Oversize);
@@ -172,7 +172,7 @@ pub fn parse(msg: &[u8], token: &str, server_nonce: &str) -> Result<Request, Rej
         return Ok(Request::Focus);
     }
     let p = PathBuf::from(path);
-    if path.contains('\0') || !p.is_absolute() || !crate::is_model_file(&p) {
+    if path.contains('\0') || !p.is_absolute() || !crate::is_openable_file(&p) {
         return Err(Reject::NotAModel);
     }
     Ok(Request::Open(p))
@@ -505,11 +505,14 @@ mod tests {
         let d = scratch("parse");
         let model = d.join("m.sketchcraft");
         std::fs::write(&model, "x").unwrap();
+        let layout = d.join("drawing.layout");
+        std::fs::write(&layout, "x").unwrap();
         let txt = d.join("n.txt");
         std::fs::write(&txt, "x").unwrap();
         let (t, sn) = ("abc123", "00112233445566778899aabbccddeeff");
         let good = client_proof(t, sn);
         assert_eq!(parse(encode(&good, Some(&model)).as_bytes(), t, sn), Ok(Request::Open(model.clone())));
+        assert_eq!(parse(encode(&good, Some(&layout)).as_bytes(), t, sn), Ok(Request::Open(layout.clone())));
         assert_eq!(parse(encode(&good, None).as_bytes(), t, sn), Ok(Request::Focus));
         // a proof for another token, another nonce, or none
         assert_eq!(parse(encode(&client_proof("other", sn), Some(&model)).as_bytes(), t, sn), Err(Reject::BadToken));
