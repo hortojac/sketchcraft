@@ -71,6 +71,7 @@ pub mod shapecheck;
 pub mod fix;
 pub mod flatten;
 pub mod makefaces;
+pub mod curveedit;
 pub mod curves;
 pub mod print;
 pub mod threemf;

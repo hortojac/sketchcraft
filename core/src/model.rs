@@ -60,6 +60,13 @@ pub struct Edge {
     /// a UV seam: unwrapping cuts the surface along it (see docs/dev/uv-editor.md)
     #[serde(default, skip_serializing_if = "is_false")]
     pub seam: bool,
+    /// the curve was drawn through this edge's `a` end (1), its `b` end (2) or both: the points it is edited by (curveedit.rs)
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub knots: u8,
+}
+
+fn is_zero(n: &u8) -> bool {
+    *n == 0
 }
 
 pub(crate) fn is_false(b: &bool) -> bool {
@@ -2892,7 +2899,7 @@ impl Model {
             // a copy's curves are its own
             let curve = e.curve.map(|c| *curves.entry(c).or_insert_with(|| self.new_id()));
             let id = self.new_id();
-            self.edges.insert(id, Edge { a: map[&e.a], b: map[&e.b], group: Some(new), soft: e.soft, hidden: e.hidden, curve, draft: e.draft.clone(), seam: e.seam });
+            self.edges.insert(id, Edge { a: map[&e.a], b: map[&e.b], group: Some(new), soft: e.soft, hidden: e.hidden, curve, draft: e.draft.clone(), seam: e.seam, knots: e.knots });
         }
         let faces: Vec<Face> = index.faces.get(&gid).into_iter().flatten().filter_map(|k| self.faces.get(k)).cloned().collect();
         for f in faces {

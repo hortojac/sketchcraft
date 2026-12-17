@@ -92,6 +92,18 @@ pub enum Command {
         #[serde(default = "bezier_segments")]
         segments: usize,
     },
+    /// The points a curve goes through, and how many edges it has from one to the next. `edge`: any edge of it. `drawn` is
+    /// false for an arc, a circle or welded lines: those points are worked out, and draw the same shape.
+    CurvePoints { edge: Id },
+    /// Draw the curve `edge` belongs to through these points instead (all of them, in order): move, add or leave out some
+    /// of what `curve_points` gave. What is joined to the curve follows, and the faces it bounds stay. `segments`: edges
+    /// from one point to the next (as it was).
+    CurveEdit {
+        edge: Id,
+        points: Vec<[f64; 3]>,
+        #[serde(default)]
+        segments: Option<usize>,
+    },
     /// Close every closed loop of loose lines with a face (lines that cross or meet are cut there first). A loop inside
     /// another becomes a hole in it. `ids`: lines, or groups to take loose lines from (none: all loose lines).
     /// `open_holes`: leave the region inside a hole empty too. Skips loops that are not flat. One undo step.

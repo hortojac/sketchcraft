@@ -115,14 +115,24 @@ impl Engine {
                 json!({"edges": edges, "faces": faces, "face": faces.last()})
             }
             Command::Spline { points, closed, segments } => {
-                let pts = crate::curves::spline_points(&points.into_iter().map(v3).collect::<Vec<_>>(), closed, segments)?;
+                let through: Vec<_> = points.into_iter().map(v3).collect();
+                let pts = crate::curves::spline_points(&through, closed, segments)?;
                 let r = m.draw_curve_for(&pts, closed, untrusted)?;
+                if let Some(c) = r.curve {
+                    m.mark_knots(c, &through);
+                }
                 json!({"edges": r.edges, "faces": r.faces, "face": r.faces.last(), "curve": r.curve, "points": r.points})
             }
             Command::Bezier { points, closed, segments } => {
                 let pts = crate::curves::bezier_points(&points.into_iter().map(v3).collect::<Vec<_>>(), closed, segments)?;
                 let r = m.draw_curve_for(&pts, closed, untrusted)?;
                 json!({"edges": r.edges, "faces": r.faces, "face": r.faces.last(), "curve": r.curve, "points": r.points})
+            }
+            Command::CurvePoints { edge } => serde_json::to_value(m.curve_points(edge)?)?,
+            Command::CurveEdit { edge, points, segments } => {
+                let most = if untrusted { crate::policy::MAX_CURVE_EDGES_UNTRUSTED } else { crate::curves::MAX_CURVE_EDGES };
+                let r = m.curve_edit(edge, &points.into_iter().map(v3).collect::<Vec<_>>(), segments, most)?;
+                json!({"curve": r.curve, "edges": r.edges, "points": r.points})
             }
             Command::MakeFaces { ids, open_holes } => {
                 let lines = m.make_faces_scope(&ids)?;

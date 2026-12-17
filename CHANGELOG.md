@@ -16,6 +16,10 @@ What changed in each SketchCraft release, newest first. The format follows
   plugins: no files, no network. On desktop and in the browser. (Refs #786)
 - **Save a script as a plugin.** **Save as plugin…** in Scripts makes a script a command in File › Plugins, with its values
   as a form. Add it to your own plugins, or save a .zip to give to someone. (Refs #786)
+- **Edit curves by their points.** Double-click a curve made with the Curve tool and its points come back: drag one, press
+  on the line to add one, or press Delete to remove it. The face it bounds follows, points snap to other corners, the
+  arrow keys keep a move to one axis, and each change is one Undo. Arcs, circles, welded lines and curves from older files
+  can be edited too: right-click, **Edit curve**. Curves also stay curves when you make a component. (Refs #770)
 - **Open in RenderCraft.** One click (**File › Open in RenderCraft**, or the button in the Render window) shows the
   model in RenderCraft, this project's free app for realistic pictures and films, from the view you are in. Unsaved
   changes come along. Choose it again after a change and the same window updates, with the lights and film you made

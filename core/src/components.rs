@@ -547,12 +547,17 @@ impl Model {
             }
             def.insert_face_with(Face { outer, holes, material: face.material.clone(), ..Default::default() }, &mut look);
         }
-        // carry soft edges over
+        // carry soft edges over, and curves with the points they are edited by (#770)
+        let mut curves: HashMap<Id, Id> = HashMap::new();
         for e in self.edges.values() {
-            if e.soft {
+            if e.soft || e.curve.is_some() {
                 if let (Some(&a), Some(&b)) = (map.get(&e.a), map.get(&e.b)) {
                     if let Some(id) = def.find_edge_with(a, b, &mut look) {
-                        def.edges.get_mut(&id).unwrap().soft = true;
+                        let curve = e.curve.map(|c| *curves.entry(c).or_insert_with(|| def.new_id()));
+                        let to = def.edges.get_mut(&id).unwrap();
+                        to.soft |= e.soft;
+                        to.curve = curve;
+                        to.knots = if to.a == a { e.knots } else { (e.knots & 1) << 1 | e.knots >> 1 };
                     }
                 }
             }

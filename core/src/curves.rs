@@ -277,7 +277,7 @@ fn seg_dist(p: DVec3, q: DVec3, r: DVec3, s: DVec3) -> f64 {
 /// How many places the chain's pieces cross or touch each other (not counting neighbours), counting up to
 /// `MAX_SELF_CROSSINGS + 1`; `None` if there are too many very long pieces to compare. A grid over the pieces, so
 /// only close ones are compared.
-fn self_crossings(pts: &[DVec3], closed: bool) -> Option<usize> {
+pub(crate) fn self_crossings(pts: &[DVec3], closed: bool) -> Option<usize> {
     let n = pts.len() - 1; // pieces
     let lo = pts.iter().fold(pts[0], |a, p| a.min(*p));
     let cell = (pts.windows(2).map(|w| w[0].distance(w[1])).sum::<f64>() / n as f64 * 2.0).max(TOUCH * 100.0);
