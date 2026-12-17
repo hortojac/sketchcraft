@@ -1347,7 +1347,8 @@ impl Model {
             if f.group != group || exact {
                 continue;
             }
-            if k % 64 == 0 {
+            // (each corner of one outline against each side of the other: for big ones that is work)
+            if k % 64 == 0 || mine.len() * f.outer.len() > 10_000 {
                 self.check_deadline()?;
             }
             let fp = self.pts(&f.outer);
@@ -1412,7 +1413,7 @@ impl Model {
             } else {
                 // the loop touches the face's outline: share whole edges with the
                 // faces across it, or the solid opens along that outline
-                lp = self.stitch_loop(&lp);
+                lp = self.stitch_loop(&lp)?;
                 // holes of the face inside the new loop are the new face's (as for a loop drawn strictly inside)
                 let around: Vec<Vec<Id>> = self.faces[&pid].holes.iter().filter(|h| geom::to2d(&self.pts(h), u, v).iter().all(|p| geom::inside_or_on(*p, &mine))).cloned().collect();
                 inner_holes.extend(around);
@@ -1474,6 +1475,7 @@ impl Model {
         let parent = self.faces[&pid].clone();
         let fp = self.pts(&parent.outer);
         let ppoly = self.poly2d(&parent, geom::newell(&fp));
+        self.check_crossings(rings(&ppoly).chain(cpoly.iter().flat_map(rings)))?;
         let result = ppoly.difference(cpoly);
 
         let pieces = self.pieces_of(&parent, &result, near, look)?;
@@ -1655,18 +1657,22 @@ impl Model {
             }
             // a spike: the outline runs out along a line and straight back (a sliver of no width the boolean left on
             // decimal sizes). Its tip goes; corners that only carry straight on stay (an edge shared with a neighbour)
+            let mut from = 0;
             loop {
                 let n = out.len();
                 if n < 3 {
                     break;
                 }
-                let spike = (0..n).find(|&i| {
+                from = from.min(n - 1);
+                // (on from the last one, then round to the start: not over the whole outline for each)
+                let spike = (from..n).chain(0..from).find(|&i| {
                     let (a, b, c) = (m.p(out[(i + n - 1) % n]), m.p(out[i]), m.p(out[(i + 1) % n]));
                     let (ab, bc) = (b - a, c - b);
                     ab.cross(bc).length() <= WELD * (ab.length() + bc.length()) && ab.dot(bc) < 0.0
                 });
                 let Some(i) = spike else { break };
                 out.remove(i);
+                from = i.saturating_sub(2);
                 // its neighbours may now meet at one spot
                 let n = out.len();
                 if n >= 2 {
@@ -2336,7 +2342,9 @@ impl Model {
                 continue;
             }
             crate::deadline::poll();
-            let inter = tpoly.intersection(&poly_of(self, g));
+            let gpoly = poly_of(self, g);
+            self.check_crossings(rings(&tpoly).chain(rings(&gpoly)))?;
+            let inter = tpoly.intersection(&gpoly);
             if inter.unsigned_area() > 1e-9 {
                 hits.push((id, inter));
             }
@@ -3062,14 +3070,23 @@ impl Model {
     pub(crate) fn set_opacity(&mut self, faces: &[Id], to: f32) -> BTreeSet<String> {
         let to = to.clamp(0.05, 1.0);
         let mut made = BTreeSet::new();
+        // what each material became: worked out once, not for every face that wears it
+        let mut became: HashMap<Option<String>, Option<String>> = HashMap::new();
         for fid in faces {
             let base = self.faces.get(fid).and_then(|f| f.material.clone());
+            if let Some(name) = became.get(&base) {
+                if let (Some(name), Some(f)) = (name, self.faces.get_mut(fid)) {
+                    f.material = Some(name.clone());
+                }
+                continue;
+            }
             let full = base.as_deref().unwrap_or("Default");
             // what is in the brackets already: a finish's name, and an earlier opacity
             let (root, inside) = full.strip_suffix(')').and_then(|n| n.rsplit_once(" (")).unwrap_or((full, ""));
             let mut words: Vec<String> = inside.split(", ").filter(|w| !w.is_empty() && !w.strip_suffix('%').is_some_and(|n| n.parse::<u32>().is_ok())).map(String::from).collect();
             let named = |words: &[String]| if words.is_empty() { root.to_string() } else { format!("{root} ({})", words.join(", ")) };
             if base.is_none() && to >= 1.0 {
+                became.insert(None, None);
                 continue;
             }
             let mut mat = base.as_deref().and_then(|b| self.materials.get(b)).cloned().unwrap_or_else(|| Material { color: crate::scene::DEFAULT_COLOR, ..Default::default() });
@@ -3085,6 +3102,7 @@ impl Model {
             // (a different material may have the name already)
             let name = (1..).map(|i| if i == 1 { named(&words) } else { named(&words).replacen(root, &format!("{root} {i}"), 1) }).find(|n| self.materials.get(n).is_none_or(|m| *m == mat)).unwrap_or_else(|| named(&words));
             self.materials.entry(name.clone()).or_insert(mat);
+            became.insert(base, Some(name.clone()));
             if let Some(f) = self.faces.get_mut(fid) {
                 f.material = Some(name.clone());
             }

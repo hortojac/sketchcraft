@@ -61,8 +61,9 @@ The RenderCraft version: RenderCraft in one click, Scripts, Share a model, and S
 ### Security
 - **Hardening for 0.3.22.**
   - LayOut files: a document is read within limits on its size, its text, its pictures, what it repeats and the time it
-    takes, however its parts are put inside each other, and the model that was open is kept as a backup first. Large
-    drawings open faster too.
+    takes, however its parts are put inside each other or cross and touch each other, and the model that was open is kept
+    as a backup first. Large drawings open faster too.
+  - See-through: a model with many look-alike material names no longer makes the slider slow.
   - Scripts: one that came with an object never runs before you press Run, whatever it calls itself; Stop ends a Ruby
     script at once, and a script that floods the window with messages is stopped.
   - Share a model: every name that will be public is listed before you agree, lines nobody can see stay behind, and a file that

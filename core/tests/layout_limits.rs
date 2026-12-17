@@ -228,3 +228,52 @@ fn shapes_that_touch_without_end_are_held_to_the_time() {
         small("combs", got);
     }
 }
+
+fn fill(id: &str, points: &[(f64, f64)]) -> String {
+    let at: Vec<String> = points.iter().map(|(x, y)| format!("{x:.6},{y:.6}")).collect();
+    format!(r#"<e:path id="{id}"><graphicEntity shouldStroke="0" shouldFill="1" fillColor="-1"/><elements>0{},3</elements><points2f>{}</points2f></e:path>"#, ",1".repeat(points.len() - 1), at.join(","))
+}
+
+#[test]
+fn a_shape_with_only_its_corners_inside_another_is_held_too() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    // a comb, and a zigzag with each corner in a tooth: its sides cross every gap between them
+    let teeth = 4_901;
+    let w = 8.0 / teeth as f64;
+    let mut comb = vec![(1.0, 7.0), (1.0, 1.0)];
+    for i in 0..teeth {
+        let x = 1.0 + i as f64 * w;
+        comb.extend([(x + w * 0.6, 1.0), (x + w * 0.6, 6.5), (x + w, 6.5), (x + w, 1.0)]);
+    }
+    comb.extend([(1.0 + 8.0 + w * 0.5, 1.0), (1.0 + 8.0 + w * 0.5, 7.0)]);
+    for bands in [20, 300, 1_000] {
+        let (left, right) = (1.0 + w * 0.3, 1.0 + (teeth - 1) as f64 * w + w * 0.3);
+        let h = 5.0 / bands as f64;
+        let mut zigzag = vec![(1.0, 1.2)];
+        zigzag.extend((0..bands).map(|i| (if i % 2 == 0 { right } else { left }, 1.2 + (i + 1) as f64 * h * 0.9)));
+        zigzag.extend((0..bands).rev().map(|i| (if i % 2 == 0 { right - w } else { left + w }, 1.2 + (i + 1) as f64 * h * 0.9 + h * 0.4)));
+        let file = page(&(fill("a", &comb) + &fill("b", &zigzag)), r#"<entity l:ref="a"/><entity l:ref="b"/>"#);
+        let got = import(1, "", &file, None);
+        assert!(got.2 < 25.0, "{bands} bands took {:.0} s", got.2);
+        small(&format!("comb and zigzag, {bands}"), got);
+    }
+}
+
+#[test]
+fn a_big_outline_that_touches_another_is_joined_in_time() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let square = fill("a", &[(1.0, 1.0), (9.0, 1.0), (9.0, 8.0), (1.0, 8.0)]);
+    for corners in [2_000, 10_000, 19_998] {
+        let mut star: Vec<(f64, f64)> = (0..corners)
+            .map(|i| {
+                let (a, r) = (i as f64 / corners as f64 * std::f64::consts::TAU, if i % 2 == 0 { 3.0 } else { 1.5 });
+                (5.0 + a.cos() * r, 4.5 + a.sin() * r)
+            })
+            .collect();
+        star[0] = (9.0, 4.5);
+        let got = import(1, "", &page(&(square.clone() + &fill("b", &star)), r#"<entity l:ref="a"/><entity l:ref="b"/>"#), None);
+        assert!(got.2 < 25.0, "{corners} corners took {:.0} s", got.2);
+        let said = small(&format!("star on a side, {corners}"), got);
+        assert!(corners > 2_000 || said["faces"] == 2, "{said}");
+    }
+}

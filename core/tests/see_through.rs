@@ -102,3 +102,24 @@ fn a_window_opens_right_through() {
         assert!(hit.len() == 1 && hit[0] < 0.5, "{}: one sheet of glass and nothing behind it, not {hit:?}", d.name);
     }
 }
+
+#[test]
+fn many_faces_and_many_names_taken_are_quick() {
+    let mut e = Engine::new();
+    let g = ok(&mut e, json!({"cmd": "begin_group", "name": "Wall"}))["group"].clone();
+    for i in 0..3000 {
+        ok(&mut e, json!({"cmd": "rect", "from": [i * 2, 0, 0], "to": [i * 2 + 1, 1, 0]}));
+    }
+    ok(&mut e, json!({"cmd": "end_group"}));
+    ok(&mut e, json!({"cmd": "material", "name": "Oak", "color": [0.5, 0.4, 0.3]}));
+    ok(&mut e, json!({"cmd": "paint", "ids": [g], "material": "Oak"}));
+    let red = sketchcraft::model::Material { color: [1.0, 0.0, 0.0], ..Default::default() };
+    e.model.materials.insert("Oak (50%)".into(), red.clone());
+    for i in 2..20_000 {
+        e.model.materials.insert(format!("Oak {i} (50%)"), red.clone());
+    }
+    let start = std::time::Instant::now();
+    let r = ok(&mut e, json!({"cmd": "finish", "ids": [g], "opacity": 0.5}));
+    assert_eq!((r["faces"].as_u64(), &r["materials"]), (Some(3000), &json!(["Oak 20000 (50%)"])));
+    assert!(start.elapsed().as_secs_f64() < 3.0, "{:?}", start.elapsed());
+}

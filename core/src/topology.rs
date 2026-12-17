@@ -74,8 +74,9 @@ impl Model {
     /// it), and a vertex already lying along one of `lp`'s sides joins the loop.
     /// A rectangle drawn at a face's edge would otherwise leave the faces across
     /// that edge with the long, unsplit edge, and the solid would count as open.
-    pub(crate) fn stitch_loop(&mut self, lp: &[Id]) -> Vec<Id> {
+    pub(crate) fn stitch_loop(&mut self, lp: &[Id]) -> Result<Vec<Id>> {
         for &v in lp {
+            self.check_deadline()?;
             let p = self.p(v);
             if let Some(e) = self.edge_through(p) {
                 self.split_edge(e, p);
@@ -83,23 +84,32 @@ impl Model {
         }
         let g = self.active_group;
         let mut out = Vec::with_capacity(lp.len());
+        // the points that may join, in order along the axis the outline is longest in: a side looks only at those beside it
+        let mine: std::collections::HashSet<Id> = lp.iter().copied().collect();
+        let (lo, hi) = lp.iter().map(|&v| self.p(v)).fold((DVec3::MAX, DVec3::MIN), |(lo, hi), p| (lo.min(p), hi.max(p)));
+        let (lo, hi) = (lo - ON_EDGE, hi + ON_EDGE);
+        let axis = (0..3).max_by(|&i, &j| (hi - lo)[i].total_cmp(&(hi - lo)[j])).unwrap_or(0);
+        let mut others: Vec<(DVec3, Id)> = self.vertices.iter().filter(|(id, v)| v.group == g && v.p.cmpge(lo).all() && v.p.cmple(hi).all() && !mine.contains(id)).map(|(&id, v)| (v.p, id)).collect();
+        others.sort_by(|x, y| x.0[axis].total_cmp(&y.0[axis]));
         for (a, b) in pairs(lp) {
+            self.check_deadline()?;
             out.push(a);
             let (pa, pb) = (self.p(a), self.p(b));
             let ab = pb - pa;
-            let mut along: Vec<(f64, Id)> = self
-                .vertices
+            let (from, to) = (pa[axis].min(pb[axis]) - ON_EDGE, pa[axis].max(pb[axis]) + ON_EDGE);
+            let start = others.partition_point(|(p, _)| p[axis] < from);
+            let mut along: Vec<(f64, Id)> = others[start..]
                 .iter()
-                .filter(|(id, v)| v.group == g && !lp.contains(id))
-                .filter_map(|(&id, v)| {
-                    let t = (v.p - pa).dot(ab) / ab.length_squared();
-                    (t > 1e-9 && t < 1.0 - 1e-9 && (pa + ab * t).distance(v.p) < ON_EDGE).then_some((t, id))
+                .take_while(|(p, _)| p[axis] <= to)
+                .filter_map(|&(p, id)| {
+                    let t = (p - pa).dot(ab) / ab.length_squared();
+                    (t > 1e-9 && t < 1.0 - 1e-9 && (pa + ab * t).distance(p) < ON_EDGE).then_some((t, id))
                 })
                 .collect();
             along.sort_by(|x, y| x.0.total_cmp(&y.0));
             out.extend(along.into_iter().map(|(_, id)| id));
         }
-        out
+        Ok(out)
     }
 
     /// A vertex at `p`: an existing one, one splitting an edge, or a new one.

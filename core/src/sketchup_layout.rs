@@ -186,9 +186,13 @@ impl Budget {
 
 fn in_time(until: crate::clock::Instant) -> Result<()> {
     if crate::clock::Instant::now() > until {
-        bail!("that LayOut file takes too long to read: bring in fewer of its pages at a time");
+        return Err(too_slow());
     }
     Ok(())
+}
+
+fn too_slow() -> anyhow::Error {
+    anyhow::anyhow!("that LayOut file takes too long to read: bring in fewer of its pages at a time")
 }
 
 /// A name from the file, kept short.
@@ -2092,7 +2096,22 @@ pub fn import(
     // the steps that cut one face out of another look at the model's own clock
     let before = model.deadline;
     model.deadline = Some(before.map_or(budget.until, |b| b.min(budget.until)));
-    let made = import_within(model, bytes, name, page, at, &mut budget);
+    let until = budget.until;
+    let left = until.saturating_duration_since(crate::clock::Instant::now());
+    // ... and the tight loops under them (`deadline::poll`) at the thread's: those unwind when it passes, which ends the
+    // import here. What was done so far is put back by the engine, as after any error.
+    let made = if cfg!(panic = "unwind") {
+        let outer = crate::deadline::current();
+        let run = std::panic::AssertUnwindSafe(|| crate::deadline::scope(left, || import_within(model, bytes, name, page, at, &mut budget)));
+        match std::panic::catch_unwind(run) {
+            Ok(made) => made,
+            // (the time of the command it is part of, when that ends first, is the engine's to say)
+            Err(p) if crate::deadline::is_exceeded(&*p) && outer.is_none_or(|o| o > until) => Err(too_slow()),
+            Err(p) => std::panic::resume_unwind(p),
+        }
+    } else {
+        import_within(model, bytes, name, page, at, &mut budget)
+    };
     model.deadline = before;
     made
 }
