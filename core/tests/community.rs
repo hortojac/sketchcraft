@@ -134,3 +134,19 @@ fn a_changed_submission_is_refused() {
     bad(&folder, &sub, &model.replacen("Seat", "Sofa", 1), "doesn't describe");
     bad(&folder, &sub, &" ".repeat(5 << 20), "too big");
 }
+
+#[test]
+fn the_picture_has_the_whole_model_in_it_whatever_its_size() {
+    for [x, y, z] in [[6.0, 0.5, 0.0], [0.5, 6.0, 0.0], [0.002, 0.001, 0.0], [0.3, 0.2, 0.0], [150.0, 100.0, 0.0], [2.0, 2.0, 9.0]] {
+        let mut e = sketchcraft::Engine::default();
+        for c in [serde_json::json!({"cmd": "rect", "from": [3, 3, 0], "to": [3.0 + x, 3.0 + y, 0]}), serde_json::json!({"cmd": "rect", "from": [3, 3, z], "to": [3.0 + x, 3.0 + y, z]})] {
+            e.exec(serde_json::from_value(c).unwrap());
+        }
+        let p = sketchcraft::community::pack(&e.model, &[]).unwrap();
+        let img = image::load_from_memory(&sketchcraft::community::picture(&p.model, 240).unwrap()).unwrap().to_rgb8();
+        let inked = |x: u32, y: u32| img.get_pixel(x, y).0.iter().any(|c| *c < 200);
+        let edge = (0..240).filter(|&i| inked(i, 0) || inked(i, 239) || inked(0, i) || inked(239, i)).count();
+        let all = (0..240 * 240).filter(|i| inked(i % 240, i / 240)).count();
+        assert!(edge == 0 && all > 60, "{x} x {y} x {z}: {edge} at the edge, {all} in all");
+    }
+}

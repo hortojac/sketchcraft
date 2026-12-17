@@ -184,7 +184,7 @@ pub fn submission(m: &Model, ids: &[Id], title: &str, description: &str, by: &st
     }
     let p = pack(m, ids)?;
     let (folder, record) = record(&p, &title, &description, &by);
-    Ok(json!({"folder": folder, "files": {"model.sketchcraft": p.text, "submission.json": serde_json::to_string_pretty(&record)? + "\n"}, "faces": p.faces, "size": p.size, "bytes": p.text.len(), "left_out": left_json(&p)}))
+    Ok(json!({"folder": folder, "files": {"model.sketchcraft": p.text, "submission.json": serde_json::to_string_pretty(&record)? + "\n"}, "faces": p.faces, "size": p.size, "bytes": p.text.len(), "left_out": left_json(&p), "sha256": crate::safety::sha256_hex(p.text.as_bytes())}))
 }
 
 fn left_json(p: &Packed) -> Value {
@@ -196,12 +196,27 @@ pub fn preview(m: &Model, ids: &[Id]) -> Result<Value> {
     use base64::Engine as _;
     let p = pack(m, ids)?;
     let picture = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(picture(&p.model, 480)?));
-    Ok(json!({"picture": picture, "faces": p.faces, "size": p.size, "bytes": p.text.len(), "left_out": left_json(&p), "consent": CONSENT}))
+    Ok(json!({"picture": picture, "faces": p.faces, "size": p.size, "bytes": p.text.len(), "left_out": left_json(&p), "consent": CONSENT, "sha256": crate::safety::sha256_hex(p.text.as_bytes())}))
 }
 
-/// The packed model from above its front corner.
+/// The packed model from above its front corner, all of it in the picture.
 pub fn picture(m: &Model, px: u32) -> Result<Vec<u8>> {
-    let opts = crate::render::RenderOpts { width: px, height: px, paper: true, grid: false, annotations: false, view: "iso".into(), ..Default::default() };
+    // a tiny part would be nearer to the camera than anything is drawn: it is drawn larger
+    let longest = m.world_bounds().map_or(1.0, |(lo, hi)| (hi - lo).max_element());
+    let larger = (longest > 0.0 && longest < 1.0).then(|| {
+        let mut big = m.clone();
+        big.vertices.values_mut().for_each(|v| v.p /= longest);
+        big.instances.values_mut().for_each(|i| i.transform = DMat4::from_scale(DVec3::splat(1.0 / longest)) * i.transform);
+        big
+    });
+    let m = larger.as_ref().unwrap_or(m);
+    let mut opts = crate::render::RenderOpts { width: px, height: px, paper: true, grid: false, annotations: false, view: "iso".into(), ..Default::default() };
+    // the usual view fills a wide picture; this one is square, so it is taken from further back
+    let mut cam = crate::render::camera_for(m, &opts);
+    for i in 0..3 {
+        cam.eye[i] = cam.target[i] + (cam.eye[i] - cam.target[i]) * 1.2;
+    }
+    opts.camera = Some(cam);
     let mut out = std::io::Cursor::new(Vec::new());
     crate::render::render(m, &opts).write_to(&mut out, image::ImageFormat::Png)?;
     Ok(out.into_inner())

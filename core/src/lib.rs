@@ -25,6 +25,8 @@ pub mod callouts;
 pub mod cloud;
 pub mod commands;
 pub mod community;
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
+pub mod community_send;
 pub mod components;
 pub mod deadline;
 mod denoise;

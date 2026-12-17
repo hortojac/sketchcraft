@@ -109,6 +109,8 @@ import { isMoved, MAIN, PLUGIN_SET, split, tracks, type Edge } from "./arrange";
 import { loadPlugins, PluginFormDialog, PluginResultDialog, PluginsDialog, type Plugin, type PluginsTab } from "./plugins";
 import { usePlugins } from "./useplugins";
 import { WarehouseDialog } from "./warehouseui";
+import { canShareModel } from "./sharemodel";
+import { ShareModelDialog } from "./sharemodelui";
 import { dailyCheck, FIRST_CHECK_MS as PLUGIN_CHECK_DELAY_MS } from "./pluginupdates";
 import { MenuBar, type PluginEntry } from "./menubar";
 import { menusFor } from "./menumodel";
@@ -408,6 +410,12 @@ function ModelingApp() {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [showPlugins, setShowPlugins] = useState(false);
   const [showWarehouse, setShowWarehouse] = useState(false);
+  // offering a model to the Warehouse (#298): only where it can be sent from
+  const [shareModelHere, setShareModelHere] = useState(false);
+  const [showShareModel, setShowShareModel] = useState(false);
+  useEffect(() => {
+    void canShareModel().then(setShareModelHere);
+  }, []);
   const [pluginsTab, setPluginsTab] = useState<PluginsTab>("installed");
   /** the Plugins window, on its Installed tab or (Get plugins…) the library */
   const openPlugins = (tab: PluginsTab) => {
@@ -849,6 +857,12 @@ function ModelingApp() {
   const askRenderCraft = () => {
     const cam = api.current?.camera();
     void openInRenderCraft({ view: cam ? { eye: [...cam.eye], target: [...cam.target], fov: cam.fov } : null, say, confirm: askYesNo, t: tr });
+  };
+  const askShareModel = () => {
+    // what is open is only a part, and its groups have their own numbers
+    if (scene?.editing != null) return say(tr("app.closeFirst"), true);
+    setShowWarehouse(false);
+    setShowShareModel(true);
   };
   const askPhotoCraft = () => {
     if (!photocraftHere) return say(tr("pc.desktop"), true);
@@ -1385,6 +1399,7 @@ function ModelingApp() {
       ...(PLUGINS_UI
         ? [
             { id: "file.warehouse", label: tr("menu.warehouse"), hint: tr("palette.d.warehouse"), run: () => setShowWarehouse(true) },
+            ...(shareModelHere ? [{ id: "file.sharemodel", label: tr("menu.shareModel"), hint: tr("palette.d.shareModel"), run: askShareModel }] : []),
             { id: "file.getplugins", label: tr("menu.getPlugins"), hint: tr("palette.d.getPlugins"), run: () => openPlugins("browse") },
             { id: "win.plugins", label: tr("menu.manage"), hint: tr("palette.d.plugins"), run: () => openPlugins("installed") },
           ]
@@ -1534,6 +1549,7 @@ function ModelingApp() {
     groupBuild: groupAvailable,
     blender: blenderHere,
     renderCraft: photocraftHere,
+    shareModel: shareModelHere,
     textureCraft,
     file: {
       new: file.new,
@@ -1670,6 +1686,7 @@ function ModelingApp() {
       plugins: () => openPlugins("installed"),
       pluginLibrary: () => openPlugins("browse"),
       warehouse: () => setShowWarehouse(true),
+      shareModel: askShareModel,
       themes: () => setShowSkins(true),
       settings: () => setShowSettings(true),
       keys: () => setShowKeys(true),
@@ -2746,6 +2763,7 @@ function ModelingApp() {
           <WarehouseDialog
             units={scene.units || "m"}
             onClose={() => setShowWarehouse(false)}
+            onShare={shareModelHere ? askShareModel : undefined}
             onToast={say}
             // the model is placed like a Library file: click in the model where it goes
             onInsert={(path, name) => {
@@ -2757,6 +2775,7 @@ function ModelingApp() {
             }}
           />
         )}
+        {showShareModel && scene && <ShareModelDialog units={scene.units || "m"} picked={[...sel.groups, ...sel.instances]} onClose={() => setShowShareModel(false)} onToast={say} />}
         {showPlugins && <PluginsDialog start={pluginsTab} list={plugins} reload={reloadPlugins} onClose={() => setShowPlugins(false)} onToast={say} commandsOf={(p) => livePlugins.find((x) => x.id === p.id)?.commands ?? p.commands} />}
         {pluginShown && (
           <ErrorBoundary onError={() => setPluginShown(null)} fallback={() => null}>

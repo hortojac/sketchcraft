@@ -32,6 +32,7 @@ function stub(over: Partial<MenuCtx> = {}): { ctx: MenuCtx; calls: string[] } {
     desktop: true,
     blender: true,
     renderCraft: true,
+    shareModel: true,
     textureCraft: true,
     file: group("file"),
     edit: group("edit"),

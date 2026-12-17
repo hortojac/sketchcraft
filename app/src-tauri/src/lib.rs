@@ -9,6 +9,8 @@
 //! The app saves there after every change and reloads when someone else
 //! writes it, so you and an AI agent can work on the same model at once.
 
+#[cfg(desktop)]
+use sketchcraft::community_send;
 use sketchcraft::live::Live;
 
 mod photocraft;
@@ -404,6 +406,57 @@ fn rendercraft_install() -> Result<(), String> {
     rendercraft::install().map(|_| ())
 }
 
+/// Sharing a model (#298, core `community_send`): may this version do it, and who is signed in to GitHub.
+#[cfg(desktop)]
+#[tauri::command]
+fn community_status(hub: tauri::State<community_send::Hub>) -> Value {
+    serde_json::json!({"ready": hub.ready(), "login": hub.login()})
+}
+
+/// Start signing in: the code to type on GitHub.
+#[cfg(desktop)]
+#[tauri::command(async)]
+fn community_signin(hub: tauri::State<community_send::Hub>) -> Result<Value, String> {
+    hub.begin().map(|c| serde_json::json!({"code": c.code, "every": c.every, "lasts": c.lasts}))
+}
+
+/// Has the code been typed? `{login}`, or `{slower}` (seconds more between looks).
+#[cfg(desktop)]
+#[tauri::command(async)]
+fn community_signin_check(hub: tauri::State<community_send::Hub>) -> Result<Value, String> {
+    hub.check().map(|c| match c {
+        community_send::SignIn::In(login) => serde_json::json!({"login": login}),
+        community_send::SignIn::Waiting(slower) => serde_json::json!({"slower": slower}),
+    })
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+fn community_signout(hub: tauri::State<community_send::Hub>) {
+    hub.sign_out();
+}
+
+/// GitHub's page for the code, or the pull request that was just opened. Neither address comes from the page.
+#[cfg(desktop)]
+#[tauri::command]
+fn community_open(hub: tauri::State<community_send::Hub>, sent: bool) -> bool {
+    if sent { hub.sent().is_some_and(|u| open_url(&u)) } else { open_url(community_send::DEVICE_PAGE) }
+}
+
+/// Pack the model here and open the pull request. `seen`: the fingerprint of what the person looked at; when the model
+/// has changed since, nothing is sent (`changed`).
+#[cfg(desktop)]
+#[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
+fn community_submit(state: tauri::State<App>, hub: tauri::State<community_send::Hub>, ids: Vec<u32>, title: String, description: String, by: String, consent: String, seen: String) -> Result<(), String> {
+    // (the engine is let go before the sending, which takes a while)
+    let packed = guarded(|| sketchcraft::community::submission(&engine(&state).engine.model, &ids, &title, &description, &by, &consent).map_err(|e| e.to_string()), |_| Err("it couldn't be packed".into()))?;
+    if packed["sha256"] != seen {
+        return Err("changed".into());
+    }
+    hub.send(&packed).map(|_| ())
+}
+
 /// Is TextureCraft installed (or named by `SKETCHCRAFT_TEXTURECRAFT`)? The menu item is enabled only when it is.
 #[tauri::command]
 fn texturecraft_status() -> bool {
@@ -572,7 +625,7 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().default_version_comparator(|current, release| release.version > current && release_files_ok(&release)).build());
     #[cfg(desktop)]
-    let builder = builder.manage(rendercraft::Open::default());
+    let builder = builder.manage(rendercraft::Open::default()).manage(community_send::Hub::default());
     builder
         .manage(OpenQueue::default())
         .setup(move |app| {
@@ -624,7 +677,7 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![exec, take_open_file, handoff_close, scene, scene_bin, sync, open_releases, portable, open_guide, open_link, photocraft_open, photocraft_poll, #[cfg(desktop)] rendercraft_open, #[cfg(desktop)] rendercraft_install, texturecraft_status, texturecraft_prepare, texturecraft_open, texturecraft_poll, spacemouse_enable, spacemouse_status, #[cfg(feature = "ai-box")] ai_state, #[cfg(feature = "ai-box")] ai_chat, #[cfg(feature = "ai-box")] ai_apply, #[cfg(feature = "ai-box")] ai_log, #[cfg(mobile)] export_uri::export_stage, #[cfg(mobile)] export_uri::export_discard, #[cfg(mobile)] export_uri::export_deliver])
+        .invoke_handler(tauri::generate_handler![exec, take_open_file, handoff_close, scene, scene_bin, sync, open_releases, portable, open_guide, open_link, photocraft_open, photocraft_poll, #[cfg(desktop)] rendercraft_open, #[cfg(desktop)] rendercraft_install, #[cfg(desktop)] community_status, #[cfg(desktop)] community_signin, #[cfg(desktop)] community_signin_check, #[cfg(desktop)] community_signout, #[cfg(desktop)] community_open, #[cfg(desktop)] community_submit, texturecraft_status, texturecraft_prepare, texturecraft_open, texturecraft_poll, spacemouse_enable, spacemouse_status, #[cfg(feature = "ai-box")] ai_state, #[cfg(feature = "ai-box")] ai_chat, #[cfg(feature = "ai-box")] ai_apply, #[cfg(feature = "ai-box")] ai_log, #[cfg(mobile)] export_uri::export_stage, #[cfg(mobile)] export_uri::export_discard, #[cfg(mobile)] export_uri::export_deliver])
         .build(tauri::generate_context!())
         .expect("error while building SketchCraft")
         .run(|app, event| {

@@ -50,7 +50,7 @@ function Card({ m, units, busy, onInsert }: { m: WarehouseModel; units: string; 
 }
 
 /** Browse the warehouse; Insert fetches the model (checked against the site's fingerprint) and hands its path to `onInsert`. */
-export function WarehouseDialog({ units, onInsert, onClose, onToast }: { units: string; onInsert: (path: string, name: string) => void; onClose: () => void; onToast: (text: string, bad?: boolean) => void }) {
+export function WarehouseDialog({ units, onInsert, onShare, onClose, onToast }: { units: string; /** offer a model of one's own (not everywhere) */ onShare?: () => void; onInsert: (path: string, name: string) => void; onClose: () => void; onToast: (text: string, bad?: boolean) => void }) {
   const { t } = useLocale();
   const [wh, setWh] = useState<Warehouse | null>(null);
   const [query, setQuery] = useState("");
@@ -104,6 +104,11 @@ export function WarehouseDialog({ units, onInsert, onClose, onToast }: { units: 
                   <Icons.search />
                   <input value={query} onChange={(ev) => setQuery(ev.target.value)} placeholder={t("wh.search")} aria-label={t("wh.search")} data-testid="wh-search" autoFocus />
                 </label>
+                {onShare && (
+                  <button className="btn small" data-testid="wh-share" onClick={onShare}>
+                    {t("menu.shareModel")}
+                  </button>
+                )}
               </div>
             )}
             {shown.map(({ category: c, pack, models }) => (
