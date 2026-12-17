@@ -11,6 +11,7 @@ const PER_TRI: [keyof Scene, number][] = [
   ["triFace", 1],
   ["triTex", 1],
   ["pbr", 2],
+  ["solid", 1],
   ["uvs", 6],
   ["triUv", 1],
   ["vcolors", 9],

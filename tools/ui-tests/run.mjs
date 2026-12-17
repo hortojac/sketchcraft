@@ -106,6 +106,7 @@ const SUITES = [
   ['ai-peer', 'tools/ui-tests/ai-peer.mjs', 150],
   ['scratchpad', 'tools/ui-tests/scratchpad.mjs', 120],
   ['scripts', 'tools/ui-tests/scripts.mjs', 300],
+  ['see-through', 'tools/ui-tests/see-through.mjs', 180],
   ['edit-curves', 'tools/ui-tests/edit-curves.mjs', 240],
   ['god-mode', 'tools/ui-tests/god-mode.mjs', 120],
   ['feel-designer', 'tools/ui-tests/feel-designer.mjs', 300],

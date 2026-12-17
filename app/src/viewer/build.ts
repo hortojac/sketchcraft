@@ -7,6 +7,7 @@ import { BACKGROUNDS } from "../viewport/colors";
 import { FACE_OFFSET, FACE_OFFSET_UNDER_PICTURES, PICTURE_OFFSET } from "../viewport/depth";
 import { averagedNormals, backEdgeLines, cornerColors, smoothNormals, styledEdges } from "../viewport/edges";
 import { makeFigure } from "../viewport/figures";
+import { clearMesh, clearTriangles } from "../viewport/seethrough";
 import { beginTextures, pbrMaterial, profileMaterial, textureFor, trimTextures } from "../viewport/materials";
 import type { PageStyle } from "./page";
 
@@ -82,13 +83,14 @@ export function buildScene(s: Scene, style: PageStyle, clip: THREE.Plane[]): Bui
     return new THREE.MeshLambertMaterial({ ...common, side, vertexColors: true });
   };
 
+  const clear = ["textured", "shaded", "physical"].includes(face) ? clearTriangles(s.solid, count, (tri) => (s.triTex?.[tri] ?? -1) >= 0) : null;
   let shown = geo;
   let shownBack = back;
-  if (hasPictures) {
+  if (hasPictures || clear) {
     const collapse = (g: THREE.BufferGeometry) => {
       const c = g.clone();
       const a = c.getAttribute("position").array as Float32Array;
-      for (let tri = 0; tri < count; tri++) if (pictureOf(tri)) for (let k = 3; k < 9; k++) a[tri * 9 + k] = a[tri * 9 + (k % 3)];
+      for (let tri = 0; tri < count; tri++) if ((hasPictures && pictureOf(tri)) || clear?.[tri]) for (let k = 3; k < 9; k++) a[tri * 9 + k] = a[tri * 9 + (k % 3)];
       return c;
     };
     shown = collapse(geo);
@@ -98,10 +100,12 @@ export function buildScene(s: Scene, style: PageStyle, clip: THREE.Plane[]): Bui
   const behind = new THREE.Mesh(shownBack, material(THREE.BackSide));
   front.castShadow = behind.castShadow = front.receiveShadow = shadows;
   group.add(front, behind);
+  if (clear) group.add(clearMesh(positions, geo.getAttribute("color").array, s.solid!, clear, xray ? XRAY_OPACITY : 1, { clippingPlanes: clip, polygonOffset: true, polygonOffsetFactor: offset.factor, polygonOffsetUnits: offset.units }));
 
   if (style.profiles && !xray && face !== "wireframe" && positions.length) {
     const pg = new THREE.BufferGeometry();
-    pg.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    const solidOnly = clear ? Float32Array.from(positions, (v, i) => (clear[Math.floor(i / 9)] ? positions[Math.floor(i / 9) * 9 + (i % 3)] : v)) : positions;
+    pg.setAttribute("position", new THREE.Float32BufferAttribute(solidOnly, 3));
     pg.setAttribute("normal", new THREE.BufferAttribute(averagedNormals(positions), 3));
     group.add(new THREE.Mesh(pg, profileMaterial(bg.line, PROFILE_PX, clip)));
   }

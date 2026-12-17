@@ -2982,6 +2982,7 @@ export default {
   "materials.normalStrength": "法线强度 {v}",
   "materials.seeThroughTip": "用于参考图：透过图片查看模型（或 SubD 控制笼）",
   "materials.seeThrough": "透明度 {pct}%",
+  "materials.clearTip": "所选面或组的透明程度：0% 为不透明。适合做窗户",
   "materials.projectView": "从此视图投影",
   "materials.layOnFaces": "按面铺设",
   "materials.replaceTip": "在使用此材质的每个面上显示另一张图片",

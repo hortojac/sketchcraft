@@ -2982,6 +2982,7 @@ export default {
   "materials.normalStrength": "Normalenstärke {v}",
   "materials.seeThroughTip": "Für Referenzbilder: das Modell (oder einen SubD-Käfig) durch das Bild sehen",
   "materials.seeThrough": "Durchsichtigkeit {pct} %",
+  "materials.clearTip": "Wie durchsichtig die ausgewählten Flächen oder Gruppen sind: 0 % ist undurchsichtig. Gut für Fenster",
   "materials.projectView": "Aus dieser Ansicht projizieren",
   "materials.layOnFaces": "Auf Flächen auslegen",
   "materials.replaceTip": "Ein anderes Bild auf jeder Fläche zeigen, die dieses Material verwendet",

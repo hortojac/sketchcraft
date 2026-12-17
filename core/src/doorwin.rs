@@ -103,7 +103,9 @@ fn script(kind: &str, w: f64, h: f64) -> Vec<Value> {
             json!({"cmd": "polygon", "points": [[0, 0, 0], [w, 0, 0], [w, 0, h], [0, 0, h]], "as": "w"}),
             json!({"cmd": "pushpull", "face": "@w", "distance": 0.08, "as": "front"}),
             json!({"cmd": "offset", "face": "@front", "distance": f, "as": "inner"}),
-            json!({"cmd": "pushpull", "face": "@inner", "distance": -0.06, "as": "glass"}),
+            // open right through, with one sheet of glass in it: the room shows through a clear pane
+            json!({"cmd": "pushpull", "face": "@inner", "distance": -0.08}),
+            json!({"cmd": "polygon", "points": [[f, -0.02, f], [w - f, -0.02, f], [w - f, -0.02, h - f], [f, -0.02, h - f]], "as": "glass"}),
             json!({"cmd": "end_group"}),
             json!({"cmd": "paint", "ids": ["@frame"], "color": [0.97, 0.97, 0.95]}),
             json!({"cmd": "material", "name": "Glass", "color": [0.45, 0.6, 0.72]}),

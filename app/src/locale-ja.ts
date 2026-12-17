@@ -2982,6 +2982,7 @@ export default {
   "materials.normalStrength": "法線の強さ {v}",
   "materials.seeThroughTip": "参照画像用: 画像越しにモデル (または SubD ケージ) が見えます",
   "materials.seeThrough": "透過 {pct}%",
+  "materials.clearTip": "選択した面やグループの透け具合です。0% は不透明。窓に便利です",
   "materials.projectView": "このビューから投影",
   "materials.layOnFaces": "面に沿って貼る",
   "materials.replaceTip": "このマテリアルを使うすべての面に別の画像を表示します",

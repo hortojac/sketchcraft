@@ -2982,6 +2982,7 @@ export default {
   "materials.normalStrength": "Độ mạnh pháp tuyến {v}",
   "materials.seeThroughTip": "Cho ảnh tham chiếu: nhìn mô hình của bạn (hoặc khung lồng SubD) xuyên qua ảnh",
   "materials.seeThrough": "Trong suốt {pct}%",
+  "materials.clearTip": "Độ trong suốt của các mặt hoặc nhóm đã chọn: 0% là đặc. Phù hợp cho cửa sổ",
   "materials.projectView": "Chiếu từ góc nhìn này",
   "materials.layOnFaces": "Trải lên các mặt",
   "materials.replaceTip": "Hiện một ảnh khác trên mọi mặt dùng vật liệu này",

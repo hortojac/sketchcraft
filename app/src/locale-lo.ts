@@ -2981,6 +2981,7 @@ export default {
   "materials.normalStrength": "ຄວາມແຮງນໍມອນ {v}",
   "materials.seeThroughTip": "ສຳລັບຮູບພາບອ້າງອີງ: ເບິ່ງໂມເດວຂອງທ່ານ (ຫຼື ກອບໂຄງ SubD) ທະລຸຜ່ານຮູບພາບ",
   "materials.seeThrough": "ມອງທະລຸໄດ້ {pct}%",
+  "materials.clearTip": "ໜ້າ ຫຼື ກຸ່ມທີ່ເລືອກໂປ່ງໃສເທົ່າໃດ: 0% ແມ່ນທຶບ. ເໝາະສຳລັບປ່ອງຢ້ຽມ",
   "materials.projectView": "ສາຍພາບຈາກມຸມມອງນີ້",
   "materials.layOnFaces": "ປູລຽບຕາມໜ້າວັດຖຸ",
   "materials.replaceTip": "ສະແດງຮູບອື່ນເທິງທຸກໜ້າທີ່ໃຊstoreວັດສະດຸນີ້",

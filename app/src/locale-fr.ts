@@ -2982,6 +2982,7 @@ export default {
   "materials.normalStrength": "Force des normales {v}",
   "materials.seeThroughTip": "Pour les images de référence : voyez votre modèle (ou une cage SubD) à travers l'image",
   "materials.seeThrough": "Transparence {pct} %",
+  "materials.clearTip": "Transparence des faces ou groupes sélectionnés : 0 % est opaque. Utile pour les fenêtres",
   "materials.projectView": "Projeter depuis cette vue",
   "materials.layOnFaces": "Poser sur les faces",
   "materials.replaceTip": "Afficher une autre image sur chaque face qui utilise ce matériau",

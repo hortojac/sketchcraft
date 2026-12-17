@@ -2982,6 +2982,7 @@ export default {
   "materials.normalStrength": "ความแรงของนอร์มอล {v}",
   "materials.seeThroughTip": "สำหรับภาพอ้างอิง: มองเห็นโมเดลของคุณ (หรือกรง SubD) ผ่านภาพ",
   "materials.seeThrough": "โปร่งใส {pct}%",
+  "materials.clearTip": "ความโปร่งใสของหน้าหรือกลุ่มที่เลือก: 0% คือทึบ เหมาะสำหรับหน้าต่าง",
   "materials.projectView": "ฉายจากมุมมองนี้",
   "materials.layOnFaces": "วางบนหน้า",
   "materials.replaceTip": "แสดงภาพอื่นบนทุกหน้าที่ใช้วัสดุนี้",

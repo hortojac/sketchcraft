@@ -2982,6 +2982,7 @@ export default {
   "materials.normalStrength": "Normal gücü {v}",
   "materials.seeThroughTip": "Referans görselleri için: modelinizi (veya bir SubD kafesi) resmin içinden görün",
   "materials.seeThrough": "Saydam %{pct}",
+  "materials.clearTip": "Seçili yüzeylerin veya grupların ne kadar saydam olduğu: %0 opaktır. Pencereler için uygundur",
   "materials.projectView": "Bu görünümden yansıt",
   "materials.layOnFaces": "Yüzeylere yatır",
   "materials.replaceTip": "Bu malzemeyi kullanan her yüzeyde başka bir resim göster",

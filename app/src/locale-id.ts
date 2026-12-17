@@ -2982,6 +2982,7 @@ export default {
   "materials.normalStrength": "Kekuatan normal {v}",
   "materials.seeThroughTip": "Untuk gambar referensi: lihat model Anda (atau kerangka SubD) menembus gambar",
   "materials.seeThrough": "Tembus pandang {pct}%",
+  "materials.clearTip": "Seberapa tembus pandang muka atau grup yang dipilih: 0% berarti padat. Cocok untuk jendela",
   "materials.projectView": "Proyeksikan dari tampilan ini",
   "materials.layOnFaces": "Letakkan pada permukaan",
   "materials.replaceTip": "Tampilkan gambar lain pada setiap permukaan yang memakai material ini",

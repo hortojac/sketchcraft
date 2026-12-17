@@ -141,6 +141,8 @@ export interface MaterialInfo {
   texture: { data: string; width: number; height: number; project: Vec3 | null } | null;
   /** see-through in the view (reference images): 1 solid */
   opacity?: number;
+  /** how solid it looks in the view, 0 to 1 (glass is clear without an opacity of its own) */
+  solidity?: number;
   roughness?: number | null;
   metalness?: number | null;
   glass?: boolean | null;
@@ -240,6 +242,8 @@ export interface Scene {
   seams?: Float32Array;
   /** vertex colours: an rgb tint per vertex (3 numbers each, like `positions`); empty when nothing is painted */
   vcolors?: Float32Array;
+  /** how solid each triangle looks, 0 to 1 (see seethrough.ts); empty when everything is */
+  solid?: Float32Array;
   /** per triangle: index into `textures`, or -1 */
   triTex: Int32Array;
   /** material names of the images in use */

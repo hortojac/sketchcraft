@@ -1479,6 +1479,7 @@ pub enum Command {
     /// image, as a material "<its material> (<label>)" with these values.
     Finish {
         ids: Vec<Id>,
+        #[serde(default)]
         label: String,
         #[serde(default)]
         roughness: Option<f32>,
@@ -1488,6 +1489,8 @@ pub enum Command {
         glass: Option<bool>,
         #[serde(default)]
         emission: Option<f32>,
+        #[serde(default)]
+        opacity: Option<f32>,
     },
     /// Component Options: the attributes a placement offers its user (those
     /// with an `_name_access` of textbox, list or view).

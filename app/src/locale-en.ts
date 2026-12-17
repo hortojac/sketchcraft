@@ -2981,6 +2981,7 @@ export default {
   "materials.normalStrength": "Normal strength {v}",
   "materials.seeThroughTip": "For reference images: see your model (or a SubD cage) through the picture",
   "materials.seeThrough": "See-through {pct}%",
+  "materials.clearTip": "How see-through the selected faces or groups are: 0% is solid. Good for windows",
   "materials.projectView": "Project from this view",
   "materials.layOnFaces": "Lay on faces",
   "materials.replaceTip": "Show another picture on every face that uses this material",

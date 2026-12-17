@@ -2982,6 +2982,7 @@ export default {
   "materials.normalStrength": "Siła normalnych {v}",
   "materials.seeThroughTip": "Dla obrazów referencyjnych: zobacz model (lub klatkę SubD) przez obraz",
   "materials.seeThrough": "Przezroczystość {pct}%",
+  "materials.clearTip": "Jak przezroczyste są zaznaczone ściany lub grupy: 0% to pełne krycie. Przydatne przy oknach",
   "materials.projectView": "Rzutuj z tego widoku",
   "materials.layOnFaces": "Ułóż na ścianach",
   "materials.replaceTip": "Pokaż inny obraz na każdej ścianie używającej tego materiału",

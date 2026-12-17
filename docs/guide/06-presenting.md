@@ -40,6 +40,16 @@ seam where the sheet meets itself again can still step. Plain colors just fill.
 Each click is one undo step. Agents reach the same thing with
 `paint {ids, material, scope: "connected" | "all" | "object", through}`.
 
+## See-through materials and glass
+
+Pick faces or groups and drag **See-through** in **Attributes › Paint and textures** (in the other workspaces it sits with
+the textures). 0% is solid, 95% is nearly gone. Only what you picked changes: it gets a material of its own, named
+after the one it had, like `Oak (50%)`. The **Glass** finish next to it is clear to begin with, and so is the glass in the
+windows of the Library. To change the glass of one window, double-click into it and pick the pane.
+
+What is behind shows in every colour style, and renders show it as tinted glass. A closed box has a near and a far side, so
+it looks more solid than a single sheet. Agents: `finish {ids, opacity}`, from 0.05 to 1.
+
 ## Vertex painting
 
 **Tools > Vertex Paint** (or press `Shift+S` and search for it) paints colour onto the *corners* of faces, the way a game

@@ -2982,6 +2982,7 @@ export default {
   "materials.normalStrength": "노멀 강도 {v}",
   "materials.seeThroughTip": "참조 이미지용: 이미지를 통해 모델(또는 SubD 케이지) 보기",
   "materials.seeThrough": "투명도 {pct}%",
+  "materials.clearTip": "선택한 면이나 그룹이 얼마나 비쳐 보이는지 정합니다. 0%는 불투명입니다. 창문에 좋습니다",
   "materials.projectView": "이 뷰에서 투영",
   "materials.layOnFaces": "면에 맞춰 배치",
   "materials.replaceTip": "이 재질을 쓰는 모든 면에 다른 이미지 표시",

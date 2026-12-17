@@ -2982,6 +2982,7 @@ export default {
   "materials.normalStrength": "Força das normais {v}",
   "materials.seeThroughTip": "Para imagens de referência: veja seu modelo (ou uma gaiola SubD) através da imagem",
   "materials.seeThrough": "Transparência {pct}%",
+  "materials.clearTip": "Quão transparentes são as faces ou grupos selecionados: 0% é opaco. Bom para janelas",
   "materials.projectView": "Projetar desta vista",
   "materials.layOnFaces": "Dispor nas faces",
   "materials.replaceTip": "Mostrar outra imagem em cada face que usa este material",

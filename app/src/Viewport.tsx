@@ -29,6 +29,7 @@ import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeome
 import { edgePens } from "./viewport/linepens";
 import { isAxisView, VIEW_DIRECTIONS, type StandardView } from "./viewport/standardviews";
 import { sectionCap, type CutAnswer } from "./viewport/sectioncap";
+import { clearMesh, clearTriangles } from "./viewport/seethrough";
 import { cleanLabel, type PreviewLine } from "./pluginclean";
 import { spliceList } from "./scenedelta";
 import { expansions, instancedBounds, instancedIds, instancedTriangles, restView } from "./instanced";
@@ -1255,6 +1256,8 @@ export default function Viewport(props: Props) {
     // see-through reference images (and traced GIF boards) have no solid face under them: left out of the drawn
     // meshes below (shown), never out of positions, which picking uses too, so you can draw on them
     const ghost = new Set(s.textures.map((name, i) => ((s.materials.find((m) => m.name === name)?.opacity ?? 1) < 1 ? i : -1)).filter((i) => i >= 0));
+    // see-through colours and glass: drawn on their own after everything solid (viewport/seethrough.ts)
+    const clearStyle = ["textured", "shaded", "physical"].includes(live.current.styles.face ?? "textured");
     const ghostTri = (tri: number) => ghost.size > 0 && ghost.has(s.triTex?.[tri] ?? -1);
     let edgeSegs: ArrayLike<number> = s.edges;
     if (shaping != null) {
@@ -1367,13 +1370,14 @@ export default function Viewport(props: Props) {
       const ti = s.triTex?.[tri] ?? -1;
       return ti >= 0 && !!s.materials.find((m) => m.name === s.textures[ti])?.texture;
     };
+    const clear = clearStyle ? clearTriangles(s.solid, s.triFace.length, (tri) => !!glassTri[tri] || (s.triTex?.[tri] ?? -1) >= 0) : null;
     let shown = geo;
     let shownBack = bgeo;
-    if ((picturesOn && s.triTex?.some((ti) => ti >= 0)) || glassCount || ghost.size) {
+    if ((picturesOn && s.triTex?.some((ti) => ti >= 0)) || glassCount || clear || ghost.size) {
       const collapse = (g: THREE.BufferGeometry) => {
         const c = g.clone();
         const a = c.getAttribute("position").array as Float32Array;
-        for (let tri = 0; tri < s.triFace.length; tri++) if ((picturesOn && texturedTri(tri)) || glassTri[tri] || ghostTri(tri)) for (let k = 3; k < 9; k++) a[tri * 9 + k] = a[tri * 9 + (k % 3)];
+        for (let tri = 0; tri < s.triFace.length; tri++) if ((picturesOn && texturedTri(tri)) || glassTri[tri] || clear?.[tri] || ghostTri(tri)) for (let k = 3; k < 9; k++) a[tri * 9 + k] = a[tri * 9 + (k % 3)];
         return c;
       };
       shown = collapse(geo);
@@ -1428,6 +1432,12 @@ export default function Viewport(props: Props) {
       skipAO(gm); // a pane is not a surface for occlusion
       T.model.add(gm);
     }
+    if (clear) {
+      const cm = clearMesh(positions, geo.getAttribute("color").array, s.solid!, clear, xray ? 0.42 : 1, { clippingPlanes: clip, polygonOffset: true, polygonOffsetFactor: baseOffset.factor, polygonOffsetUnits: baseOffset.units });
+      cm.raycast = () => {};
+      skipAO(cm); // what is behind it is darkened, not the pane
+      T.model.add(cm);
+    }
     // what clicks hit: every face (not drawn; the shown meshes may leave textured faces to their pictures)
     const pick = shown === geo ? front : new THREE.Mesh(geo, front.material);
 
@@ -1441,9 +1451,10 @@ export default function Viewport(props: Props) {
       outlineGeo = pg;
       // no profile around a see-through picture, as before it became pickable
       let op = positions;
-      if (ghost.size) {
+      // (nor through a see-through face)
+      if (ghost.size || clear) {
         op = positions.slice();
-        for (let tri = 0; tri < s.triFace.length; tri++) if (ghostTri(tri)) for (let k = 3; k < 9; k++) op[tri * 9 + k] = op[tri * 9 + (k % 3)];
+        for (let tri = 0; tri < s.triFace.length; tri++) if (ghostTri(tri) || clear?.[tri]) for (let k = 3; k < 9; k++) op[tri * 9 + k] = op[tri * 9 + (k % 3)];
       }
       pg.setAttribute("position", new THREE.Float32BufferAttribute(op, 3));
       pg.setAttribute("normal", new THREE.BufferAttribute(averagedNormals(s.positions), 3));
@@ -1624,7 +1635,7 @@ export default function Viewport(props: Props) {
     };
     if (!T || !b || !p || b.rev !== p.baseRev || b.key !== JSON.stringify(live.current.styles) || st.current.section || st.current.cutaway || s.srev == null) return no(!b ? "no plain build to follow" : !p ? "no patch" : b.rev !== p.baseRev ? `rev ${b.rev} vs base ${p?.baseRev}` : "style/section");
     // (a style that needs more than the plain meshes, or something that was not in the first build, builds it all)
-    if (s.edgeStyle?.length || s.seams?.length || s.ghostEdges?.length || s.vcolors?.length || s.triTex.some((i) => i >= 0) || (s.activeGroup != null || s.editing != null) && live.current.styles.hideRest) return no("extras in scene");
+    if (s.edgeStyle?.length || s.seams?.length || s.ghostEdges?.length || s.vcolors?.length || s.solid?.length || s.triTex.some((i) => i >= 0) || (s.activeGroup != null || s.editing != null) && live.current.styles.hideRest) return no("extras in scene");
     if (b.core > T.model.children.length) return no("core");
     modelHead(s);
     // the arrays of each mesh, changed as the scene's were

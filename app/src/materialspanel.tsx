@@ -2,11 +2,12 @@
 import { cleanLabel } from "./pluginclean";
 import { confirm } from "./ask";
 import { type MaterialInfo, type Scene } from "./engine";
+import { descendants } from "./grouptree";
 import { Icons } from "./icons";
 import { type Sel } from "./selection";
 import { BuiltinMaterials } from "./builtinmaterials";
 import { prepareImage } from "./textures";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Cam } from "./Viewport";
 import { LengthInput, type Run } from "./panelkit";
 import { useLocale } from "./locale";
@@ -109,6 +110,31 @@ function PbrSet({ material, run, onToast }: { material: MaterialInfo; run: Run; 
   );
 }
 
+/** Make what is picked see-through (glass in a window, a wall to look past): its own material at that opacity, so nothing
+ *  else painted with the same one changes. One undo step when the slider is let go. */
+function SeeThrough({ scene, sel, run }: { scene: Scene; sel: Sel; run: Run }) {
+  const { t } = useLocale();
+  const ids = [...sel.faces, ...sel.groups];
+  const inside = new Set(descendants(scene.groups, sel.groups));
+  const first = scene.faces.find((f) => sel.faces.includes(f.id) || (f.group != null && inside.has(f.group)));
+  const now = Math.round((1 - (scene.materials.find((m) => m.name === first?.material)?.solidity ?? 1)) * 100);
+  const [drag, setDrag] = useState<number | null>(null);
+  const sent = useRef(false);
+  useEffect(() => (setDrag(null), void (sent.current = false)), [scene, ids.join()]); // eslint-disable-line react-hooks/exhaustive-deps
+  const value = drag ?? now;
+  const set = () => {
+    if (drag === null || drag === now || !ids.length || sent.current) return;
+    sent.current = true; // (letting go and then clicking away ask twice: one change, one Undo)
+    void run({ cmd: "finish", ids, opacity: 1 - drag / 100 }).then((r) => r.ok || (setDrag(null), (sent.current = false)));
+  };
+  return (
+    <label className="field" title={ids.length ? t("materials.clearTip") : t("materials.selectFirst")}>
+      <span>{t("materials.seeThrough").replace("{pct}", () => String(value))}</span>
+      <input type="range" min={0} max={95} step={5} value={value} disabled={!ids.length} data-testid="see-through" onChange={(e) => (setDrag(Number(e.target.value)), (sent.current = false))} onPointerUp={set} onKeyUp={set} onBlur={set} />
+    </label>
+  );
+}
+
 export function Textures({
   scene,
   paintMaterial,
@@ -192,6 +218,7 @@ export function Textures({
           </button>
         ))}
       </div>
+      <SeeThrough scene={scene} sel={sel} run={run} />
       <div className="section-title">{t("materials.textures")}</div>
       <div className="swatches">
         {textures.map((m) => (

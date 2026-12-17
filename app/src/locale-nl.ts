@@ -2982,6 +2982,7 @@ export default {
   "materials.normalStrength": "Sterkte van normalen {v}",
   "materials.seeThroughTip": "Voor referentieafbeeldingen: zie je model (of een SubD-kooi) door de afbeelding heen",
   "materials.seeThrough": "Doorzichtig {pct}%",
+  "materials.clearTip": "Hoe doorzichtig de geselecteerde vlakken of groepen zijn: 0% is ondoorzichtig. Handig voor ramen",
   "materials.projectView": "Projecteren vanuit deze weergave",
   "materials.layOnFaces": "Op vlakken leggen",
   "materials.replaceTip": "Een andere afbeelding tonen op elk vlak dat dit materiaal gebruikt",
