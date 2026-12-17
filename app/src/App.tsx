@@ -2645,7 +2645,7 @@ function ModelingApp() {
           />
         )}
         <UpdateCard />
-        {PLUGINS_UI && <PluginsMovedNotice />}
+        {PLUGINS_UI && <PluginsMovedNotice onGet={() => openPlugins("browse")} />}
         {scene && showTimeline && <TimelinePanel scene={scene} run={run} api={api} setTool={chooseTool} onToast={say} onClose={() => setShowTimeline(false)} />}
         {scene && (animateWs || animWindows > 0) && <AnimDriver view={() => api.current} scene={scene} run={run} refresh={refresh} sel={sel} onToast={say} keys={animateWs} />}
         {debugging && <DebugWindow scene={scene} onClose={() => setDebugging(false)} onReport={() => openLink("issues")} />}
