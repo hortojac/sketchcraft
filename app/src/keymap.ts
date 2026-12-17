@@ -174,6 +174,7 @@ export const MENU_COMMANDS: CommandDef[] = [
   c("file.saveas", "Save As…", "File", "Mod+Shift+S"),
   c("file.import", "Import…", "File", "Mod+I"),
   c("file.render", "Render…", "File"),
+  c("file.rendercraft", "Open in RenderCraft", "File"),
   c("file.renderblender", "Render with Blender…", "File"),
   c("file.timeline", "Timeline (video)…", "File"),
   c("edit.undo", "Undo", "Edit", "Mod+Z"),

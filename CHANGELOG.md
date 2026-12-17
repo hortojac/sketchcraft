@@ -6,6 +6,13 @@ What changed in each SketchCraft release, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Open in RenderCraft.** One click (**File › Open in RenderCraft**, or the button in the Render window) shows the
+  model in RenderCraft, this project's free app for realistic pictures and films, from the view you are in. Unsaved
+  changes come along. Choose it again after a change and the same window updates, with the lights and film you made
+  there kept. If RenderCraft isn't on your computer, SketchCraft asks once, then downloads it from its releases page,
+  checks it and opens it. On Mac, Windows and Linux.
+
 ### Fixed
 - **A photo scan that fails says why.** When the scanning program stopped, its last words (why it failed, which
   photos it skipped) could be missed, leaving a vague "could not be put together" message. SketchCraft now waits a

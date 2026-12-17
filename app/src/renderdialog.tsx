@@ -285,7 +285,7 @@ function MoreSettings({ adv, setAdv, sun, busy, hdri, run, onToast }: { adv: Ren
   );
 }
 
-export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, onToast, startBlender }: { camera: () => Cam; /** the model's HDRI (a model setting: Render and Render with Blender both use it) */ hdri: Scene["hdri"]; run: Run; aspect: number; name: string; /** the model's keys: with any, the window can render the animation as a video */ anim?: AnimData | null; onClose: () => void; onToast: (t: string, bad?: boolean) => void; /** File › Render with Blender…: start Blender as the window opens */ startBlender?: boolean }) {
+export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, onToast, startBlender, onRenderCraft }: { camera: () => Cam; /** the model's HDRI (a model setting: Render and Render with Blender both use it) */ hdri: Scene["hdri"]; run: Run; aspect: number; name: string; /** the model's keys: with any, the window can render the animation as a video */ anim?: AnimData | null; onClose: () => void; onToast: (t: string, bad?: boolean) => void; /** File › Render with Blender…: start Blender as the window opens */ startBlender?: boolean; /** show the model in RenderCraft (computers only) */ onRenderCraft?: () => void }) {
   const { t } = useLocale();
   const QUALITY = [
     { id: "preview", label: t("render.q.preview"), samples: 16, long: 960, about: t("render.q.preview.about") },
@@ -676,6 +676,11 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
                 <button className="btn small" onClick={() => go(false)} disabled={sunDown}>
                   {img ? t("render.again") : t("render.go")}
                 </button>
+                {onRenderCraft && (
+                  <button className="btn small ghost" data-testid="render-rendercraft" onClick={onRenderCraft} title={t("palette.d.renderCraft")}>
+                    {t("menu.renderCraft")}
+                  </button>
+                )}
                 {blenderHere && (
                   <button className="btn small ghost" onClick={() => void goBlender()} disabled={sunDown || blender == null} title={blender?.found ? t("render.blender.tip").replace("{version}", () => String(blender.version ?? "Blender")) : blenderProblem(blender ?? { found: false }, t("render.blender.missing"))}>
                     {t("render.blender")}
