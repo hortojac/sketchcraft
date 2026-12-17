@@ -12,6 +12,8 @@
 use sketchcraft::live::Live;
 
 mod photocraft;
+#[cfg(desktop)]
+mod rendercraft;
 mod texturecraft;
 use serde_json::Value;
 use std::sync::Mutex;
@@ -370,6 +372,38 @@ fn photocraft_poll(state: tauri::State<App>, material: String, since: u64) -> Re
     Ok(serde_json::json!({"modified": m, "data": data}))
 }
 
+/// Show the model in RenderCraft (src/rendercraft.rs): a copy of it as it is now, seen from `view` ({name, eye, target,
+/// fov}) first. "opened", or "updated" when its window was open already. Errors with `rendercraft-missing` when it isn't
+/// here and `rendercraft-old` when it can't follow a model.
+#[cfg(desktop)]
+#[tauri::command(async)]
+fn rendercraft_open(app: tauri::AppHandle, state: tauri::State<App>, open: tauri::State<rendercraft::Open>, view: Option<sketchcraft::model::View>) -> Result<&'static str, String> {
+    let found = rendercraft::find().ok_or(rendercraft::MISSING)?;
+    let data = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    let (bytes, copy) = {
+        let mut live = engine(&state);
+        let copy = rendercraft::copy_path(&data, &live.doc);
+        // (put back before anything can go wrong: the view is for the copy only)
+        let views = live.engine.model.views.clone();
+        live.engine.model.views.splice(0..0, view);
+        let bytes = sketchcraft::format::to_vec(&live.engine.model);
+        live.engine.model.views = views;
+        (bytes.map_err(|e| e.to_string())?, copy)
+    };
+    rendercraft::write_copy(&copy, &bytes)?;
+    Ok(match open.show(&found, &copy)? {
+        rendercraft::Did::Opened => "opened",
+        rendercraft::Did::Updated => "updated",
+    })
+}
+
+/// Download RenderCraft's latest release, check it and put it in place. The page asks the person first.
+#[cfg(desktop)]
+#[tauri::command(async)]
+fn rendercraft_install() -> Result<(), String> {
+    rendercraft::install().map(|_| ())
+}
+
 /// Is TextureCraft installed (or named by `SKETCHCRAFT_TEXTURECRAFT`)? The menu item is enabled only when it is.
 #[tauri::command]
 fn texturecraft_status() -> bool {
@@ -537,6 +571,8 @@ pub fn run() {
     // (and only newer than this copy, from the matching release: see release_files_ok)
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().default_version_comparator(|current, release| release.version > current && release_files_ok(&release)).build());
+    #[cfg(desktop)]
+    let builder = builder.manage(rendercraft::Open::default());
     builder
         .manage(OpenQueue::default())
         .setup(move |app| {
@@ -588,7 +624,7 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![exec, take_open_file, handoff_close, scene, scene_bin, sync, open_releases, portable, open_guide, open_link, photocraft_open, photocraft_poll, texturecraft_status, texturecraft_prepare, texturecraft_open, texturecraft_poll, spacemouse_enable, spacemouse_status, #[cfg(feature = "ai-box")] ai_state, #[cfg(feature = "ai-box")] ai_chat, #[cfg(feature = "ai-box")] ai_apply, #[cfg(feature = "ai-box")] ai_log, #[cfg(mobile)] export_uri::export_stage, #[cfg(mobile)] export_uri::export_discard, #[cfg(mobile)] export_uri::export_deliver])
+        .invoke_handler(tauri::generate_handler![exec, take_open_file, handoff_close, scene, scene_bin, sync, open_releases, portable, open_guide, open_link, photocraft_open, photocraft_poll, #[cfg(desktop)] rendercraft_open, #[cfg(desktop)] rendercraft_install, texturecraft_status, texturecraft_prepare, texturecraft_open, texturecraft_poll, spacemouse_enable, spacemouse_status, #[cfg(feature = "ai-box")] ai_state, #[cfg(feature = "ai-box")] ai_chat, #[cfg(feature = "ai-box")] ai_apply, #[cfg(feature = "ai-box")] ai_log, #[cfg(mobile)] export_uri::export_stage, #[cfg(mobile)] export_uri::export_discard, #[cfg(mobile)] export_uri::export_deliver])
         .build(tauri::generate_context!())
         .expect("error while building SketchCraft")
         .run(|app, event| {

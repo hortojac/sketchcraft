@@ -159,6 +159,20 @@ In **Previz**, the left panel's **Views** tab has **Cameras**: **Position camera
 (drag to turn your head) and **Walk** (drag, or the arrow keys or WASD; Shift runs). Frame the shot, name it and **Save** it as
 a scene. **Match photo…**, **Model from photos…** and **Reference image…** sit below, under **From photos**.
 
+### Open in RenderCraft
+
+**RenderCraft** is this project's own free app for realistic pictures and films: it has its own lights, a timeline for
+camera moves and a day going by, and it works offline without an account. **File › Open in RenderCraft**, or the button
+in the Render window, shows your model there from the view you are in, unsaved changes included.
+
+- **Not installed yet?** SketchCraft asks once, then downloads the latest version from
+  [its releases page](https://github.com/jasonsutter87/rendercraft/releases), checks that it is the file that was
+  released, puts it with your own apps and opens it. Nothing asks for an administrator password.
+- **Changed the model?** Choose **Open in RenderCraft** again. The window that is open takes the new version in, and
+  keeps the lights and the film you made there.
+- **It's somewhere else?** Set `SKETCHCRAFT_RENDERCRAFT` to the full path of the program.
+- It works on a Mac, Windows or Linux computer, not on a phone or in the browser.
+
 ### Render with Blender
 
 The Render window also has **Render with Blender**. It renders the same view, size, quality and sun with Blender's

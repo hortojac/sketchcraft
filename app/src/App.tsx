@@ -21,7 +21,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { ClassicTray } from "./classictray";
 import { saveTrayOpen, toggleTrayPanel, trayShown, type TrayPanel } from "./tray";
 import { UpdateCard, checkForUpdatesNow } from "./updater";
-import { ask, AskHost } from "./ask";
+import { ask, AskHost, confirm as askYesNo } from "./ask";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -133,6 +133,7 @@ import { DEFAULT_VPAINT, effectiveRadius, sceneDiagonal, type VPaintSettings } f
 import { DEFAULT_TPAINT, paintMaterialOf, type TPaintSettings } from "./texturepaint";
 import { exportTexture, TexturePaintPanel } from "./texturepaintpanel";
 import { editInPhotoCraft, photocraftHere } from "./photocraft";
+import { openInRenderCraft } from "./rendercraft";
 import { paintInTextureCraft, textureCraftFound } from "./texturecraft";
 import { targetIds } from "./projection";
 import { fixCommand, fixSummary, type FixReply } from "./fixmodel";
@@ -825,6 +826,11 @@ function ModelingApp() {
     if (sel.faces.length + sel.groups.length + sel.instances.length === 0) return say(tr("tp.none"), true);
     chooseTool("tpaint");
   };
+  // Open in RenderCraft: the model as it is now, from this view; asks before getting RenderCraft when it isn't here
+  const askRenderCraft = () => {
+    const cam = api.current?.camera();
+    void openInRenderCraft({ view: cam ? { eye: [...cam.eye], target: [...cam.target], fov: cam.fov } : null, say, confirm: askYesNo, t: tr });
+  };
   const askPhotoCraft = () => {
     if (!photocraftHere) return say(tr("pc.desktop"), true);
     if (!scene) return;
@@ -1337,6 +1343,7 @@ function ModelingApp() {
       { id: "file.import", label: tr("palette.import"), hint: hn("menu.file", "palette.d.import"), run: file.import },
       ...(["glb", "fbx", "obj", "stl", "3mf", "dae", "dxf", "dwg", "pdf", "ifc"] as const).map((k) => ({ label: tr("palette.exportFmt").replace("{fmt}", () => String(k.toUpperCase())), hint: tr("menu.file"), run: () => file.export(k) })),
       { id: "file.render", label: tr("menu.render"), hint: tr("palette.d.render"), run: () => setShowRender("photo") },
+      ...(photocraftHere ? [{ id: "file.rendercraft", label: tr("menu.renderCraft"), hint: tr("palette.d.renderCraft"), run: askRenderCraft }] : []),
       { id: "file.timeline", label: tr("menu.timeline"), hint: tr("palette.d.timeline"), run: () => setShowTimeline(true) },
       { label: tr("menu.sheets"), hint: tr("menu.file"), run: () => setShowSheets(true) },
       { label: tr("menu.layout"), hint: tr("palette.d.layout"), run: openLayout },
@@ -1500,6 +1507,7 @@ function ModelingApp() {
     desktop: inTauri,
     groupBuild: groupAvailable,
     blender: blenderHere,
+    renderCraft: photocraftHere,
     textureCraft,
     file: {
       new: file.new,
@@ -1601,6 +1609,7 @@ function ModelingApp() {
       restore: () => setShowRestore(true),
       render: () => setShowRender("photo"),
       renderBlender: () => setShowRender("blender"),
+      renderCraft: askRenderCraft,
       sheets: () => setShowSheets(true),
       layout: openLayout,
       timeline: () => setShowTimeline(true),
@@ -2761,6 +2770,7 @@ function ModelingApp() {
             onClose={() => setShowRender(false)}
             onToast={say}
             startBlender={showRender === "blender"}
+            onRenderCraft={photocraftHere ? askRenderCraft : undefined}
           />
         )}
         {subdividing && (
