@@ -7,6 +7,13 @@ What changed in each SketchCraft release, newest first. The format follows
 ## [Unreleased]
 
 ### Added
+- **Scripts.** **Window › Scripts** opens a workbench under the model: your scripts, the code, and what the last run
+  said. Write one in JavaScript (the same commands plugins use) or SketchUp Ruby, or open a `.js` or `.rb` file, and
+  press Run (or ⌘/Ctrl+Enter). Values named at the top of a script, like `const steps = 14; // [10:18]`, become fields
+  and sliders, and changing one rebuilds what the script made, where it stands, with its copies following. One Undo takes
+  a run back; a script that fails says which line and changes nothing. What a script builds carries the script along, so
+  picking it in a file from someone else offers to open it (it never runs by itself). Scripts run in the same sandbox as
+  plugins: no files, no network. On desktop and in the browser. (Refs #786)
 - **Open in RenderCraft.** One click (**File › Open in RenderCraft**, or the button in the Render window) shows the
   model in RenderCraft, this project's free app for realistic pictures and films, from the view you are in. Unsaved
   changes come along. Choose it again after a change and the same window updates, with the lights and film you made

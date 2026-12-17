@@ -37,6 +37,10 @@ import { LiveLinkDialog, baseName, linkLine } from "./livelinkdialog";
 import { GroupDialog } from "./groupdialog";
 import { GroupBar } from "./groupbar";
 import { ScratchpadPanel } from "./scratchpad/panel";
+import { ScriptsDock, ScriptValues } from "./scripts/dock";
+import { clampHeight } from "./scripts/list";
+import { useScriptRunner } from "./scripts/runner";
+import { scriptsState, setDockOpen, useScripts } from "./scripts/store";
 import { clampWidth, pad, padNeedsSaving, padSaved, setPadOpen, usePadUi, writePadToModel } from "./scratchpad/store";
 import { enterRoom, leaveRoom, useRoom } from "./group/store";
 import type { RemoteView } from "./viewport/presence";
@@ -116,6 +120,7 @@ import { AboutDialog } from "./about";
 import { openLink } from "./links";
 import { PluginsMovedNotice } from "./pluginsnotice";
 import { PLUGINS_UI } from "./pluginsui";
+import { useMatches } from "./menubar";
 import { makeSubdBox, subdivideEntity, SubdivideDialog, type SubdivideOptions } from "./subdivide";
 import { modelBase, readFigure, skippedText, useFileActions, type FigureChoice } from "./usefiles";
 import { ImportReportDialog } from "./importreportdialog";
@@ -358,7 +363,7 @@ function ModelingApp() {
   /** Window > Display settings: Style, Paint and the Document counts, which were the right panel's (#412) */
   const [showDisplay, setShowDisplay] = useState(false);
   /** the right panel's tab in Model and Animate */
-  const [cbTab, setCbTab] = useState<PanelTab>("channels");
+  const [cbTab, setCbTab] = useState<PanelTab>(() => (scriptsState().open ? "script" : "channels"));
   const [showLearn, setShowLearn] = useState(false);
   /** the welcome screen: at launch (unless turned off), and from Help › Welcome… */
   const [showWelcome, setShowWelcome] = useState(() => welcomeAtStart());
@@ -673,7 +678,17 @@ function ModelingApp() {
   const saveAsNow = () => void file.save(true);
   // what a plugin says is shown as the plugin's, never in the app's own voice
   const sayAs = useCallback((plugin: Plugin, t: string, bad?: boolean, undo?: boolean) => say(plugin.builtin ? t : trRef.current("app.pluginSays").replace("{name}", () => String(cleanLabel(plugin.name, 40))).replace("{text}", () => String(t)), bad, undo), [say]);
-  const { plugins, setPlugins, pluginShown, setPluginShown, pluginRuns, toolSession, pluginTool, pluginForm, runningPlugins, reloadPlugins, livePlugins, pluginButtons, runPluginCommand } = usePlugins({ sel, setSel, scene, tool, setTool, say, sayAs, runForPlugin, refresh, appCommand: (pid, cid) => (pid === PLAY_PLUGIN && cid === "play" ? (startPlayRef.current(), true) : false) });
+  const { plugins, setPlugins, pluginShown, setPluginShown, pluginRuns, toolSession, pluginTool, pluginForm, runningPlugins, reloadPlugins, livePlugins, pluginButtons, runPluginCommand, runScript } = usePlugins({ sel, setSel, scene, tool, setTool, say, sayAs, runForPlugin, refresh, appCommand: (pid, cid) => (pid === PLAY_PLUGIN && cid === "play" ? (startPlayRef.current(), true) : false) });
+  // Scripts (#786): write one, run it, change its values. Where plugins are put away (the phone app), so are these
+  const scripts = useScripts();
+  const scriptRunner = useScriptRunner({ scene, sel, runScript, refresh, fit: () => window.requestAnimationFrame(() => api.current?.fit()) });
+  const smallScreen = useMatches("(max-width: 639px), (pointer: coarse) and (max-height: 500px)");
+  const canScript = PLUGINS_UI && !smallScreen;
+  const toggleScripts = () => {
+    setDockOpen(!scripts.open);
+    if (!scripts.open) setCbTab("script");
+    else setCbTab((tab) => (tab === "script" ? "channels" : tab));
+  };
   // once a day, a quiet look at the plugin library for newer versions of the plugins that came from it (#590)
   const pluginReloadRef = useRef(reloadPlugins);
   pluginReloadRef.current = reloadPlugins;
@@ -1352,6 +1367,7 @@ function ModelingApp() {
       { label: tr("menu.text3d"), hint: tr("menu.file"), run: () => setShowText3d(true) },
       ...(linkAvailable ? [{ label: tr("menu.liveLink"), hint: tr("menu.file"), run: () => setShowLiveLink(true) }] : []),
       { label: tr("menu.report"), hint: tr("menu.file"), run: file.report },
+      ...(canScript ? [{ id: "win.scripts", label: tr("scripts.title"), hint: tr("menu.window"), run: toggleScripts }] : []),
       { id: "win.scratchpad", label: tr("pad.title"), hint: tr("menu.window"), run: () => setPadOpen(!padUi.open) },
       { id: "win.themes", label: tr("menu.themes"), hint: tr("palette.d.themes"), run: () => setShowSkins(true) },
       { id: "help.welcome", label: tr("menu.welcome"), hint: hn("menu.help", "palette.d.welcome"), run: () => setShowWelcome(true) },
@@ -1561,6 +1577,8 @@ function ModelingApp() {
     toggleGlide: () => setGlide(!glide),
     fourViews,
     toggleFourViews: () => setFourViews(!fourViews),
+    scripts: canScript ? scripts.open : null,
+    toggleScripts,
     scratchpad: padUi.open,
     toggleScratchpad: () => setPadOpen(!padUi.open),
     arrange: movable ? { locked: arr.locked, moved: isMoved(arr.a), lock: arr.lock, reset: arr.reset } : undefined,
@@ -1974,6 +1992,7 @@ function ModelingApp() {
   );
   // Model and Animate: the right panel is the Channel Box (#412). The Classic tray and the Web layout keep the panels they had.
   const channelBoxOn = !!scene && !inLayout && layout !== "web" && layout !== "side" && (wsId === "animate" || (wsId === "model" && !trayOn));
+  const scriptsShown = canScript && scripts.open && !inLayout;
   const channelEl = scene && channelBoxOn && (
     <ChannelPanel
       tab={cbTab}
@@ -1994,6 +2013,7 @@ function ModelingApp() {
         )
       }
       outliner={outlinerEl}
+      script={scriptsShown ? <ScriptValues runner={scriptRunner} /> : undefined}
     >
       <ChannelBox scene={scene} sel={sel} run={run} refresh={refresh} api={api} animate={wsId === "animate"} onToast={say} onGraph={() => setAnim({ graph: true })} onDisplay={() => setShowDisplay(true)} />
     </ChannelPanel>
@@ -2329,7 +2349,10 @@ function ModelingApp() {
         sidePanel
       )}
 
-      <main className={`stage${padUi.open ? " pad-open" : ""}`} style={padUi.open ? ({ "--pad-w": `${clampWidth(padUi.width, window.innerWidth)}px` } as CSSProperties) : undefined}>
+      <main
+        className={`stage${padUi.open ? " pad-open" : ""}${scriptsShown ? " scripts-open" : ""}`}
+        style={{ ...(padUi.open ? { "--pad-w": `${clampWidth(padUi.width, window.innerWidth)}px` } : {}), ...(scriptsShown ? { "--scripts-h": `${clampHeight(scripts.height, window.innerHeight)}px` } : {}) } as CSSProperties}
+      >
         {/* phones held upright: show or hide the panels under the view, so the model can have the whole screen (CSS shows these only there) */}
         <div className="panel-toggles" role="group" aria-label={tr("tab.panel")}>
           {merged ? (
@@ -2399,6 +2422,7 @@ function ModelingApp() {
               : null
           }
         />
+        {scriptsShown && <ScriptsDock scene={scene} sel={sel} runner={scriptRunner} showValues={() => setCbTab("script")} values={!channelBoxOn || !rightShown} onToast={say} />}
         {!inLayout && <ScratchpadPanel name={modelBase(currentFile)} onToast={say} />}
         {styles.live && !inLayout && !liveDocked && livePanel(false)}
         {layout === "desktop" && (

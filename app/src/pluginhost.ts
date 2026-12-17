@@ -374,6 +374,9 @@ export interface RunHandle {
   stop: () => void;
 }
 
+/** The line of the worker's script a plugin's own code starts on (a syntax error is reported by the worker's line). */
+const CODE_LINE = PRELUDE.split("\n").length + 2;
+
 /** Run one plugin command. `run` sends engine commands (and refreshes the model). */
 export function runPlugin(
   plugin: Plugin,
@@ -396,19 +399,31 @@ export function runPlugin(
     fetch?: (cmd: Record<string, unknown>) => Promise<Reply>;
     /** the plugin asked for a selection (ctx.select); the window highlights it */
     select?: (s: { faces: number[]; edges: number[]; groups: number[]; instances: number[] }) => void;
+    /** the run went wrong (`line` in the plugin's own code, when known): said here instead of in a toast */
+    failed?: (text: string, line?: number) => void;
+    /** every command has been answered, and the run's undo step is still open: the last chance to add to it */
+    settle?: (failed: boolean) => Promise<void>;
   },
 ): Promise<void> {
   const full: PluginEnv = { ...env, fetch: env.fetch ?? exec };
+  let failed = false;
+  // why a run ended early, in the plugin's name (or handed to `env.failed` as it is)
+  const fail = (text: string, line?: number, joint = " ") => {
+    failed = true;
+    if (env.failed) env.failed(text, line);
+    else env.toast(`${plugin.name}${joint}${text}`, true);
+  };
   return pluginSandboxHolds().then((safe) => new Promise<void>((resolve) => {
     if (!safe.ok) {
-      env.toast(`Plugins are off: ${safe.why}.`, true);
+      if (env.failed) env.failed(`plugins are off: ${safe.why}`);
+      else env.toast(`Plugins are off: ${safe.why}.`, true);
       return resolve();
     }
     let sandbox: SandboxWorker;
     try {
       sandbox = startWorker([PRELUDE, "\n;\n", plugin.code]);
     } catch (e) {
-      env.toast(`${plugin.name} couldn't start: ${String(e)}`, true);
+      fail(`couldn't start: ${String(e)}`);
       return resolve();
     }
     const { worker } = sandbox;
@@ -425,7 +440,7 @@ export function runPlugin(
     const arm = () => {
       clearTimeout(timer);
       timer = setTimeout(() => {
-        env.toast(`${plugin.name} took over a minute, so it was stopped.`, true);
+        fail("took over a minute, so it was stopped.");
         finish();
       }, LIMIT_MS);
     };
@@ -436,7 +451,7 @@ export function runPlugin(
         if (!paused && !closing) arm();
       },
     };
-    const handle: RunHandle = { name: plugin.name, stop: () => finish() };
+    const handle: RunHandle = { name: plugin.name, stop: () => ((failed = true), finish()) };
     // The run ends when its commands have: the batch (one undo step) is closed only after every command the plugin
     // started has been answered. `drain` lets the ones already sent finish (the plugin returned); otherwise they are dropped.
     const finish = (drain = false) => {
@@ -446,6 +461,8 @@ export function runPlugin(
       sandbox.stop();
       void queue
         .idle()
+        .then(() => env.settle?.(failed))
+        .catch(() => {})
         .then(() => batch.end())
         .finally(() => {
           clearTimeout(timer);
@@ -456,7 +473,9 @@ export function runPlugin(
     env.running?.(handle, true);
     arm();
     worker.onerror = (e) => {
-      env.toast(`${plugin.name}: ${e.message || "it hit an error"}`, true);
+      // (said here: not the page's own error as well)
+      if (env.failed) e.preventDefault();
+      fail(e.message || "it hit an error", e.lineno ? e.lineno - CODE_LINE + 1 : undefined, ": ");
       finish();
     };
     worker.onmessage = async (e) => {
@@ -465,7 +484,7 @@ export function runPlugin(
       if (m.type === "exec") {
         answerExec(m, worker, gate, batch, full, queue);
         if (gate.overLimit) {
-          env.toast(`${plugin.name} sent more than ${MAX_COMMANDS} commands, so it was stopped.`, true);
+          fail(`sent more than ${MAX_COMMANDS} commands, so it was stopped.`);
           finish();
         }
       } else if (m.type === "select") {
@@ -475,7 +494,9 @@ export function runPlugin(
       else if (m.type === "fetch") queue.push(() => answerFetch(m, worker, plugin, full, fetches, clock, batch));
       else if (relayDisplay(m, plugin, full)) return;
       else if (m.type === "error") {
-        reportError(m, plugin, full);
+        failed = true;
+        if (env.failed) env.failed(cleanLabel(m.error, 300));
+        else reportError(m, plugin, full);
         finish();
       } else if (m.type === "done") {
         env.onDone?.();

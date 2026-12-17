@@ -72,3 +72,8 @@ $pad-swatch: 22px;
 $pad-width-button: 30px;
 $pad-layer: 45;
 $phone-pad-height: 72dvh;
+
+// The Scripts dock (scripts/): its list, its values when the right panel can't hold them, and the line numbers' column
+$scripts-list-width: 230px;
+$scripts-values-width: 260px;
+$scripts-gutter: 46px;

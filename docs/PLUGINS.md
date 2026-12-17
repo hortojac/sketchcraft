@@ -5,6 +5,9 @@ New to this? [Write a plugin in 10 minutes, and publish it](PUBLISH-A-PLUGIN.md)
 (Have a SketchUp Ruby extension instead? Many run as they are: see
 [SketchUp Ruby scripts](dev/sketchup-ruby.md).)
 
+(Just want to try something? **Window › Scripts** runs code without a folder or a `plugin.json`: see
+[Scripts](SCRIPTS.md).)
+
 A plugin adds commands to SketchCraft. It's a folder with two files:
 
 ```

@@ -105,6 +105,7 @@ const SUITES = [
   ['group-build', 'tools/ui-tests/group-build.mjs', 120],
   ['ai-peer', 'tools/ui-tests/ai-peer.mjs', 150],
   ['scratchpad', 'tools/ui-tests/scratchpad.mjs', 120],
+  ['scripts', 'tools/ui-tests/scripts.mjs', 300],
   ['feel-designer', 'tools/ui-tests/feel-designer.mjs', 300],
   ['feel-previz', 'tools/ui-tests/feel-previz.mjs', 300],
   ['feel-drafter', 'tools/ui-tests/feel-drafter.mjs', 300],

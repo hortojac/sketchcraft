@@ -61,6 +61,8 @@ function stub(over: Partial<MenuCtx> = {}): { ctx: MenuCtx; calls: string[] } {
     mesh: rec("mesh"),
     open: group("open"),
     anim: { on: false, available: true, autoKey: false, canPaste: false, key: rec("anim.key"), keyCamera: rec("anim.keyCamera"), toggleAuto: rec("anim.toggleAuto"), deleteKeys: rec("anim.deleteKeys"), copyKeys: rec("anim.copyKeys"), pasteKeys: rec("anim.pasteKeys"), tangent: rec("anim.tangent") },
+    scripts: false,
+    toggleScripts: rec("toggleScripts"),
     scratchpad: false,
     toggleScratchpad: rec("toggleScratchpad"),
     arrange: { locked: false, moved: true, lock: rec("arrange.lock"), reset: rec("arrange.reset") },

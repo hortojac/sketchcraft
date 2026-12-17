@@ -109,6 +109,9 @@ export interface MenuCtx {
   /** View › Four Views: Top, Perspective, Front and Right side by side */
   fourViews: boolean;
   toggleFourViews: () => void;
+  /** Window › Scripts (#786): open or not; null where there are none (a phone) */
+  scripts: boolean | null;
+  toggleScripts: () => void;
   /** Window › Scratchpad (#686): the drawing panel beside the model */
   scratchpad: boolean;
   toggleScratchpad: () => void;
@@ -316,6 +319,7 @@ export function buildMenuActions(c: MenuCtx): Record<string, MenuAction> {
   add("win.library", () => c.showTab("library"), c.leftTabs.includes("library"));
   add("win.views", () => c.showTab("views"), c.leftTabs.includes("views"));
   add("win.info", c.showRightPanel);
+  add("win.scripts", c.toggleScripts, c.scripts !== null, !!c.scripts);
   add("win.scratchpad", c.toggleScratchpad, true, c.scratchpad);
   add("win.lock", () => c.arrange?.lock(!c.arrange.locked), !!c.arrange, !!c.arrange?.locked);
   add("win.arrange", () => c.arrange?.reset(), !!c.arrange?.moved);

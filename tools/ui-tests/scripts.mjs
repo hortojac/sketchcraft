@@ -1,0 +1,183 @@
+#!/usr/bin/env node
+// Scripts (#786): the workbench under the model, in a real page on the browser engine. It opens from the Window menu beside
+// the model, runs the sample, rebuilds the object when a value changes (where it was moved to, as one undo step), says which
+// line went wrong and leaves the model alone then, runs SketchUp Ruby, prints, keeps the scripts over a reload, and gives an
+// object's script back when the object is picked.
+//   node tools/ui-tests/scripts.mjs            (or: node tools/ui-tests/run.mjs scripts)
+// It starts its own dev page with the browser engine (app/public/engine/sketchcraft_web.wasm); without it, it says so and passes.
+//   SCRIPTS_SHOTS=dir  also saves screenshots there.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { launch, ROOT } from '../demos/lib.mjs';
+import { checker, ENGINE_FILE, until, wait } from './group-lib.mjs';
+
+const PORT = Number(process.env.SCRIPTS_PAGE_PORT ?? 8099);
+const PAGE = `http://127.0.0.1:${PORT}/`;
+const SHOTS = process.env.SCRIPTS_SHOTS;
+const { check, failures } = checker();
+if (!fs.existsSync(ENGINE_FILE)) {
+  console.log(`skip: needs ${path.relative(ROOT, ENGINE_FILE)}`);
+  process.exit(0);
+}
+const vite = spawn('npx', ['vite', '--port', String(PORT), '--strictPort', '--host', '127.0.0.1'], { cwd: path.join(ROOT, 'app'), stdio: 'ignore', detached: true, env: { ...process.env, VITE_ENGINE: 'wasm' } });
+const stop = () => {
+  try {
+    process.kill(-vite.pid);
+  } catch {
+    /* gone already */
+  }
+};
+process.on('exit', stop);
+if (!(await until(() => fetch(PAGE).then((r) => r.ok), 60_000))) throw new Error('the dev page did not start');
+
+// SCRIPTS_BROWSER=webkit runs it in WebKit, which the Mac and Linux apps show their window with
+const browser = process.env.SCRIPTS_BROWSER === 'webkit' ? await (await import(process.env.SCRIPTS_PLAYWRIGHT)).webkit.launch() : await launch();
+const problems = [];
+const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+page.on('pageerror', (e) => problems.push(e.message));
+const ready = () => page.waitForFunction(() => window.__sketchcraftRun && document.querySelector('.viewport canvas'), null, { timeout: 60_000 });
+const run = (c) => page.evaluate((c) => window.__sketchcraftRun(c), c);
+const info = () => run({ cmd: 'info' });
+const shot = async (name) => SHOTS && (fs.mkdirSync(SHOTS, { recursive: true }), page.screenshot({ path: path.join(SHOTS, name) }));
+const $ = (id) => page.getByTestId(id);
+const out = () => $('script-out').innerText();
+/** type a value and wait for the rebuild it starts (not for what the run before it said) */
+const value = async (name, v) => {
+  const started = page.waitForFunction(() => document.querySelector('[data-testid="script-out"]')?.classList.contains('running'), null, { timeout: 30_000, polling: 'raf' });
+  await $(`script-${name}`).fill(v);
+  await $(`script-${name}`).press('Enter');
+  await started;
+  return until(async () => DONE.test(await out()), 60_000);
+};
+/** press Run and wait for what it says */
+const go = async (want, ms = 60_000) => {
+  await $('script-run').click();
+  const ok = await until(async () => want.test(await out()), ms);
+  return ok;
+};
+const write = async (code) => {
+  await $('script-editor').fill(code);
+};
+const fresh = async (name, code, lang = 'javascript') => {
+  await $('script-new').click();
+  await $('script-name').fill(name);
+  if (lang !== 'javascript') await $('script-lang').selectOption(lang);
+  await write(code);
+};
+const DONE = /^Done\. One Undo/m;
+
+try {
+  await page.goto(PAGE);
+  await ready();
+  await wait(1500);
+  const view = () => page.locator('.viewport').evaluate((el) => el.getBoundingClientRect().height);
+  const full = await view();
+  check(!(await $('scripts-dock').count()), 'Scripts starts closed');
+  await page.locator('[role=menubar] button[data-menu="window"]').click();
+  await page.locator('[data-action="win.scripts"]').click();
+  check(await $('scripts-dock').isVisible(), 'Window > Scripts opens it');
+  check(Math.abs(full - (await view()) - 300) < 3, 'the model gives it room', `${full} to ${await view()}`);
+  check(await $('script-values').isVisible(), 'its values show in the right panel');
+
+  // ---- the sample, and its values
+  check(await go(DONE), 'the sample runs', await out());
+  await page.keyboard.press('Escape');
+  let now = await info();
+  check(now.instances.length === 1 && now.instances[0].name === 'Spiral stair' && !now.groups.length, 'it makes one object', JSON.stringify([now.instances, now.groups.length]));
+  const tall = now.bounds.max[2];
+  const tab = await $('cb-tab-script').evaluate((el) => [el.getBoundingClientRect().right, el.closest('.panel').getBoundingClientRect().right, el.scrollWidth - el.clientWidth]);
+  check(tab[0] <= tab[1] && tab[2] <= 0, 'the Script tab fits in the panel', tab.join(', '));
+  await wait(1200);
+  await shot('0-first.png');
+  await run({ cmd: 'move', ids: [now.instances[0].id], by: [5, 0, 0] });
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await shot('1-sample.png');
+  check(await value('steps', '16'), 'a changed value runs it again, and says so', await out());
+  check((await info()).bounds.max[2] > tall + 0.3, 'and rebuilds it', JSON.stringify((await info()).bounds));
+  now = await info();
+  check(now.instances.length === 1 && now.bounds.min[0] > 3, 'in place: still one, where it was moved to', JSON.stringify(now.bounds));
+  check((await $('script-editor').inputValue()).includes('const steps = 16;'), 'the code has the new value');
+  await shot('2-value.png');
+  await run({ cmd: 'undo' });
+  check(Math.abs((await info()).bounds.max[2] - tall) < 0.01, 'one Undo takes the rebuild back');
+
+  // ---- mistakes
+  const before = JSON.stringify((await info()).bounds);
+  await fresh('Broken', 'const a = 1;\nawait run({ cmd: "rect", from: [0, 0, 0], to: [50, 50, 0] });\nawait run({ cmd: "pushpull", face: 987654, distance: 1 });\n');
+  check(await go(/^Line 3: /m), 'a refused command names its line', await out());
+  check(await $('script-bad-line').isVisible(), 'and marks it');
+  check(JSON.stringify((await info()).bounds) === before, 'a script that fails changes nothing', JSON.stringify((await info()).bounds));
+  await shot('3-error.png');
+  await write('const a = 1;\nconst b = ;\n');
+  check(await go(/^Line 2: .*(SyntaxError|Unexpected)/m), 'a typing mistake names its line too', await out());
+  await write('const a = 1;\nnothingLikeThis();\n');
+  check(await go(/^Line 2: .*nothingLikeThis/m), 'so does a name that is not there', await out());
+  await write('while (true) await run({ cmd: "info" });');
+  await $('script-run').click();
+  await until(async () => /Running/.test(await out()), 5000);
+  await $('script-run').click();
+  check(await until(async () => /^Stopped/m.test(await out()), 10_000), 'Stop ends a script that never would', await out());
+
+  // ---- no way out of the sandbox
+  await write('print(typeof fetch, typeof WebSocket, typeof indexedDB);\nconst r = await run({ cmd: "save", path: "/tmp/x.sketchcraft" });');
+  await go(/^Line 2: /m);
+  check(!/function/.test(await out()) && /^Line 2: /m.test(await out()), 'no network, and no files', await out());
+
+  // ---- reading the model, and Ruby
+  await page.getByRole('button', { name: /^Count parts/ }).click();
+  check(await go(/1 × Spiral stair/), 'a script can read the model and print', await out());
+  check(/Nothing in the model changed/.test(await out()), 'and says nothing changed');
+  await page.getByRole('button', { name: /^Louvre panel/ }).click();
+  check(await go(DONE, 120_000), 'SketchUp Ruby runs', await out());
+  now = await info();
+  check(now.instances.some((i) => i.name === 'Louvre panel'), 'and makes its object', JSON.stringify(now.instances));
+  check((await value('slats', '12')) && /slats = 12 /.test(await $('script-editor').inputValue()), 'its values work the same way', await out());
+  check((await info()).instances.length === 2, 'still one panel');
+  await shot('4-ruby.png');
+
+  // ---- typing
+  await $('script-editor').click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('r = 1');
+  check((await $('script-editor').inputValue()) === 'r = 1' && (await info()).instances.length === 2, 'typing is text, not shortcuts', JSON.stringify([await $('script-editor').inputValue(), (await info()).instances]));
+  await page.keyboard.press('Tab');
+  check((await $('script-editor').inputValue()) === 'r = 1  ', 'Tab indents');
+  await page.keyboard.press('Shift+Tab');
+  check(!(await $('script-editor').evaluate((el) => el === document.activeElement)), 'Shift+Tab leaves the code');
+
+  // ---- an object gives its script back
+  await page.getByRole('button', { name: /^Count parts/ }).click();
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.getByTestId('cb-tab-outliner').click();
+  await page.locator('.panel.right').getByText('Spiral stair', { exact: true }).first().click();
+  check(await until(() => $('script-from-object').isVisible(), 5000), "a picked object offers its script when it isn't the one in the list");
+  await $('script-from-object').click();
+  check((await $('script-editor').inputValue()).includes('const steps = 14;'), 'and opens it, as it was when the object was built');
+  const still = JSON.stringify((await info()).bounds);
+  await $('script-steps').fill('11');
+  await $('script-steps').press('Enter');
+  await wait(1500);
+  check((await $('script-editor').inputValue()).includes('const steps = 11;') && JSON.stringify((await info()).bounds) === still && /^Press Run/m.test(await out()), 'a script that came with an object does not run until Run is pressed', await out());
+  check((await go(DONE)) && (await info()).instances.length === 2 && JSON.stringify((await info()).bounds) !== still, 'Run then rebuilds that object', await out());
+  await shot('5-from-object.png');
+
+  // ---- kept
+  const names = await page.locator('.sd-item').count();
+  await page.reload();
+  await ready();
+  check(await until(() => $('scripts-dock').isVisible(), 10_000), 'it is open after a reload');
+  check(await until(() => $('script-values').isVisible(), 5000), 'with the values showing');
+  check((await page.locator('.sd-item').count()) === names, 'with every script', `${names}`);
+  await $('scripts-close').click();
+  check((await until(async () => !(await $('scripts-dock').count()) && Math.abs((await view()) - full) < 3, 5000)), 'closing it gives the model its room back', `${await view()} of ${full}`);
+  check(!problems.length, 'no errors in the page', problems.join(' | '));
+} catch (e) {
+  check(false, 'the story ran to its end', e.stack);
+  await shot('failed.png');
+} finally {
+  await browser.close();
+  stop();
+}
+console.log(failures() ? `${failures()} failed` : 'all good');
+process.exit(failures() ? 1 : 0);

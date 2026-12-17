@@ -37,6 +37,20 @@ $tween: #e8890c;
     }
   }
 
+  // with the Script tab (#786) four share the width, and a long word gives way before a tab falls off the edge
+  .cb-tabs.four {
+    padding: 0 4px;
+
+    button {
+      flex: 0 1 auto;
+      min-width: 0;
+      padding-inline: 7px;
+      font-size: $font-m;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
+
   .cb-body {
     flex: 1;
     min-height: 0;

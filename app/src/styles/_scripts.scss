@@ -1,0 +1,314 @@
+@use "variables" as *;
+@use "mixins" as *;
+
+// Scripts (#786): the dock along the bottom of the stage (the stage gives it a strip, as it gives the scratchpad one at its
+// side), and the script's values as fields.
+
+.scripts-dock {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(-1 * var(--scripts-h));
+  z-index: $pad-layer;
+  display: flex;
+  height: var(--scripts-h);
+  box-sizing: border-box;
+  background: var(--panel);
+  border-top: 1px solid var(--line-strong);
+  color: var(--text);
+  font-size: $font-l;
+}
+
+.stage.scripts-open {
+  margin-bottom: var(--scripts-h);
+  overflow: visible;
+  min-width: 0;
+  min-height: 0;
+}
+
+.sd-divider {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -($pad-divider / 2);
+  height: $pad-divider;
+  cursor: row-resize;
+  touch-action: none;
+
+  &:hover,
+  &:focus-visible {
+    background: var(--accent-soft);
+    outline: none;
+  }
+}
+
+.sd-list {
+  flex: none;
+  width: $scripts-list-width;
+  padding: 8px 6px;
+  box-sizing: border-box;
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
+}
+
+.sd-list-head {
+  @include flex-between;
+  gap: 8px;
+  padding: 0 4px 6px 8px;
+}
+
+.sd-item {
+  @include flex-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: $radius-xs;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  span {
+    @include truncate;
+  }
+
+  small {
+    flex: none;
+    color: var(--muted);
+    font-size: $font-s;
+  }
+
+  &:hover {
+    background: var(--bg);
+  }
+
+  &.on {
+    @include accent-on;
+    font-weight: 600;
+  }
+}
+
+.sd-main {
+  @include fill;
+  @include flex-col;
+}
+
+.sd-bar {
+  @include row(8px);
+  flex: none;
+  padding: 8px 12px;
+
+  .btn,
+  .sd-object {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  select {
+    flex: none;
+    width: auto;
+  }
+}
+
+// as tall as the small buttons beside it, in the main button's colour
+.sd-run {
+  height: 28px;
+  padding: 0 14px;
+}
+
+.sd-name {
+  flex: 1;
+  min-width: 80px;
+  font-weight: 600;
+
+  &:not(:hover, :focus) {
+    border-color: transparent;
+  }
+}
+
+.sd-object {
+  @include row(6px);
+}
+
+.sd-x {
+  flex: none;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.script-code {
+  --code-line: 19px;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--panel);
+  border-block: 1px solid var(--line);
+
+  pre,
+  textarea {
+    margin: 0;
+    padding: 8px 12px 8px 0;
+    font: 12px / var(--code-line) ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    tab-size: 2;
+    letter-spacing: 0;
+    white-space: pre;
+  }
+
+  // the text box is on top, its own letters clear: the coloured ones show through under the caret
+  textarea {
+    @include cover;
+    width: 100%;
+    height: 100%;
+    padding-left: $scripts-gutter;
+    box-sizing: border-box;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: transparent;
+    caret-color: var(--text);
+    resize: none;
+    outline: none;
+    overflow: auto;
+
+    &:focus-visible {
+      box-shadow: inset 0 0 0 2px var(--accent);
+    }
+
+    &::selection {
+      background: color-mix(in srgb, var(--accent) 28%, transparent);
+    }
+  }
+}
+
+.sc-back {
+  position: absolute;
+  top: 0;
+  left: 0;
+  min-width: 100%;
+  display: flex;
+}
+
+.sc-nums {
+  flex: none;
+  width: $scripts-gutter;
+  box-sizing: border-box;
+  color: var(--muted);
+  text-align: right;
+}
+
+.sc-bad {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: var(--code-line);
+  margin-top: 8px;
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+}
+
+// the skin's own colours, pulled toward the text so they read on every skin
+.sc-comment {
+  color: var(--muted);
+}
+
+.sc-word {
+  color: var(--accent-ink);
+}
+
+.sc-number {
+  color: color-mix(in srgb, $blue 55%, var(--text));
+}
+
+.sc-string {
+  color: color-mix(in srgb, $green 50%, var(--text));
+}
+
+.script-out {
+  flex: none;
+  max-height: 40%;
+  padding: 7px 14px;
+  overflow: auto;
+  color: var(--muted);
+  font-size: $font-m;
+
+  p,
+  pre {
+    margin: 0;
+  }
+
+  pre {
+    margin-bottom: 4px;
+    color: var(--text);
+    font: 12px / 18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    white-space: pre-wrap;
+  }
+
+  &.error p,
+  .so-unsaved {
+    color: var(--danger);
+  }
+}
+
+.script-values {
+  padding: 12px 14px;
+
+  h3 {
+    margin: 0 0 10px;
+    font-size: 15px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+
+  .scripts-dock > & {
+    flex: none;
+    width: $scripts-values-width;
+    box-sizing: border-box;
+    border-left: 1px solid var(--line);
+    overflow-y: auto;
+  }
+}
+
+.sv-note {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.sv-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 110px);
+  align-items: center;
+  gap: 4px 10px;
+  margin-bottom: 10px;
+
+  > :first-child {
+    overflow-wrap: anywhere;
+  }
+
+  > input:not([type="range"], [type="checkbox"]),
+  > select {
+    width: 100%;
+    min-width: 0;
+  }
+
+  input[type="range"] {
+    grid-column: 1 / -1;
+    width: 100%;
+    margin: 0;
+  }
+
+  .sv-num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.sv-check input {
+  justify-self: end;
+}
