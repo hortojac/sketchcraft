@@ -6,7 +6,16 @@ What changed in each SketchCraft release, newest first. The format follows
 
 ## [Unreleased]
 
+## [0.3.22] - 2026-12-17
+
+The RenderCraft version: RenderCraft in one click, Scripts, Share a model, and SketchUp LayOut files.
+
 ### Added
+- **Open in RenderCraft.** One click (**File › Open in RenderCraft**, or the button in the Render window) shows the
+  model in RenderCraft, this project's free app for realistic pictures and films, from the view you are in. Unsaved
+  changes come along. Choose it again after a change and the same window updates, with the lights and film you made
+  there kept. If RenderCraft isn't on your computer, SketchCraft asks once, then downloads it from its releases page,
+  checks that it is signed by its maker and opens it. On Mac, Windows and Linux.
 - **Scripts.** **Window › Scripts** opens a workbench under the model: your scripts, the code, and what the last run
   said. Write one in JavaScript (the same commands plugins use) or SketchUp Ruby, or open a `.js` or `.rb` file, and
   press Run (or ⌘/Ctrl+Enter). Values named at the top of a script, like `const steps = 14; // [10:18]`, become fields
@@ -16,22 +25,21 @@ What changed in each SketchCraft release, newest first. The format follows
   plugins: no files, no network. On desktop and in the browser. (Refs #786)
 - **Save a script as a plugin.** **Save as plugin…** in Scripts makes a script a command in File › Plugins, with its values
   as a form. Add it to your own plugins, or save a .zip to give to someone. (Refs #786)
+- **Share a model.** **File › Share a model** offers a model you made to the Warehouse, whole or just what is selected.
+  You see a picture of what will be sent and a list of what stays behind, put it in the public domain, sign in with
+  GitHub, and it arrives as a pull request in your name. We look at each one before it is listed. Desktop app only. (#298)
+- **SketchUp LayOut files open.** A `.layout` file opens straight into SketchCraft: its linework, filled shapes, text,
+  dimensions and pictures become parts of the model you can edit, its layers become tags, and every page becomes a sheet
+  in the Layout workspace at its own size. From File › Open or Import, or a double-click on the file. Thanks to
+  zevrochon-hash, who built it. (#784)
 - **Edit curves by their points.** Double-click a curve made with the Curve tool and its points come back: drag one, press
   on the line to add one, or press Delete to remove it. The face it bounds follows, points snap to other corners, the
   arrow keys keep a move to one axis, and each change is one Undo. Arcs, circles, welded lines and curves from older files
   can be edited too: right-click, **Edit curve**. Curves also stay curves when you make a component. (Refs #770)
-- **Share a model.** **File › Share a model** offers a model you made to the Warehouse, whole or just what is selected.
-  You see a picture of what will be sent and a list of what stays behind, put it in the public domain, sign in with
-  GitHub, and it arrives as a pull request in your name. We look at each one before it is listed. Desktop app only. (#298)
 - **Master debugger.** Type ↑ ↑ ↓ ↓ ← → ← → B A in the model and a debugger opens: every error and warning since SketchCraft
   started, the commands that ran before each one and how long they took, and how fast the window draws. **Copy bug report**
   puts it on the clipboard for a GitHub issue. It is kept in a small, fixed amount of memory, nothing is sent, and file
   paths are taken out. The code again closes it.
-- **Open in RenderCraft.** One click (**File › Open in RenderCraft**, or the button in the Render window) shows the
-  model in RenderCraft, this project's free app for realistic pictures and films, from the view you are in. Unsaved
-  changes come along. Choose it again after a change and the same window updates, with the lights and film you made
-  there kept. If RenderCraft isn't on your computer, SketchCraft asks once, then downloads it from its releases page,
-  checks that it is signed by its maker and opens it. On Mac, Windows and Linux.
 
 - **See-through materials and glass.** Pick faces or groups and drag **See-through** (in Paint and textures): 0% is solid, 95%
   is nearly gone. Only what is picked changes. The Glass finish and the glass in SketchCraft's own windows are clear now in
@@ -47,6 +55,8 @@ What changed in each SketchCraft release, newest first. The format follows
 - **A photo scan that fails says why.** When the scanning program stopped, its last words (why it failed, which
   photos it skipped) could be missed, leaving a vague "could not be put together" message. SketchCraft now waits a
   moment for them.
+- **A huge FBX or OBJ file is refused sooner.** A file over the size limits was read and built whole before it was refused,
+  which could take a lot of memory. It stops at the limit now. Everything that could be opened still can.
 
 ### Security
 - **Hardening for 0.3.22.**
