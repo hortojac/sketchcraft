@@ -27,6 +27,8 @@ What changed in each SketchCraft release, newest first. The format follows
   checks it and opens it. On Mac, Windows and Linux.
 
 ### Fixed
+- **Making a component keeps everything in the group.** Loose lines, and components placed inside the group, were deleted
+  when the group became a component. The same happened to lines drawn by a script. They go into the component now.
 - **Plugins install in the browser version again.** Installing one from a file on the /try page ended in "engine stopped".
 - **A photo scan that fails says why.** When the scanning program stopped, its last words (why it failed, which
   photos it skipped) could be missed, leaving a vague "could not be put together" message. SketchCraft now waits a
