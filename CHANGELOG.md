@@ -61,10 +61,11 @@ The RenderCraft version: RenderCraft in one click, Scripts, Share a model, and S
 ### Security
 - **Hardening for 0.3.22.**
   - LayOut files: a document is read within limits on its size, its text, its pictures, what it repeats and the time it
-    takes, and the model that was open is kept as a backup first. Large drawings open faster too.
+    takes, however its parts are put inside each other, and the model that was open is kept as a backup first. Large
+    drawings open faster too.
   - Scripts: one that came with an object never runs before you press Run, whatever it calls itself; Stop ends a Ruby
     script at once, and a script that floods the window with messages is stopped.
-  - Share a model: every name that will be public is listed before you agree, hidden lines stay behind, and a file that
+  - Share a model: every name that will be public is listed before you agree, lines nobody can see stay behind, and a file that
     says one thing twice is refused.
   - Master debugger: the bug report leaves out more kinds of file names and paths.
   - RenderCraft: an older version than the one SketchCraft needs is never installed.

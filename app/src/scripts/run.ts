@@ -18,8 +18,9 @@ export interface Script {
   plugin?: { description: string; author: string; version: string };
 }
 
-/** What a script's object carries, on each placement: which script made it, and the script itself. */
-export const ATTR = { id: "script_id", name: "script_name", lang: "script_lang", code: "script_code" } as const;
+/** What a script's object carries, on each placement: which script made it, the script itself, and where its own zero was
+ *  in the model the script drew in (a component's corner becomes its zero). */
+export const ATTR = { id: "script_id", name: "script_name", lang: "script_lang", code: "script_code", at: "script_at" } as const;
 /** The longest script an object carries along (the scene repeats it for every placement). */
 export const MAX_KEPT_CODE = 20_000;
 /** The name the engine and the undo list know a script by. */
@@ -81,6 +82,12 @@ export function carried(i: Placed | undefined): Script | null {
 /** A script that failed changes nothing: its undo step, if it left one, is taken back. So is a rebuild that made nothing (the engine counts the visit). */
 export const takesBack = (r: { failed: boolean; empty: boolean; rebuilt: boolean; changed: number }): boolean => r.changed > 0 && (r.failed || (r.empty && r.rebuilt));
 
+/** Where the object's own zero was when it was made (a file from someone else may say anything: then nowhere else). */
+const zeroOf = (old: Placed): number[] => {
+  const at = (old.attrs?.[ATTR.at] ?? "").split(",").map(Number);
+  return at.length === 3 && at.every((n) => Number.isFinite(n) && Math.abs(n) < 1e5) ? at : [0, 0, 0];
+};
+
 const ids = (r: Reply): number[] => (["faces", "edges", "groups", "instances"] as const).flatMap((k) => (Array.isArray(r[k]) ? (r[k] as { id: number }[]).map((x) => x.id) : []));
 
 /**
@@ -122,15 +129,19 @@ export function objectBuild(script: Script, old: Placed | undefined, instances: 
       }
       if (inside) {
         if (before.length) await run({ cmd: "delete", ids: before });
+        // the script drew where it always draws, in the model's coordinates: these are the object's own
+        const at = zeroOf(old!);
+        if (at.some((n) => n !== 0)) await run({ cmd: "move", ids: [group], by: at.map((n) => -n) });
         await run({ cmd: "ungroup", id: group });
         await run({ cmd: "close" });
-        for (const i of instances) if (i.component === old!.component) await run({ cmd: "set_attrs", id: i.id, attrs });
+        for (const i of instances) if (i.component === old!.component) await run({ cmd: "set_attrs", id: i.id, attrs: { ...attrs, [ATTR.at]: at.join() } });
         return;
       }
       const made = await run({ cmd: "make_component", ids: [group], name: script.name });
       if (!made.ok) return;
       out.component = made.component as number;
-      await run({ cmd: "set_attrs", id: made.instance, attrs });
+      const at = Array.isArray(made.origin) ? made.origin.join() : "0,0,0";
+      await run({ cmd: "set_attrs", id: made.instance, attrs: { ...attrs, [ATTR.at]: at } });
     },
   };
 }

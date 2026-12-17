@@ -132,7 +132,8 @@ impl Engine {
             Command::MakeComponent { ids, name } => {
                 let n = name.unwrap_or_else(|| format!("Component {}", m.definitions.len() + 1));
                 let inst = m.with_deadline(self_untrusted.then_some(UNTRUSTED_COPY_SECONDS), |m| m.make_component(&ids, n))?;
-                json!({"instance": inst, "component": m.instances[&inst].def})
+                // `origin`: where the component's own zero is in the model
+                json!({"instance": inst, "component": m.instances[&inst].def, "origin": m.instances[&inst].transform.w_axis.truncate().to_array()})
             }
             Command::Place { component, at, rotate, name, host, center, tilt } => {
                 if self.ctx.is_some() {

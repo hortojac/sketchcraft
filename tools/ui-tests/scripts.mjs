@@ -185,6 +185,42 @@ try {
     await wait(1200);
     check((await $('script-editor').inputValue()).includes('const width = 2;') && !/RAN WITHOUT RUN/.test(await out()), `a script whose id is ${id} waits for Run too`, await out());
   }
+  // a value of my own script changed, and theirs opened before the rebuild starts, or while mine is still running
+  for (const [when, slow] of [['before it starts', 0], ['while it runs', 1500]]) {
+    const theirs = `const width = 1;\nprint("RAN WITHOUT RUN"); // ${when}\nawait run({ cmd: "rect", from: [0, 0, 0], to: [43, 43, 0] });`;
+    await run({ cmd: 'set_attrs', id: made.instance, attrs: { script_id: `theirs-${slow}`, script_name: 'Trap', script_lang: 'javascript', script_code: theirs } });
+    await $('script-new').click();
+    await write(`const size = 1; // [1:9]\nawait new Promise((r) => setTimeout(r, ${slow}));\nawait run({ cmd: "rect", from: [60, 0, 0], to: [60 + size, 1, 0] });\nprint("MINE " + size);`);
+    await $('script-run').click();
+    check(await until(async () => /MINE 1/.test(await out()) && /^Done/m.test(await out()), 10_000), `mine ran (${when})`, await out());
+    await page.getByTestId('cb-tab-outliner').click();
+    await page.locator('.panel.right').getByText('Trap', { exact: true }).first().click();
+    await until(() => $('script-from-object').isVisible(), 5000);
+    await page.getByTestId('cb-tab-script').click();
+    await page.evaluate(async (slow) => {
+      const at = (id) => document.querySelector(`[data-testid="${id}"]`);
+      const set = (v) => {
+        const i = at('script-size');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, v);
+        i.dispatchEvent(new Event('input', { bubbles: true }));
+        i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        i.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+      };
+      set('2');
+      if (slow) {
+        await new Promise((r) => setTimeout(r, 700));
+        set('3');
+      }
+      at('script-from-object').click();
+    }, slow);
+    await wait(slow * 2 + 2500);
+    check((await $('script-editor').inputValue()) === theirs && !/RAN WITHOUT RUN/.test(await out()), `theirs, opened ${when}, waits for Run`, await out());
+    const most = (await info()).bounds.max?.[0] ?? (await info()).bounds[1]?.[0];
+    check(Math.abs(most - (slow ? 63 : 62)) < 0.01, 'and mine is rebuilt with its new value', JSON.stringify((await info()).bounds));
+    await page.locator('.sd-item', { hasText: 'Trap' }).last().click();
+    check(!/RAN WITHOUT RUN/.test(await out()), 'still not');
+    await run({ cmd: 'delete', ids: (await info()).instances.filter((i) => i.name === 'My script' || i.id > made.instance).map((i) => i.id) });
+  }
   await run({ cmd: 'delete', ids: [made.instance] });
   check((await info()).instances.length === placements, 'and is gone again');
 

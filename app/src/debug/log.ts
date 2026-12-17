@@ -72,13 +72,16 @@ export function clean(raw: string): string {
   s = s
     .split("\n")
     .map((line) => {
-      const at = PATH.exec(line);
-      if (!at) return line;
-      // (older WebKit has no look-behind: the character before the path is matched, and stays)
-      const from = at.index + (at[1]?.length ?? 0);
-      const rest = line.slice(from);
-      const path = ENDS.exec(rest)?.[0] ?? rest;
-      return `${line.slice(0, from)}‹file${ending(path)}›${rest.slice(path.length)}`;
+      let done = "";
+      for (let rest = line; ; ) {
+        const at = PATH.exec(rest);
+        if (!at) return done + rest;
+        // (older WebKit has no look-behind: the character before the path is matched, and stays)
+        const from = at.index + (at[1]?.length ?? 0);
+        const path = ENDS.exec(rest.slice(from))?.[0] ?? rest.slice(from);
+        done += `${rest.slice(0, from)}‹file${ending(path)}›`;
+        rest = rest.slice(from + path.length);
+      }
     })
     .join("\n");
   s = s.replace(NAMED, (_, before: string, did: string | undefined, _name: string, kind: string) => `${before}${did ?? ""}‹file.${kind}›`);

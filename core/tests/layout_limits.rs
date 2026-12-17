@@ -38,10 +38,20 @@ const NS: &str = r#"xmlns:l="l" xmlns:r="r" xmlns:e="e""#;
 const LINE: &str = r#"<e:path id="a"><elements>0,1</elements><points2f>1,1,2,2</points2f></e:path>"#;
 const PLACE: &str = r#"<entity l:ref="a"/>"#;
 
+/// Import a one-page document whose page manager is `manager`.
+fn import_document(manager: &str, page: &str) -> (Value, usize, f64) {
+    MANAGER.set(Some(manager.to_string()));
+    let got = import(1, "", page, None);
+    MANAGER.set(None);
+    got
+}
+thread_local! { static MANAGER: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) }; }
+
 /// Import a document of `pages` pages that all use the one page file, with `extra` in the document and a picture.
 fn import(pages: usize, extra: &str, page: &str, picture: Option<&[u8]>) -> (Value, usize, f64) {
     let refs: String = (0..pages).map(|i| format!(r#"<pageRef r:id="p{i}" name="P{i}"/>"#)).collect();
-    let document = format!(r#"<document {NS}><pageInfo width="11" height="8.5"/><layerManager><layerDefinition id="L1" name="Default" shared="0" visible="1"/></layerManager><pageManager>{refs}</pageManager>{extra}</document>"#);
+    let manager = MANAGER.with_borrow(Clone::clone).unwrap_or_else(|| format!("<pageManager>{refs}</pageManager>"));
+    let document = format!(r#"<document {NS}><pageInfo width="11" height="8.5"/><layerManager><layerDefinition id="L1" name="Default" shared="0" visible="1"/></layerManager>{manager}{extra}</document>"#);
     let targets: String = (0..pages).map(|i| format!(r#"<pageFileReference r:id="p{i}" internalTarget="pages/p.xml"/>"#)).collect();
     let references = format!(r#"<references {NS}>{targets}<imageFileReference r:id="i1" internalTarget="ref/i.png"/></references>"#);
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -161,4 +171,60 @@ fn placing_one_element_without_end_is_refused() {
     let said = small("placements", import(1, "", &page(LINE, &PLACE.repeat(600_000)), None));
     assert_eq!(said["ok"], false);
     assert!(said["error"].as_str().unwrap().contains("too many entities"), "{said}");
+}
+
+#[test]
+fn elements_inside_each_other_are_not_read_once_each() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    // one long list in the innermost of many nested pages, and of many nested layer instances
+    let list = format!("<layerVisibility>{}</layerVisibility>", "1,".repeat(4_000_000));
+    let nested = format!("<pageManager>{}{list}{}</pageManager>", r#"<pageRef r:id="p0" name="P">"#.repeat(110), "</pageRef>".repeat(110));
+    let got = import_document(&nested, &page(LINE, PLACE));
+    assert!(got.2 < 10.0, "it took {:.0} s", got.2);
+    assert_eq!(small("nested pages", got)["pages"], 1);
+    let refs = format!("<entityList>{}</entityList>", PLACE.repeat(150_000));
+    let one = r#"<layerInstance><layerDefinition l:ref="L1"/>"#;
+    let nested = format!(r#"<page {NS}><layerEntityManager><entityList>{LINE}</entityList><layerInstanceManager>{}{refs}{}</layerInstanceManager></layerEntityManager></page>"#, one.repeat(110), "</layerInstance>".repeat(110));
+    small("nested instances", import(1, "", &nested, None));
+}
+
+/// Two star shapes of `corners` corners each, the second turned a little, so that their sides cross all the way round.
+fn stars(corners: usize) -> String {
+    let star = |id: &str, turn: f64, size: f64| {
+        let points: Vec<String> = (0..corners)
+            .map(|i| {
+                let (a, r) = ((i as f64 + turn) / corners as f64 * std::f64::consts::TAU, if i % 2 == 0 { size } else { size * 0.5 });
+                format!("{:.6},{:.6}", 5.0 + a.cos() * r, 4.0 + a.sin() * r)
+            })
+            .collect();
+        format!(r#"<e:path id="{id}"><graphicEntity shouldStroke="0" shouldFill="1" fillColor="-1"/><elements>0{},3</elements><points2f>{}</points2f></e:path>"#, ",1".repeat(corners - 1), points.join(","))
+    };
+    page(&(star("a", 0.0, 3.0) + &star("b", 0.5, 2.9)), r#"<entity l:ref="a"/><entity l:ref="b"/>"#)
+}
+
+#[test]
+fn shapes_that_cross_without_end_are_left_out() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    for (corners, all) in [(400, true), (10_000, false), (20_000, false)] {
+        let got = import(1, "", &stars(corners), None);
+        assert!(got.2 < 12.0, "{corners} corners took {:.0} s", got.2);
+        let said = small("stars", got);
+        assert_eq!((said["ok"].clone(), said["skipped"] == 0), (json!(true), all), "{corners}: {said}");
+    }
+}
+
+#[test]
+fn shapes_that_touch_without_end_are_held_to_the_time() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    // two combs: the teeth of one end on the side of the other, over and over, and one lies partly on the other
+    let comb = |id: &str, y: f64, tip: f64, shift: f64| {
+        let points: Vec<String> = (0..9_000).map(|i| format!("{:.6},{:.6}", 1.0 + shift + i as f64 * 0.001, if i % 2 == 0 { y } else { tip })).chain([format!("10,{0}", y - 1.0), format!("1,{0}", y - 1.0)]).collect();
+        format!(r#"<e:path id="{id}"><graphicEntity shouldStroke="0" shouldFill="1" fillColor="-1"/><elements>0{},3</elements><points2f>{}</points2f></e:path>"#, ",1".repeat(9_001), points.join(","))
+    };
+    for (tip, shift) in [(5.0, 0.0), (4.0, 0.0), (5.0, 0.0005)] {
+        let file = page(&(comb("a", 4.0, 5.0, 0.0) + &comb("b", 4.5, tip, shift)), r#"<entity l:ref="a"/><entity l:ref="b"/>"#);
+        let got = import(1, "", &file, None);
+        assert!(got.2 < 25.0, "{tip} {shift} took {:.0} s", got.2);
+        small("combs", got);
+    }
 }

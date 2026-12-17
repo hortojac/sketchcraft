@@ -146,6 +146,19 @@ describe.skipIf(!fs.existsSync(ENGINE))("a script's object, in the engine", () =
     expect((await scene()).bounds.max).toEqual([22, 2, 0]);
   });
 
+  it("stays where the script draws it, away from the middle too, turn after turn", async () => {
+    const { scene, go, ui } = await setup();
+    const far = (n: number) => script(`const size = ${n}; // [1:9]\nawait run({ cmd: "rect", from: [60, -7, 2], to: [60 + size, 1, 2] });`);
+    const first = await go(far(1));
+    for (const n of [2, 3]) {
+      await go(far(n), [], first.component);
+      expect((await scene()).bounds).toMatchObject({ min: [60, -7, 2], max: [60 + n, 1, 2] });
+    }
+    await ui({ cmd: "move", ids: [(await scene()).instances[0].id], by: [0, 10, 0] });
+    await go(far(4), [], first.component);
+    expect((await scene()).bounds).toMatchObject({ min: [60, 3, 2], max: [64, 11, 2] });
+  });
+
   it("leaves the object alone when the script fails part way, and says the line", async () => {
     const { scene, go, ui } = await setup();
     const first = await go(box(2));

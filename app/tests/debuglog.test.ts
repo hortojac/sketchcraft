@@ -90,6 +90,8 @@ describe("what it leaves out", () => {
       ["/srv/jason/secret.skp", "‹file.skp›"],
       ["~jason/secret.skp", "‹file.skp›"],
       ["can't write /home/pat/Smith house: no room", "can't write ‹file›"],
+      ["copy /Users/pat/Smith House.skp to /Users/pat/ClientJones/notes", "copy ‹file.skp› to ‹file›"],
+      ["/Users/pat/a.ts then /Users/pat/Secret Client/b", "‹file.ts› then ‹file›"],
       ["token gho_abcdefghijklmnop1234", "token ‹key›"], // made up for this test: mycelium:allow-key
     ])
       expect(clean(raw)).toBe(want);

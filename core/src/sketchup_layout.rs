@@ -127,13 +127,16 @@ impl XmlNode {
         self.children.iter().find(|n| n.local() == local)
     }
 
+    /// The elements of this kind, in order. Not one inside another of them: LayOut writes none, and what the outer one
+    /// holds would be read again for each.
     fn descendants<'a>(&'a self, local: &str) -> Vec<&'a Self> {
         let mut out = Vec::new();
         for c in &self.children {
             if c.local() == local {
                 out.push(c);
+            } else {
+                out.extend(c.descendants(local));
             }
-            out.extend(c.descendants(local));
         }
         out
     }
@@ -467,6 +470,7 @@ fn parse_document(root: &XmlNode) -> Result<DocumentInfo<'_>> {
             let visibility = page.first_descendant("layerVisibility").map(|n| {
                 n.text
                     .split(',')
+                    .take(MAX_LAYERS)
                     .map(|v| matches!(v.trim(), "1" | "true" | "True"))
                     .collect()
             });

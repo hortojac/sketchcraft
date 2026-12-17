@@ -32,6 +32,10 @@ fn only_what_is_picked_turns_see_through() {
     ok(&mut e, json!({"cmd": "finish", "ids": [a], "opacity": 1}));
     assert_eq!(worn(&e, &a), "Oak (Glass, 100%)");
     assert_eq!(e.model.materials["Oak (Glass, 100%)"].solidity("Oak (Glass, 100%)"), 1.0);
+    // a material of somebody's own with that name is not worn instead
+    ok(&mut e, json!({"cmd": "material", "name": "Oak (30%)", "color": [1, 0, 0]}));
+    ok(&mut e, json!({"cmd": "finish", "ids": [b], "opacity": 0.3}));
+    assert_eq!(worn(&e, &b), "Oak 2 (30%)");
     // nothing on it yet; and it can't go away altogether
     let c = ok(&mut e, json!({"cmd": "rect", "from": [9, 0, 0], "to": [10, 1, 0]}))["face"].clone();
     ok(&mut e, json!({"cmd": "finish", "ids": [c], "opacity": -3}));

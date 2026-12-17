@@ -521,6 +521,13 @@ impl Material {
     }
 }
 
+/// The most crossings between outlines that are cut apart under a time limit (about a second's work).
+const MAX_CROSSINGS: usize = 4_000;
+
+fn rings(p: &geo::Polygon<f64>) -> impl Iterator<Item = &geo::LineString<f64>> {
+    std::iter::once(p.exterior()).chain(p.interiors())
+}
+
 /// How solid glass looks in the model view when nobody said.
 pub const GLASS_SOLIDITY: f32 = 0.35;
 
@@ -1496,6 +1503,45 @@ impl Model {
         Polygon::new(ring(&f.outer), f.holes.iter().map(|h| ring(h)).collect())
     }
 
+    /// Under a time limit: an error when the outlines in `lines` cross each other (or themselves) so often that cutting
+    /// them up, which can't be interrupted, could outlast it.
+    fn check_crossings<'a>(&self, lines: impl IntoIterator<Item = &'a geo::LineString<f64>>) -> Result<()> {
+        if self.effective_deadline().is_none() {
+            return Ok(());
+        }
+        // [least x, most x, least y, most y] and the ends, by least x
+        let mut segs: Vec<([f64; 4], geo::Line<f64>)> = lines.into_iter().flat_map(|l| l.lines()).map(|l| ([l.start.x.min(l.end.x), l.start.x.max(l.end.x), l.start.y.min(l.end.y), l.start.y.max(l.end.y)], l)).collect();
+        if segs.len() < 200 {
+            return Ok(());
+        }
+        segs.sort_by(|a, b| a.0[0].total_cmp(&b.0[0]));
+        let turn = |l: &geo::Line<f64>, p: geo::Coord<f64>| (l.end.x - l.start.x) * (p.y - l.start.y) - (l.end.y - l.start.y) * (p.x - l.start.x);
+        let (mut crossings, mut touches) = (0, 0);
+        for (i, (a, la)) in segs.iter().enumerate() {
+            if i % 256 == 0 {
+                self.check_deadline()?;
+            }
+            for (b, lb) in segs[i + 1..].iter().take_while(|(b, _)| b[0] <= a[1]) {
+                if b[2] > a[3] || a[2] > b[3] {
+                    continue;
+                }
+                let (p, q) = (turn(la, lb.start) * turn(la, lb.end), turn(lb, la.start) * turn(lb, la.end));
+                if p <= 0.0 && q <= 0.0 {
+                    // (neighbours along an outline touch, and so do two outlines that share a side)
+                    if p < 0.0 && q < 0.0 {
+                        crossings += 1;
+                    } else {
+                        touches += 1;
+                    }
+                    if crossings > MAX_CROSSINGS || touches > segs.len() * 4 {
+                        bail!("these outlines cross each other too many times to cut them apart in time: use simpler ones");
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The new loop `lp` crosses faces of the group `coplanar` (same plane, not one inside the other: those are
     /// holes and cuts, above): every face is split along the other's outline, as SketchUp's sticky geometry does, so
     /// no two faces overlap. Each crossed face loses the overlap, which becomes a face of its own, and the part of
@@ -1518,7 +1564,9 @@ impl Model {
             if geom::newell(&self.pts(&f.outer)).dot(n) <= 0.0 {
                 continue;
             }
-            let inter = mpoly.intersection(&self.poly2d(f, n));
+            let theirs = self.poly2d(f, n);
+            self.check_crossings(rings(&mpoly).chain(rings(&theirs)))?;
+            let inter = mpoly.intersection(&theirs);
             if inter.unsigned_area() > CROSSING_MIN_AREA {
                 hits.push((pid, inter));
             }
@@ -1531,6 +1579,7 @@ impl Model {
         let mut made: Vec<Face> = Vec::new();
         let mut covered = MultiPolygon::new(vec![]);
         for (pid, inter) in &hits {
+            self.check_deadline()?;
             let theirs: Vec<Id> = self.faces[pid].loops().flatten().copied().collect();
             made.extend(self.pieces_of(&mine, inter, &theirs, look)?);
             near.extend(theirs);
@@ -1539,6 +1588,7 @@ impl Model {
         let rest = MultiPolygon::new(vec![mpoly.clone()]).difference(&covered);
         let outside = self.pieces_of(&mine, &rest, &near, look)?;
         for (pid, inter) in &hits {
+            self.check_deadline()?;
             self.carve_apart(*pid, inter, &mine.outer, look)?;
         }
         let ids: Vec<Id> = outside.into_iter().chain(made).map(|f| self.insert_face_with(f, look)).collect();
@@ -3032,7 +3082,8 @@ impl Model {
             if to < 1.0 || still_clear {
                 words.push(format!("{}%", (to * 100.0).round()));
             }
-            let name = named(&words);
+            // (a different material may have the name already)
+            let name = (1..).map(|i| if i == 1 { named(&words) } else { named(&words).replacen(root, &format!("{root} {i}"), 1) }).find(|n| self.materials.get(n).is_none_or(|m| *m == mat)).unwrap_or_else(|| named(&words));
             self.materials.entry(name.clone()).or_insert(mat);
             if let Some(f) = self.faces.get_mut(fid) {
                 f.material = Some(name.clone());

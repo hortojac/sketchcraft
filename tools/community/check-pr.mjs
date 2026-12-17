@@ -8,8 +8,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** A stranger's words, as JSON. GitHub's runner also takes "##[command]" anywhere in a line for a command, so no # is printed. */
-export const quoted = (x) => JSON.stringify(x).replaceAll('#', '\\u0023');
+/** A stranger's words, as JSON. GitHub's runner also takes "##[command]" anywhere in a line for a command, so no # is printed, nor anything that
+ *  turns the text around or can't be seen. */
+export const quoted = (x) => JSON.stringify(x).replace(/[#\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
 const ROOT = 'warehouse/community/';
 /** The model folders among changed paths, and what else is wrong with the list. */

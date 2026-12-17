@@ -183,6 +183,29 @@ fn hidden_lines_stay_behind_unless_they_are_a_side_of_what_is_sent() {
 }
 
 #[test]
+fn soft_lines_that_belong_to_nothing_stay_behind() {
+    let mut e = Engine::new();
+    boxed(&mut e, "Seat", [0., 0., 0.]);
+    let g = ok(&mut e, json!({"cmd": "begin_group", "name": "Post"}))["group"].clone();
+    let f = ok(&mut e, json!({"cmd": "circle", "center": [3, 0, 0], "radius": 0.2, "segments": 24}))["face"].clone();
+    ok(&mut e, json!({"cmd": "pushpull", "face": f, "distance": 1}));
+    ok(&mut e, json!({"cmd": "end_group"}));
+    let soft = |r: &Value| files(r).2.matches("\"soft\":true").count();
+    let r = pack(&mut e, json!([]));
+    let whole = soft(&r);
+    assert!(whole >= 24 && r["left_out"]["hidden"].is_null(), "{whole}: {}", r["left_out"]);
+    // its faces gone, the soft lines between them are still there, and nobody can see them
+    let group: u32 = serde_json::from_value(g).unwrap();
+    let faces: Vec<_> = e.model.faces.iter().filter(|(_, f)| f.group == Some(group)).map(|(k, _)| *k).collect();
+    for f in faces {
+        e.model.faces.remove(&f);
+    }
+    let r = pack(&mut e, json!([]));
+    assert_eq!(soft(&r), 0);
+    assert!(r["left_out"]["hidden"].as_u64() >= Some(24), "{}", r["left_out"]);
+}
+
+#[test]
 fn the_person_sees_every_name_that_goes_along() {
     let mut e = Engine::new();
     let g = boxed(&mut e, "Smith kitchen", [0., 0., 0.]);

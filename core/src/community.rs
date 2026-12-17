@@ -71,11 +71,11 @@ fn plain(m: &Model, roots: Option<&[Id]>, tags_off: &BTreeSet<&str>, left: &mut 
         }
         out.faces.insert(k, Face { outer: f.outer.clone(), holes: f.holes.clone(), material, group: f.group, vcol: f.vcol.clone(), ..Default::default() });
     }
-    // the sides of what is sent: such an edge may be hidden (a smooth surface); any other hidden one stays behind
+    // the sides of what is sent: such an edge may be hidden or soft (a smooth surface); any other one that isn't drawn stays behind
     let side = |a: Id, b: Id| (a.min(b), a.max(b));
     let sides: HashSet<(Id, Id)> = out.faces.values().flat_map(|f| f.loops()).flat_map(|l| (0..l.len()).map(move |i| side(l[i], l[(i + 1) % l.len()]))).collect();
     for (&k, e) in m.edges.iter().filter(|(_, e)| asked(e.group) && seen(e.group)) {
-        if e.hidden && !sides.contains(&side(e.a, e.b)) {
+        if (e.hidden || e.soft) && !sides.contains(&side(e.a, e.b)) {
             left.hidden += 1;
             continue;
         }

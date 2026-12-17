@@ -35,7 +35,8 @@ export function useScriptRunner({ scene, sel, runScript, refresh, fit }: { /** b
   const live = useRef({ scene, sel, runScript, refresh, fit });
   live.current = { scene, sel, runScript, refresh, fit };
   const busy = useRef(false);
-  const again = useRef(false);
+  // scripts to run when the one running ends, by id: the one a value was changed in or Run was pressed for, whatever is open by then
+  const next = useRef(new Set<string>());
   const stopRun = useRef<(() => void) | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -76,18 +77,21 @@ export function useScriptRunner({ scene, sel, runScript, refresh, fit }: { /** b
     setShown({ id: script.id, outcome });
   }, []);
 
-  const run = useCallback(async () => {
+  const run = useCallback(async (id: string) => {
     clearTimeout(timer.current);
-    if (busy.current) return void (again.current = true);
+    next.current.add(id);
+    if (busy.current) return;
     busy.current = true;
     try {
-      do {
-        again.current = false;
-        const script = currentScript();
-        if (script) await runOne(script);
+      for (const id of next.current) {
+        next.current.delete(id);
+        // (only what the person ran here themselves)
+        const { list, ran } = scriptsState();
+        const script = list.find((s) => s.id === id);
+        if (script && ran.has(id)) await runOne(script);
         // the scene a second round looks at is the one the first left
         await new Promise((r) => setTimeout(r, 0));
-      } while (again.current);
+      }
     } finally {
       busy.current = false;
     }
@@ -104,17 +108,19 @@ export function useScriptRunner({ scene, sel, runScript, refresh, fit }: { /** b
       const { ran, built } = scriptsState();
       if (!script.object || !ran.has(script.id) || !built.has(script.id)) return;
       clearTimeout(timer.current);
-      timer.current = setTimeout(() => void run(), SETTLE_MS);
+      timer.current = setTimeout(() => void run(script.id), SETTLE_MS);
     },
     [run]
   );
   const press = useCallback(() => {
     const script = currentScript();
-    if (script) markRan(script.id);
-    void run();
+    if (!script) return;
+    markRan(script.id);
+    void run(script.id);
   }, [run]);
   const stop = useCallback(() => {
-    again.current = false;
+    next.current.clear();
+    clearTimeout(timer.current);
     stopRun.current?.();
   }, []);
   const current = scriptsState().current;
