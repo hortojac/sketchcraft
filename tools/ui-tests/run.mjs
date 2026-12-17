@@ -107,6 +107,7 @@ const SUITES = [
   ['scratchpad', 'tools/ui-tests/scratchpad.mjs', 120],
   ['scripts', 'tools/ui-tests/scripts.mjs', 300],
   ['edit-curves', 'tools/ui-tests/edit-curves.mjs', 240],
+  ['god-mode', 'tools/ui-tests/god-mode.mjs', 120],
   ['feel-designer', 'tools/ui-tests/feel-designer.mjs', 300],
   ['feel-previz', 'tools/ui-tests/feel-previz.mjs', 300],
   ['feel-drafter', 'tools/ui-tests/feel-drafter.mjs', 300],

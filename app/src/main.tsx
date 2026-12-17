@@ -15,12 +15,15 @@ import { onMobileApp } from "./engine";
 import { applyUiSize, loadUiSize } from "./uiscale";
 import { keepFocusedFieldInView } from "./keyboard";
 import { loadViewMath } from "./viewmath";
+import { startDebugLog } from "./debug/log";
 
 // phones: the interface size the person chose, before the first layout (uiscale.ts)
 if (onMobileApp) {
   applyUiSize(loadUiSize());
   keepFocusedFieldInView();
 }
+
+startDebugLog();
 
 const start = () =>
   createRoot(document.getElementById("root")!).render(

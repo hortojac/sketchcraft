@@ -1,4 +1,5 @@
 // Scripts (#786): running the script that shows. One run at a time; a value changed meanwhile runs once more at the end.
+import { problem } from "../debug/log";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { exec, execPlugin, type Scene } from "../engine";
 import type { Plugin } from "../plugins";
@@ -71,6 +72,7 @@ export function useScriptRunner({ scene, sel, runScript, refresh, fit }: { /** b
       if (changed && now && !now.faces.length && !placed.length) live.current.fit();
     }
     const outcome: Outcome = stopped ? { kind: "stopped" } : error ? { kind: "error", ...(error as { text: string; line?: number }), printed } : empty && old ? { kind: "empty", printed } : { kind: "done", changed, printed };
+    if (outcome.kind === "error") problem("error", "script", `${outcome.line ? `line ${outcome.line}: ` : ""}${outcome.text}`);
     setShown({ id: script.id, outcome });
   }, []);
 

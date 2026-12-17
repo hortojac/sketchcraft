@@ -118,6 +118,9 @@ import { MouseDialog } from "./mousedialog";
 import { buildMenuActions, type MenuCtx } from "./menuactions";
 import { AboutDialog } from "./about";
 import { openLink } from "./links";
+import { problem } from "./debug/log";
+import { listenForCode } from "./debug/code";
+import { DebugWindow } from "./debug/window";
 import { PluginsMovedNotice } from "./pluginsnotice";
 import { PLUGINS_UI } from "./pluginsui";
 import { useMatches } from "./menubar";
@@ -531,6 +534,7 @@ function ModelingApp() {
     // every message passes here, a plugin's or an engine error's among them: no hidden or direction-changing
     // characters, and a sane length
     const text = cleanText(raw, 600);
+    if (bad) problem("warning", "app", text);
     setToast({ text, bad, undo });
     // an error stays long enough to read (and goes when clicked); a plain note goes quickly
     window.setTimeout(() => setToast((t) => (t?.text === text ? null : t)), undo ? 9000 : bad ? Math.min(30000, Math.max(8000, text.length * 80)) : 3600);
@@ -1269,6 +1273,12 @@ function ModelingApp() {
     }
   };
   const commandsRef = useRef<() => Command[]>(() => []);
+
+  // ↑↑↓↓←→←→BA: the debugger, and again to put it away
+  const [debugging, setDebugging] = useState(false);
+  useEffect(() => {
+    return listenForCode(() => setDebugging((on) => !on), isTypingTarget);
+  }, []);
 
   // keyboard: every key is looked up in your shortcuts (keymap.ts), then runs that command
   useEffect(() => {
@@ -2621,6 +2631,7 @@ function ModelingApp() {
         {PLUGINS_UI && <PluginsMovedNotice />}
         {scene && showTimeline && <TimelinePanel scene={scene} run={run} api={api} setTool={chooseTool} onToast={say} onClose={() => setShowTimeline(false)} />}
         {scene && (animateWs || animWindows > 0) && <AnimDriver view={() => api.current} scene={scene} run={run} refresh={refresh} sel={sel} onToast={say} keys={animateWs} />}
+        {debugging && <DebugWindow scene={scene} onClose={() => setDebugging(false)} onReport={() => openLink("issues")} />}
         {scene && (animWindows & 1) !== 0 && <DopeSheetWindow scene={scene} run={run} refresh={refresh} sel={sel} onToast={say} onClose={() => setAnim({ sheet: false })} />}
         {scene && (animWindows & 2) !== 0 && <GraphEditorWindow scene={scene} run={run} refresh={refresh} sel={sel} onToast={say} onClose={() => setAnim({ graph: false })} />}
         {scene && showDisplay && (

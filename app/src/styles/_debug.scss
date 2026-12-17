@@ -1,0 +1,93 @@
+@use "variables" as *;
+
+/* the debugger (debug/window.tsx) */
+.dbg-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 12px;
+}
+
+.dbg-wait {
+  color: var(--danger, #c62a2f);
+}
+
+.dbg-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.dbg-tabs {
+  display: flex;
+  gap: 4px;
+  margin-right: auto;
+
+  button {
+    border: 0;
+    border-radius: $radius-md;
+    padding: 4px 10px;
+    background: none;
+    color: var(--text);
+    cursor: pointer;
+  }
+
+  button.on {
+    background: var(--accent-soft, var(--bg));
+    font-weight: 600;
+  }
+}
+
+.dbg-text {
+  height: 80px;
+  font-size: 11px;
+}
+
+.dbg-list {
+  flex: 1;
+  min-height: 60px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: $radius-md;
+  padding: 4px 8px;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 12px;
+  user-select: text;
+}
+
+.dbg-line {
+  padding: 2px 0;
+  overflow-wrap: anywhere;
+
+  time {
+    color: var(--muted);
+  }
+
+  summary {
+    cursor: pointer;
+  }
+
+  pre {
+    margin: 4px 0 8px 12px;
+    white-space: pre-wrap;
+    font: inherit;
+  }
+
+  &.error b,
+  &.error.dbg-line:not(details) {
+    color: var(--danger, #c62a2f);
+  }
+
+  &.warning b {
+    color: var(--warn, #ad5700);
+  }
+}
+
+.dbg-count {
+  padding: 0 5px;
+  border-radius: $radius-xs;
+  background: var(--bg);
+}

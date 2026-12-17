@@ -20,6 +20,10 @@ What changed in each SketchCraft release, newest first. The format follows
   on the line to add one, or press Delete to remove it. The face it bounds follows, points snap to other corners, the
   arrow keys keep a move to one axis, and each change is one Undo. Arcs, circles, welded lines and curves from older files
   can be edited too: right-click, **Edit curve**. Curves also stay curves when you make a component. (Refs #770)
+- **God mode.** Type ↑ ↑ ↓ ↓ ← → ← → B A in the model and a debugger opens: every error and warning since SketchCraft
+  started, the commands that ran before each one and how long they took, and how fast the window draws. **Copy bug report**
+  puts it on the clipboard for a GitHub issue. It is kept in a small, fixed amount of memory, nothing is sent, and file
+  paths are taken out. The code again closes it.
 - **Open in RenderCraft.** One click (**File › Open in RenderCraft**, or the button in the Render window) shows the
   model in RenderCraft, this project's free app for realistic pictures and films, from the view you are in. Unsaved
   changes come along. Choose it again after a change and the same window updates, with the lights and film you made

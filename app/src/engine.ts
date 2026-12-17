@@ -3,6 +3,7 @@
 //
 // Inside the desktop app this calls Tauri; in a plain browser it talks to
 // `sketchcraft bridge` on 127.0.0.1:5175.
+import { followCommand } from "./debug/log";
 import type { AnimData } from "./anim";
 import type { InstancedGroup, SceneLists } from "./instanced";
 import { decodeScene } from "./scenecodec";
@@ -405,9 +406,11 @@ const wasmExec = (cmd: Record<string, unknown>, as: "ui" | "plugin", plugin: str
   ask<Reply>({ op: "exec", cmd, as, plugin }).then(handOver, (e: Error) => ({ ok: false, error: `SketchCraft's engine stopped: ${e.message}` }) as Reply);
 
 /** Run a command on this machine's engine as the person using the app, whatever a room says (what a room itself uses). */
-export const execHere = (cmd: Record<string, unknown>) => (inTauri ? inOrder(() => invoke<Reply>("exec", { cmd })).then((r) => (onMobileApp ? settleSaves(cmd, r) : r)) : inWasm ? wasmExec(cmd, "ui") : http<Reply>("/exec", cmd)).then(noteRev);
+export const execHere = (cmd: Record<string, unknown>) => followCommand(cmd, answerHere(cmd));
+const answerHere = (cmd: Record<string, unknown>) => (inTauri ? inOrder(() => invoke<Reply>("exec", { cmd })).then((r) => (onMobileApp ? settleSaves(cmd, r) : r)) : inWasm ? wasmExec(cmd, "ui") : http<Reply>("/exec", cmd)).then(noteRev);
 /** The same as a plugin would run it: only modeling, through the engine's allowlist and checks (core/src/policy.rs). */
-export const execPluginHere = (cmd: Record<string, unknown>, plugin?: string) =>
+export const execPluginHere = (cmd: Record<string, unknown>, plugin?: string) => followCommand(cmd, answerPlugin(cmd, plugin), plugin ?? "");
+const answerPlugin = (cmd: Record<string, unknown>, plugin?: string) =>
   (inTauri ? inOrder(() => invoke<Reply>("exec", { cmd, source: "plugin", plugin: plugin ?? null })) : inWasm ? wasmExec(cmd, "plugin", plugin?.slice(0, 80) ?? null) : http<Reply>(`/exec?as=plugin${plugin ? `&plugin=${encodeURIComponent(plugin.slice(0, 80))}` : ""}`, cmd)).then(noteRev);
 
 /**
