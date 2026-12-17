@@ -154,3 +154,64 @@ fn a_node_pointing_backwards_is_refused_not_looped() {
     assert!(sketchcraft::fbx::import(&mut m, &d, "f", glam::DVec3::ZERO).is_err());
     assert!(t.elapsed().as_secs() < 2);
 }
+
+/// An array of `n` zeros, packed: next to nothing in the file.
+fn zeros(kind: u8, n: usize, size: usize) -> Vec<u8> {
+    use std::io::Write;
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+    z.write_all(&vec![0; n * size]).unwrap();
+    let raw = z.finish().unwrap();
+    let mut o = vec![kind];
+    for v in [n as u32, 1, raw.len() as u32] {
+        o.extend(v.to_le_bytes());
+    }
+    o.extend(raw);
+    o
+}
+
+fn file_of(nodes: &[&dyn Fn(usize) -> Vec<u8>]) -> Vec<u8> {
+    let mut f = b"Kaydara FBX Binary  \0\x1a\x00".to_vec();
+    f.extend(7400u32.to_le_bytes());
+    for n in nodes {
+        let at = f.len();
+        f.extend(n(at));
+    }
+    f.extend([0u8; 13]);
+    f
+}
+
+#[test]
+fn small_arrays_that_unpack_to_far_too_much_are_refused() {
+    let many = zeros(b'b', 30_000_000, 1);
+    let one = |at: usize| node(at, "Vertices", &[many.clone()], &[]);
+    let f = file_of(&[&one, &one, &one]);
+    assert!(f.len() < 200_000);
+    let e = sketchcraft::fbx::import(&mut Default::default(), &f, "bomb", Default::default()).err().unwrap();
+    assert!(e.to_string().contains("unpacks to more than"), "{e}");
+    // what isn't used isn't unpacked, however much there is of it
+    let other = |at: usize| node(at, "Normals", &[many.clone()], &[]);
+    let e = sketchcraft::fbx::import(&mut Default::default(), &file_of(&[&other, &other, &other]), "bomb", Default::default()).err().unwrap();
+    assert!(e.to_string().contains("has no Objects"), "{e}");
+}
+
+#[test]
+fn one_mesh_shared_by_very_many_objects_is_refused_before_it_is_built() {
+    const SIDE: usize = 100;
+    let points: Vec<f64> = (0..SIDE * SIDE).flat_map(|i| [(i % SIDE) as f64 * 100.0, 0.0, (i / SIDE) as f64 * 100.0]).collect();
+    let squares: Vec<i32> = (0..SIDE - 1).flat_map(|y| (0..SIDE - 1).map(move |x| (y * SIDE + x) as i32)).flat_map(|i| [i, i + 1, i + SIDE as i32 + 1, -(i + SIDE as i32) - 1]).collect();
+    let mesh = |at: usize| node(at, "Geometry", &[l(1), s("G"), s("Mesh")], &[&|at| node(at, "Vertices", &[darr(&points)], &[]), &|at| node(at, "PolygonVertexIndex", &[iarr(&squares)], &[])]);
+    // (a thousand copies of 40,000 points, edges and faces)
+    let objects = |at: usize| {
+        let models: Vec<_> = (0..1000).map(|i| move |at: usize| node(at, "Model", &[l(100 + i), s("M"), s("Mesh")], &[])).collect();
+        let mut all: Vec<&dyn Fn(usize) -> Vec<u8>> = vec![&mesh];
+        all.extend(models.iter().map(|m| m as &dyn Fn(usize) -> Vec<u8>));
+        node(at, "Objects", &[], &all)
+    };
+    let links = |at: usize| {
+        let c: Vec<_> = (0..1000).map(|i| move |at: usize| node(at, "C", &[s("OO"), l(1), l(100 + i)], &[])).collect();
+        let all: Vec<&dyn Fn(usize) -> Vec<u8>> = c.iter().map(|m| m as &dyn Fn(usize) -> Vec<u8>).collect();
+        node(at, "Connections", &[], &all)
+    };
+    let e = sketchcraft::fbx::import(&mut Default::default(), &file_of(&[&objects, &links]), "shared", Default::default()).err().unwrap();
+    assert!(e.to_string().contains("the most a model can hold"), "{e}");
+}

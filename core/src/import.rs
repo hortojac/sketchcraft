@@ -145,6 +145,7 @@ pub fn import_obj(m: &mut Model, text: &str, dir: Option<&Path>, name: &str, y_u
             // their backs facing out, which would show as blue
             let key = Some(mat.as_ref().filter(|k| colors.contains_key(*k)).map(|k| format!("obj:{k}")).unwrap_or_else(|| DEFAULT.to_string()));
             mesh.face(&pts, &[], key);
+            mesh.check_size()?;
         }
         let (f, s) = mesh.finish();
         faces += f;

@@ -30,6 +30,16 @@ impl<'a> Mesh<'a> {
         Mesh { m, group, points: HashMap::new(), edges: HashMap::new(), seen: Default::default(), faces: 0, skipped: 0 }
     }
 
+    /// An error once there is more in the model than it may hold: an import says so right away, instead of building all of
+    /// a model that is refused once it's whole.
+    pub fn check_size(&self) -> anyhow::Result<()> {
+        let n = self.m.vertices.len() + self.m.edges.len() + self.m.faces.len();
+        if n > crate::model::MAX_ENTITIES {
+            anyhow::bail!("this file has more than {} points, edges and faces, which is the most a model can hold: make it lighter in the program that made it, or bring it in as separate files", crate::model::MAX_ENTITIES);
+        }
+        Ok(())
+    }
+
     pub fn vertex(&mut self, p: DVec3) -> Id {
         let key = ((p.x / CELL).round() as i64, (p.y / CELL).round() as i64, (p.z / CELL).round() as i64);
         if let Some(&id) = self.points.get(&key) {

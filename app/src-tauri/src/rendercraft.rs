@@ -198,10 +198,10 @@ fn put(file: &Path, work: &Path, app: &Path) -> Result<(), String> {
         std::fs::rename(app, &old).map_err(|e| format!("the old RenderCraft couldn't be moved aside: {e}"))?;
     }
     if let Err(e) = std::fs::rename(&new, app) {
-        if had {
-            let _ = std::fs::rename(&old, app);
-        }
         remove(&new);
+        if had && std::fs::rename(&old, app).is_err() {
+            return Err(format!("RenderCraft couldn't be put in {}: {e}. The one you had is now {}", dir.display(), old.display()));
+        }
         return Err(format!("RenderCraft couldn't be put in {}: {e}", dir.display()));
     }
     remove(&old);
@@ -223,14 +223,26 @@ fn home_for() -> Result<PathBuf, String> {
     places().into_iter().find(may).ok_or_else(|| "there's no folder to put RenderCraft in".into())
 }
 
+/// A new folder that only this person can get into. The temporary folder can be everyone's (Linux): one that somebody made
+/// there beforehand, where they could change the download after it was checked, won't do.
+fn private_folder() -> Result<PathBuf, String> {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let at = std::env::temp_dir().join(format!("sketchcraft-rendercraft-{}-{since:x}", std::process::id()));
+    #[allow(unused_mut)]
+    let mut how = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut how, 0o700);
+    // (it fails when there is something of that name)
+    how.create(&at).map_err(|e| format!("can't make {}: {e}", at.display()))?;
+    Ok(at)
+}
+
 /// Download the latest RenderCraft, check it and put it in place.
 pub fn install() -> Result<PathBuf, String> {
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.try_lock().map_err(|_| "it's being downloaded already")?;
     let app = home_for()?;
-    let work = std::env::temp_dir().join(format!("sketchcraft-rendercraft-{}", std::process::id()));
-    remove(&work);
-    std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+    let work = private_folder()?;
     let done = (|| {
         let (about, file) = (work.join("latest.json"), work.join(format!("new{MINE}")));
         download(LATEST, &about, 30)?;
@@ -256,6 +268,19 @@ mod tests {
         remove(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn the_folder_for_a_download_is_new_and_private() {
+        let (a, b) = (private_folder().unwrap(), private_folder().unwrap());
+        assert_ne!(a, b);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&a).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+        remove(&a);
+        remove(&b);
     }
 
     #[test]
