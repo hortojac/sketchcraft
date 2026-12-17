@@ -392,6 +392,20 @@ pub enum Command {
         #[serde(default)]
         replace: bool,
     },
+    /// What would be sent if the model (or the groups and placements `ids`) were given to the warehouse (#298): its picture,
+    /// its numbers, and what stays behind. Sends nothing.
+    CommunityPreview { #[serde(default)] ids: Vec<Id> },
+    /// The submission itself: the packed model and its record, as two files in `folder`. `consent`: the words
+    /// `community_preview` gave, when the person has agreed to them. Sends nothing.
+    CommunityPack {
+        #[serde(default)]
+        ids: Vec<Id>,
+        title: String,
+        #[serde(default)]
+        description: String,
+        by: String,
+        consent: String,
+    },
     /// Make a plugin's .zip out of its files (name: text), checked the way installing it would be. With a `path` the zip is
     /// written there; without one it comes back as base64, for install_plugin.
     PackPlugin {

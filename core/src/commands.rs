@@ -169,6 +169,8 @@ impl Command {
                 | Command::MapTile { .. }
                 | Command::InstallPlugin { .. }
                 | Command::PackPlugin { .. }
+                | Command::CommunityPreview { .. }
+                | Command::CommunityPack { .. }
                 | Command::CurvePoints { .. }
                 | Command::PluginSample { .. }
                 | Command::RemovePlugin { .. }
@@ -1493,7 +1495,7 @@ impl Engine {
             ) => self.run_files(c),
             c @ (
                 Command::Plugins { .. } | Command::PluginEnable { .. } | Command::PluginNetwork { .. } | Command::PluginFetch { .. } | Command::InstallPlugin { .. } |
-                Command::PackPlugin { .. } | Command::PluginSample { .. } | Command::RemovePlugin { .. } | Command::PluginLibrary | Command::PluginLibraryInstall { .. } |
+                Command::CommunityPreview { .. } | Command::CommunityPack { .. } | Command::PackPlugin { .. } | Command::PluginSample { .. } | Command::RemovePlugin { .. } | Command::PluginLibrary | Command::PluginLibraryInstall { .. } |
                 Command::PluginLibraryPicture { .. } | Command::Warehouse | Command::WarehouseGet { .. } | Command::WarehousePicture { .. } | Command::SaveText { .. } | Command::Library { .. } |
                 Command::InsertFile { .. } | Command::SaveToLibrary { .. } | Command::LibraryAdd { .. }
             ) => self.run_library(c),

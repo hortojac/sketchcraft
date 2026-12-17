@@ -24,6 +24,7 @@ pub mod doorwin;
 pub mod callouts;
 pub mod cloud;
 pub mod commands;
+pub mod community;
 pub mod components;
 pub mod deadline;
 mod denoise;
