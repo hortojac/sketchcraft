@@ -2422,7 +2422,7 @@ function ModelingApp() {
               : null
           }
         />
-        {scriptsShown && <ScriptsDock scene={scene} sel={sel} runner={scriptRunner} showValues={() => setCbTab("script")} values={!channelBoxOn || !rightShown} onToast={say} />}
+        {scriptsShown && <ScriptsDock scene={scene} sel={sel} runner={scriptRunner} reloadPlugins={reloadPlugins} showValues={() => setCbTab("script")} values={!channelBoxOn || !rightShown} onToast={say} />}
         {!inLayout && <ScratchpadPanel name={modelBase(currentFile)} onToast={say} />}
         {styles.live && !inLayout && !liveDocked && livePanel(false)}
         {layout === "desktop" && (

@@ -378,10 +378,10 @@ function handOver(r: Reply): Reply {
     if (lastRev !== -1) unsaved = true;
     lastRev = r.rev;
   }
-  const files = r.files as { name: string; data: Uint8Array }[] | undefined;
+  const files = r.downloads as { name: string; data: Uint8Array }[] | undefined;
   if (!files) return r;
   if (files.some((f) => /\.sketchcraft$/i.test(f.name))) unsaved = false;
-  delete r.files;
+  delete r.downloads;
   files.forEach((f, i) => {
     const url = URL.createObjectURL(new Blob([f.data as BlobPart]));
     const a = document.createElement("a");

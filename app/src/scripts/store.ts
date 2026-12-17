@@ -55,6 +55,8 @@ export const setDockHeight = (height: number) => (write(HEIGHT_KEY, String(heigh
 export const pickScript = (id: string) => set({ current: id });
 export const currentScript = (s: State = state): Script | undefined => s.list.find((x) => x.id === s.current);
 export const editScript = (id: string, change: Partial<Omit<Script, "id">>) => setList(state.list.map((s) => (s.id === id ? { ...s, ...change } : s)));
+/** who made the last script saved as a plugin (the same person, most likely) */
+export const lastAuthor = (): string => [...state.list].reverse().find((s) => s.plugin?.author)?.plugin?.author ?? "";
 export const setBuilt = (id: string, component: number | undefined) => component !== undefined && set({ built: { ...state.built, [id]: component } });
 
 export const markRan = (id: string) => set({ ran: { ...state.ran, [id]: true } });

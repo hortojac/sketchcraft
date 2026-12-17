@@ -14,6 +14,8 @@ What changed in each SketchCraft release, newest first. The format follows
   a run back; a script that fails says which line and changes nothing. What a script builds carries the script along, so
   picking it in a file from someone else offers to open it (it never runs by itself). Scripts run in the same sandbox as
   plugins: no files, no network. On desktop and in the browser. (Refs #786)
+- **Save a script as a plugin.** **Save as plugin…** in Scripts makes a script a command in File › Plugins, with its values
+  as a form. Add it to your own plugins, or save a .zip to give to someone. (Refs #786)
 - **Open in RenderCraft.** One click (**File › Open in RenderCraft**, or the button in the Render window) shows the
   model in RenderCraft, this project's free app for realistic pictures and films, from the view you are in. Unsaved
   changes come along. Choose it again after a change and the same window updates, with the lights and film you made
@@ -21,6 +23,7 @@ What changed in each SketchCraft release, newest first. The format follows
   checks it and opens it. On Mac, Windows and Linux.
 
 ### Fixed
+- **Plugins install in the browser version again.** Installing one from a file on the /try page ended in "engine stopped".
 - **A photo scan that fails says why.** When the scanning program stopped, its last words (why it failed, which
   photos it skipped) could be missed, leaving a vague "could not be put together" message. SketchCraft now waits a
   moment for them.

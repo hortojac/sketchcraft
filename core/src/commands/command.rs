@@ -380,6 +380,13 @@ pub enum Command {
         #[serde(default)]
         replace: bool,
     },
+    /// Make a plugin's .zip out of its files (name: text), checked the way installing it would be. With a `path` the zip is
+    /// written there; without one it comes back as base64, for install_plugin.
+    PackPlugin {
+        files: std::collections::BTreeMap<String, String>,
+        #[serde(default)]
+        path: Option<String>,
+    },
     /// The sample file an installed plugin ships beside its main.js (a plain name, up to 4 MB), as base64.
     PluginSample { id: String, name: String },
     /// The plugin library at trysketchcraft.com (or the copy kept from last time, offline), matched with what is

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Scripts (#786): the workbench under the model, in a real page on the browser engine. It opens from the Window menu beside
 // the model, runs the sample, rebuilds the object when a value changes (where it was moved to, as one undo step), says which
-// line went wrong and leaves the model alone then, runs SketchUp Ruby, prints, keeps the scripts over a reload, and gives an
-// object's script back when the object is picked.
+// line went wrong and leaves the model alone then, runs SketchUp Ruby, prints, keeps the scripts over a reload, gives an
+// object's script back when the object is picked, and saves a script as a plugin that then runs from File › Plugins.
 //   node tools/ui-tests/scripts.mjs            (or: node tools/ui-tests/run.mjs scripts)
 // It starts its own dev page with the browser engine (app/public/engine/sketchcraft_web.wasm); without it, it says so and passes.
 //   SCRIPTS_SHOTS=dir  also saves screenshots there.
@@ -161,6 +161,41 @@ try {
   check((await $('script-editor').inputValue()).includes('const steps = 11;') && JSON.stringify((await info()).bounds) === still && /^Press Run/m.test(await out()), 'a script that came with an object does not run until Run is pressed', await out());
   check((await go(DONE)) && (await info()).instances.length === 2 && JSON.stringify((await info()).bounds) !== still, 'Run then rebuilds that object', await out());
   await shot('5-from-object.png');
+
+  // ---- saved as a plugin
+  await page.locator('.sd-item', { hasText: 'Spiral stair' }).first().click();
+  await $('script-to-plugin').click();
+  check((await $('plug-name').inputValue()) === 'Spiral stair' && (await $('plug-version').inputValue()) === '1.0.0', 'Save as plugin starts from the script');
+  await $('plug-version').fill('one');
+  check(await $('plug-install').isDisabled(), 'a version has to be three numbers');
+  await $('plug-version').fill('1.0.0');
+  await $('plug-description').fill('A spiral stair, any number of steps.');
+  await $('plug-author').fill('Sam');
+  await shot('6-save-as-plugin.png');
+  const [file] = await Promise.all([page.waitForEvent('download', { timeout: 30_000 }), $('plug-zip').click()]);
+  const bytes = fs.readFileSync(await file.path());
+  check(file.suggestedFilename() === 'spiral-stair-1.0.0.zip' && bytes.subarray(0, 2).toString() === 'PK' && bytes.includes('plugin.json') && bytes.includes('main.js'), 'the .zip is saved', `${file.suggestedFilename()}, ${bytes.length} bytes`);
+  await $('script-to-plugin').click();
+  check((await $('plug-version').inputValue()) === '1.0.1' && (await $('plug-author').inputValue()) === 'Sam', 'the next one counts the version up and knows who made it');
+  await $('plug-install').click();
+  check(await until(async () => !(await page.locator('.script-plugin').count()), 30_000), 'it is added', await $('plug-error').innerText({ timeout: 500 }).catch(() => ''));
+  const mine = (await run({ cmd: 'plugins' })).plugins.find((x) => x.id === 'spiral-stair');
+  check(mine?.version === '1.0.1' && mine.commands[0].label === 'Spiral stair', 'as a plugin of mine', JSON.stringify(mine?.commands));
+  const had = (await info()).instances.length;
+  await page.locator('[role=menubar] > .menubar-item > button[data-menu="file"]').click();
+  await page.getByRole('menuitem', { name: /^Plugins/ }).click();
+  await page.getByRole('menuitem', { name: /^Spiral stair/ }).first().click();
+  const form = page.locator('form.plugin-form');
+  await form.waitFor();
+  await shot('7-plugin-form.png');
+  await form.locator('label.plugin-field', { hasText: 'Steps' }).locator('input').first().fill('12');
+  await form.locator('button[type=submit]').click();
+  check(await until(async () => (await info()).instances.length === had + 1, 60_000), 'File › Plugins runs it: a form, then one more stair', `${(await info()).instances.length}`);
+  check(await until(async () => /12 steps/.test(await page.locator('body').innerText()), 10_000), 'built with what the form was told');
+  await shot('8-plugin-ran.png');
+  await page.keyboard.press('Escape');
+  await run({ cmd: 'undo' });
+  check((await info()).instances.length === had && !(await info()).groups.some((g) => g.name === 'Spiral stair'), 'one Undo takes all of it back');
 
   // ---- kept
   const names = await page.locator('.sd-item').count();

@@ -107,7 +107,7 @@ describe("every command the engine has is classified for a room", () => {
   });
 
   it("never forwards what writes or reads a file, reaches the network, manages plugins or changes settings", () => {
-    const person = ["plugins", "plugin_enable", "plugin_network", "plugin_fetch", "map_tile", "install_plugin", "remove_plugin", "plugin_library", "plugin_library_install", "plugin_library_picture", "warehouse", "warehouse_get", "warehouse_picture", "save_text", "reveal", "skins", "save_skin", "video_frame", "video_finish", "add_location", "restore_backup", "insert_file", "model_text", "options", "export_view_dxf", "export_web", "export_dxf", "export_dwg", "export_pdf", "export_sheets", "save_image", "render_blender", "animate", "anim_export", "flipbook_export"];
+    const person = ["plugins", "plugin_enable", "plugin_network", "plugin_fetch", "map_tile", "install_plugin", "pack_plugin", "remove_plugin", "plugin_library", "plugin_library_install", "plugin_library_picture", "warehouse", "warehouse_get", "warehouse_picture", "save_text", "reveal", "skins", "save_skin", "video_frame", "video_finish", "add_location", "restore_backup", "insert_file", "model_text", "options", "export_view_dxf", "export_web", "export_dxf", "export_dwg", "export_pdf", "export_sheets", "save_image", "render_blender", "animate", "anim_export", "flipbook_export"];
     for (const c of policyList("FILES")) expect(all, c).toContain(c);
     for (const c of [...policyList("FILES"), ...person]) {
       expect(decide("guest", { cmd: c }).route, c).not.toBe("forward");

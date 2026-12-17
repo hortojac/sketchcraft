@@ -12,6 +12,8 @@ export interface Script {
   code: string;
   /** keep what it builds in one object that running again replaces */
   object: boolean;
+  /** what it was last saved as a plugin with */
+  plugin?: { description: string; author: string; version: string };
 }
 
 /** What a script's object carries, on each placement: which script made it, and the script itself. */

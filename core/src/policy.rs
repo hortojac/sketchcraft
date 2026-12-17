@@ -211,7 +211,7 @@ const FILES: &[&str] = &[
 const AGENT_EXTRA: &[&str] = &["undo", "redo", "begin_batch", "end_batch"];
 
 // Everything else (plugins, plugin_enable, plugin_network, plugin_fetch, map_tile,
-// install_plugin, remove_plugin, save_text, reveal, skins, save_skin,
+// install_plugin, pack_plugin, remove_plugin, save_text, reveal, skins, save_skin,
 // video_frame, video_finish) is for the person at the keyboard only.
 // plugin_fetch is how the app carries out a plugin's ctx.fetch, after the
 // engine checks the plugin's own listed hosts (plugnet.rs); a plugin that
@@ -675,7 +675,7 @@ mod tests {
         for ok in ["rect", "pushpull", "move", "info", "render"] {
             assert!(permits(&c, ok), "{ok}");
         }
-        for no in ["undo", "redo", "model_text", "save_text", "install_plugin", "plugin_enable", "remove_plugin", "plugin_library", "plugin_library_install", "plugin_library_picture", "warehouse", "warehouse_get", "warehouse_picture", "reveal", "skins", "save_skin", "add_location", "photoreal", "video_finish", "save", "open", "import_obj", "import_sketchcraft", "export_obj", "new", "animate", "flipbook_export", "anim_export", "anim_render", "anim_render_status", "anim_render_stop", "anim_render_frames", "plugins", "made_up"] {
+        for no in ["undo", "redo", "model_text", "save_text", "install_plugin", "pack_plugin", "plugin_enable", "remove_plugin", "plugin_library", "plugin_library_install", "plugin_library_picture", "warehouse", "warehouse_get", "warehouse_picture", "reveal", "skins", "save_skin", "add_location", "photoreal", "video_finish", "save", "open", "import_obj", "import_sketchcraft", "export_obj", "new", "animate", "flipbook_export", "anim_export", "anim_render", "anim_render_status", "anim_render_stop", "anim_render_frames", "plugins", "made_up"] {
             assert!(!permits(&c, no), "{no}");
         }
         assert!(vet(&c, &mut json!({"cmd": "render", "out": "/tmp/x.png"})).is_err());
@@ -685,7 +685,7 @@ mod tests {
         // neither may make the machine fetch from the web
         assert!(!permits(&agent, "add_location") && permits(&Caller::Ui, "add_location"));
         // a plugin's downloads go through the app (which names the plugin), never its own ctx.run; nor an agent's
-        for no in ["plugin_fetch", "plugin_network", "map_tile"] {
+        for no in ["plugin_fetch", "plugin_network", "map_tile", "pack_plugin"] {
             assert!(!permits(&c, no) && !permits(&agent, no) && permits(&Caller::Ui, no), "{no}");
         }
         assert!(vet(&c, &mut json!({"cmd": "rect", "from": [0, 0, 0], "to": [1, 1, 0]})).is_ok());

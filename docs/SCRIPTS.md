@@ -59,6 +59,21 @@ Turn it off for a script that changes things already in the model.
 The object carries its script (up to 20,000 characters), in the file too. Pick one and **Open this object's script** brings
 the script back. Nothing in a file runs until you press Run. A script shared this way can be read by anyone with the file.
 
+## Save as plugin
+
+**Save as plugin…** turns a script into a plugin: a command in **File › Plugins** that anyone can run without seeing code.
+The values at the top become a form that asks for them each time.
+
+- **Add to my plugins** installs it here. Saving the script again offers to replace it, with the next version number.
+- **Save .zip…** makes a file to give to someone. They add it with **File › Plugins › Manage plugins… › Install from file…**.
+
+The zip holds `plugin.json` and your code in `main.js` (or `script.rb`), so you can carry on from there by hand: see
+[Writing a plugin](PLUGINS.md), and [how to publish one](PUBLISH-A-PLUGIN.md). SketchUp Ruby plugins can be shared as a
+file but not listed in the library.
+
+Differences from running it as a script: each run builds a new object (it doesn't replace the last one), and a Ruby plugin
+builds straight into the model.
+
 ## Limits
 
 A script runs in the sandbox plugins run in: no network and no files except one you pick, modeling and inspection commands

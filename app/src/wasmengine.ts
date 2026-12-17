@@ -14,7 +14,7 @@ export interface Out {
   name: string;
   data: Uint8Array;
 }
-export type WasmReply = Record<string, unknown> & { ok?: boolean; error?: string; rev?: number; files?: Out[] };
+export type WasmReply = Record<string, unknown> & { ok?: boolean; error?: string; rev?: number; downloads?: Out[] };
 
 /** where a save or an export writes (files.ts gives this folder in a browser) */
 export const DOWNLOADS = "/downloads";
@@ -96,10 +96,10 @@ export class WasmEngine {
     }
     if (reply.ok && typeof reply.rev === "number" && reply.rev !== this.rev) this.log.push({ cmd, as, plugin });
     if (typeof reply.rev === "number") this.rev = reply.rev;
-    // what a save or an export wrote, to download
+    // what a save or an export wrote, to download (its own name: install_plugin, for one, answers with a "files" of its own)
     const files = this.fs.files(DOWNLOADS).filter((f) => !before.has(`${f.path}@${f.mtime}`));
     if (files.length) {
-      reply.files = files.map((f) => ({ name: f.path.slice(DOWNLOADS.length + 1), data: f.data.slice() }));
+      reply.downloads = files.map((f) => ({ name: f.path.slice(DOWNLOADS.length + 1), data: f.data.slice() }));
       for (const f of files) this.fs.remove(f.path);
     }
     return reply;

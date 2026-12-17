@@ -2,12 +2,14 @@
 // run said under it. The script's values are fields in the right panel (ScriptValues), or at the dock's right end in a
 // layout whose right panel has no tabs.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { createPortal } from "react-dom";
 import { confirm } from "../ask";
 import type { Scene } from "../engine";
 import { useLocale } from "../locale";
 import type { Sel } from "../selection";
 import { tokens, type Lang } from "./highlight";
 import { DOCK_DEFAULT_HEIGHT, DOCK_MIN_HEIGHT, MAX_CODE, clampHeight } from "./list";
+import { PluginDialog } from "./plugindialog";
 import { readParams, stepOf, type Param, type ParamValue } from "./params";
 import { carried, type Script } from "./run";
 import type { Outcome, Runner } from "./runner";
@@ -176,12 +178,13 @@ function Output({ outcome, unsaved }: { outcome: Outcome; unsaved: boolean }) {
   );
 }
 
-export function ScriptsDock({ scene, sel, runner, values, showValues, onToast }: { /** bring the right panel's Script tab forward */ showValues: () => void; scene: Scene | null; sel: Sel; runner: Runner; /** show the values here (the right panel doesn't) */ values: boolean; onToast: Say }) {
+export function ScriptsDock({ scene, sel, runner, values, showValues, reloadPlugins, onToast }: { /** read the plugins again (one was added) */ reloadPlugins: () => Promise<unknown>; /** bring the right panel's Script tab forward */ showValues: () => void; scene: Scene | null; sel: Sel; runner: Runner; /** show the values here (the right panel doesn't) */ values: boolean; onToast: Say }) {
   const { t } = useLocale();
   const state = useScripts();
   const script = currentScript(state);
   const file = useRef<HTMLInputElement>(null);
   const drag = useRef<{ y: number; h: number } | null>(null);
+  const [saving, setSaving] = useState(false);
 
   // one object picked, and it carries a script: the same one is shown at once; one that differs (or isn't here) waits for a click
   const picked = sel.instances.length === 1 && !sel.groups.length ? scene?.instances.find((i) => i.id === sel.instances[0]) : undefined;
@@ -282,6 +285,9 @@ export function ScriptsDock({ scene, sel, runner, values, showValues, onToast }:
           <input ref={file} type="file" accept=".js,.mjs,.rb" hidden data-testid="script-file" onChange={(e) => (void openFile(e.target.files?.[0]), (e.target.value = ""))} />
           {script && (
             <>
+              <button className="btn small" data-testid="script-to-plugin" onClick={() => setSaving(true)}>
+                {t("scripts.toPlugin")}
+              </button>
               <button className="btn small" data-testid="script-delete" onClick={() => void remove()}>
                 {t("scripts.delete")}
               </button>
@@ -298,6 +304,7 @@ export function ScriptsDock({ scene, sel, runner, values, showValues, onToast }:
         {script && <Output outcome={runner.outcome} unsaved={state.unsaved} />}
       </div>
       {values && script && <ScriptValues runner={runner} />}
+      {saving && script && createPortal(<PluginDialog key={script.id} script={script} failed={runner.outcome.kind === "error"} reload={reloadPlugins} onClose={() => setSaving(false)} onToast={onToast} />, document.body)}
     </section>
   );
 }

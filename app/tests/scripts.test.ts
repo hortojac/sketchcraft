@@ -8,6 +8,8 @@ import { readParams, stepOf, writeParam } from "../src/scripts/params";
 import { asPlugin, ATTR, carried, objectBuild, objectOf, readError, takesBack, type Script } from "../src/scripts/run";
 import { BLANK, samples } from "../src/scripts/samples";
 import { clampHeight, readList } from "../src/scripts/list";
+import { nextVersion, pluginFiles } from "../src/scripts/toplugin";
+import { runRuby } from "./support/ruby";
 import { WasmEngine } from "../src/wasmengine";
 
 const script = (code = "", more: Partial<Script> = {}): Script => ({ id: "s1", name: "Box", lang: "javascript", code, object: true, ...more });
@@ -156,6 +158,17 @@ describe.skipIf(!fs.existsSync(ENGINE))("a script's object, in the engine", () =
     expect((await scene()).instances).toEqual([]);
   });
 
+  it("packs a plugin and installs it, and an install's own list of files is not taken for a download", async () => {
+    const { ui } = await setup();
+    const files = pluginFiles(box(2), { name: "Box maker", description: "", author: "", version: "1.0.0" }, "");
+    const zip = await ui({ cmd: "pack_plugin", files });
+    const look = await ui({ cmd: "install_plugin", data: zip.data, preview: true });
+    expect(look).toMatchObject({ ok: true, name: "Box maker", commands: ["Box maker"], installed: null });
+    expect([look.files.length, look.downloads]).toEqual([2, undefined]);
+    expect(await ui({ cmd: "install_plugin", data: zip.data })).toMatchObject({ ok: true, id: "box-maker" });
+    expect((await ui({ cmd: "pack_plugin", files, path: "/downloads/box.zip" })).downloads).toMatchObject([{ name: "box.zip" }]);
+  });
+
   it("makes nothing of a script that only reads, and adds no undo step", async () => {
     const { scene, go } = await setup();
     const r = await go(script('const { faces } = await run({ cmd: "info" });\nprint(faces, "faces");'));
@@ -184,4 +197,87 @@ it("finds the object to replace: the picked one, then the last built, then any i
 it("takes only a whole script from an object", () => {
   const i = (attrs?: object) => ({ id: 1, attrs }) as never;
   for (const bad of [undefined, {}, { [ATTR.id]: "a", [ATTR.lang]: "javascript" }, { [ATTR.id]: "a", [ATTR.lang]: "sh", [ATTR.code]: "x" }]) expect(carried(i(bad))).toBeNull();
+});
+
+// (the Ruby one compiles the whole SketchUp layer)
+describe("a script saved as a plugin", { timeout: 120_000 }, () => {
+  type Ctx = Record<string, unknown>;
+  const about = { name: "Box maker", description: "Makes a box.", author: "Sam", version: "1.0.0" };
+  /** run the plugin's main.js with an engine stood in: what it asked, ran, showed and threw */
+  async function go(s: Script, answers: Record<string, unknown> | null, refuse = "", name = about.name) {
+    const ran: Ctx[] = [];
+    const seen = { ran, asked: null as Ctx | null, shown: "", error: "" };
+    let open: number | null = null;
+    let command: (ctx: Ctx) => Promise<void> = async () => {};
+    new Function("sketchcraft", pluginFiles(s, { ...about, name }, "0.3.21")["main.js"])({ command: (_: string, f: typeof command) => (command = f) });
+    const run = async (c: Ctx) => {
+      ran.push(c);
+      if (c.cmd === refuse) return { ok: false, error: "no" };
+      if (c.cmd === "begin_group") return { ok: true, group: (open = 7) };
+      if (c.cmd === "end_group") open = null;
+      if (c.cmd === "info") return { ok: true, active_group: open };
+      if (c.cmd === "entities") return { ok: true, faces: ran.some((x) => x.cmd === "rect") ? [{ id: 1 }] : [] };
+      return { ok: true };
+    };
+    await command({ selection: {}, units: "m", run, ask: async (f: Ctx) => ((seen.asked = f), answers), show: (r: Ctx) => (seen.shown = String(r.text)) }).catch((e: Error) => (seen.error = e.message));
+    return seen;
+  }
+  const names = (r: { ran: Ctx[] }) => r.ran.map((c) => c.cmd);
+
+  it("says who made it, its version, and the SketchCraft it was made with", () => {
+    const files = pluginFiles(script(BLANK), about, "0.3.21");
+    expect(Object.keys(files)).toEqual(["plugin.json", "main.js"]);
+    expect(JSON.parse(files["plugin.json"])).toEqual({ ...about, requires: "0.3.21", commands: [{ id: "run", label: "Box maker" }] });
+    expect(JSON.parse(pluginFiles(script("", { lang: "ruby" }), { ...about, author: " ", description: "" }, "dev")["plugin.json"])).toEqual({ name: "Box maker", version: "1.0.0", ruby: true, entry: ["script.rb"], commands: [] });
+  });
+
+  it("asks for the script's values and builds with the answers, as one object", async () => {
+    const code = 'const size = 2; // [1:9]\nconst wood = "oak"; // [oak, ash]\nconst lid = true;\nawait run({ cmd: "rect", to: [size, wood, lid] });\nprint(size);';
+    const r = await go(script(code), { size: 5, wood: "ash", lid: false });
+    expect(r.asked).toEqual({ title: "Box maker", fields: [
+      { id: "size", label: "Size", type: "number", value: 2, min: 1, max: 9 },
+      { id: "wood", label: "Wood", type: "choice", value: "oak", options: ["oak", "ash"] },
+      { id: "lid", label: "Lid", type: "check", value: true },
+    ] });
+    expect(r).toMatchObject({ error: "", shown: "5" });
+    expect(r.ran.find((c) => c.cmd === "rect")?.to).toEqual([5, "ash", false]);
+    expect(names(r).slice(-2)).toEqual(["end_group", "make_component"]);
+  });
+
+  it("does nothing when the form is cancelled, and leaves nothing when the script fails or makes nothing", async () => {
+    expect(names(await go(script(BLANK), null))).toEqual([]);
+    const bad = await go(script(BLANK), { size: 1 }, "pushpull");
+    expect(bad.error).toBe("no");
+    expect(names(bad).at(-1)).toBe("delete");
+    expect(names(bad)).not.toContain("make_component");
+    expect(names(await go(script("print(1)"), {})).at(-1)).toBe("delete");
+  });
+
+  it("makes no object of a script that changes the model, and asks nothing when there are no values", async () => {
+    const r = await go(script('await run({ cmd: "rect" });', { object: false }), null);
+    expect([names(r), r.asked]).toEqual([["rect"], null]);
+  });
+
+  it("can't be broken by a name, and keeps the rest of the code as it was", async () => {
+    const name = 'A "b" \'c\' ${d} #{e} \\';
+    expect((await go(script(BLANK), { size: 1 }, "", name)).error).toBe("");
+    const main = pluginFiles(script(BLANK), about, "0.3.21")["main.js"];
+    expect(main).toContain(BLANK.replace("size = 1;", "size = __values.size;").trimEnd());
+    expect(pluginFiles(script("", { lang: "ruby" }), { ...about, name }, "0.3.21")["script.rb"]).toContain("add_item('A \"b\" \\'c\\' ${d} #{e} \\\\')");
+  });
+
+  it("makes a Ruby script an extension that asks with an input box", () => {
+    const louvre = samples().find((x) => x.lang === "ruby")!;
+    const files = { "script.rb": pluginFiles(louvre, about, "0.3.21")["script.rb"] };
+    expect(runRuby({ files, item: "Box maker" }).need).toMatchObject({ title: "Box maker", prompts: ["Slats", "Width", "Gap"], defaults: ["9", "900", "90"] });
+    const faces = (answers: (string[] | null)[]) => runRuby({ files, item: "Box maker", answers });
+    const done = faces([["4", "900", "90"]]);
+    expect(done.error).toBeUndefined();
+    expect(done.journal.filter((c) => c.op === "face" || c.cmd === "polygon" || c.op === "add_face").length).toBe(4);
+    expect(faces([null]).journal).toEqual([]);
+  });
+
+  it("counts versions up", () => {
+    expect(["1.0.0", "1.2.9", "2", ""].map(nextVersion)).toEqual(["1.0.1", "1.2.10", "1.0.0", "1.0.0"]);
+  });
 });

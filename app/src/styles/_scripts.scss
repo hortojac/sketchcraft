@@ -9,7 +9,7 @@
   left: 0;
   right: 0;
   bottom: calc(-1 * var(--scripts-h));
-  z-index: $pad-layer;
+  z-index: $scripts-layer;
   display: flex;
   height: var(--scripts-h);
   box-sizing: border-box;
@@ -30,7 +30,7 @@
   position: absolute;
   left: 0;
   right: 0;
-  top: -($pad-divider / 2);
+  top: calc(#{$pad-divider} / -2);
   height: $pad-divider;
   cursor: row-resize;
   touch-action: none;
@@ -311,4 +311,37 @@
 
 .sv-check input {
   justify-self: end;
+}
+
+.script-plugin {
+  .sheet-head {
+    display: block;
+
+    b {
+      display: block;
+      margin-bottom: 4px;
+    }
+  }
+
+  .field input {
+    flex: none;
+    width: 270px;
+    max-width: 65%;
+    box-sizing: border-box;
+  }
+
+  .sheet-actions {
+    @include row(8px);
+    justify-content: flex-end;
+    margin-top: 14px;
+  }
+
+  p {
+    margin: 8px 0 0;
+    line-height: 1.4;
+  }
+
+  .sp-bad {
+    color: var(--danger);
+  }
 }

@@ -22,7 +22,9 @@ export function readList(raw: string | null): Script[] | null {
   for (const x of parsed as Partial<Script>[]) {
     if (!x || typeof x.id !== "string" || !x.id || seen.has(x.id) || typeof x.code !== "string" || (x.lang !== "javascript" && x.lang !== "ruby")) continue;
     seen.add(x.id);
-    out.push({ id: x.id, name: typeof x.name === "string" ? x.name.slice(0, 80) : "", lang: x.lang, code: x.code.slice(0, MAX_CODE), object: x.object !== false });
+    const p = x.plugin;
+    const plugin = p && [p.description, p.author, p.version].every((v) => typeof v === "string") ? { plugin: { description: p.description.slice(0, 300), author: p.author.slice(0, 80), version: p.version.slice(0, 20) } } : {};
+    out.push({ id: x.id, name: typeof x.name === "string" ? x.name.slice(0, 80) : "", lang: x.lang, code: x.code.slice(0, MAX_CODE), object: x.object !== false, ...plugin });
     if (out.length >= MAX_SCRIPTS) break;
   }
   return out;
