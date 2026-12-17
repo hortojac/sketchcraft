@@ -96,6 +96,8 @@ struct Reader<'a> {
     wide: bool,
     /// what is left of `MAX_HELD`
     room: usize,
+    /// every array, not only `USED_ARRAYS`
+    all: bool,
 }
 
 impl<'a> Reader<'a> {
@@ -197,7 +199,7 @@ impl<'a> Reader<'a> {
         }
         let name = String::from_utf8_lossy(self.take(nlen)?).to_string();
         self.hold(std::mem::size_of::<Node>() + nlen)?;
-        let arrays = USED_ARRAYS.contains(&name.as_str());
+        let arrays = self.all || USED_ARRAYS.contains(&name.as_str());
         let mut n = Node { name, ..Default::default() };
         for _ in 0..nprops {
             n.props.push(self.prop(arrays)?);
@@ -217,7 +219,18 @@ impl<'a> Reader<'a> {
     }
 }
 
-pub(crate) fn parse(d: &[u8]) -> Result<Node> {
+/// What an import needs of a file (see `USED_ARRAYS`).
+fn parse(d: &[u8]) -> Result<Node> {
+    parse_with(d, false)
+}
+
+/// The whole file, for tests of what the export writes.
+#[cfg(test)]
+pub(crate) fn parse_all(d: &[u8]) -> Result<Node> {
+    parse_with(d, true)
+}
+
+fn parse_with(d: &[u8], all: bool) -> Result<Node> {
     if d.len() < 27 || &d[..20] != b"Kaydara FBX Binary  " {
         if d.starts_with(b"; FBX") {
             bail!("this is a text (ASCII) FBX; export it as binary FBX");
@@ -225,7 +238,7 @@ pub(crate) fn parse(d: &[u8]) -> Result<Node> {
         bail!("not a binary FBX file");
     }
     let version = u32::from_le_bytes(d[23..27].try_into()?);
-    let mut r = Reader { d, p: 27, wide: version >= 7500, room: MAX_HELD };
+    let mut r = Reader { d, p: 27, wide: version >= 7500, room: MAX_HELD, all };
     let mut root = Node { name: "root".into(), ..Default::default() };
     while r.p + 13 < d.len() {
         crate::deadline::poll();
