@@ -3652,6 +3652,7 @@ export default {
   "cm.about": "説明（任意）",
   "cm.by": "クレジットに載せる名前",
   "cm.numbers": "{size}、{faces} 面。",
+  "cm.names": "中に含まれる次の名前は誰でも見られます：{list}",
   "cm.stays": "送信しないもの: {list}。",
   "cm.left.hidden": "非表示の部分",
   "cm.left.pictures": "マテリアルの画像",

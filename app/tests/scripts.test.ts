@@ -2,7 +2,7 @@
 // (the last against the browser engine, when its file is there).
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { tokens } from "../src/scripts/highlight";
 import { readParams, stepOf, writeParam } from "../src/scripts/params";
 import { asPlugin, ATTR, carried, objectBuild, objectOf, readError, takesBack, type Script } from "../src/scripts/run";
@@ -196,7 +196,7 @@ it("finds the object to replace: the picked one, then the last built, then any i
 });
 it("takes only a whole script from an object", () => {
   const i = (attrs?: object) => ({ id: 1, attrs }) as never;
-  for (const bad of [undefined, {}, { [ATTR.id]: "a", [ATTR.lang]: "javascript" }, { [ATTR.id]: "a", [ATTR.lang]: "sh", [ATTR.code]: "x" }]) expect(carried(i(bad))).toBeNull();
+  for (const bad of [undefined, {}, { [ATTR.id]: "a", [ATTR.lang]: "javascript" }, { [ATTR.id]: "a", [ATTR.lang]: "sh", [ATTR.code]: "x" }, { [ATTR.id]: "a", [ATTR.lang]: "javascript", [ATTR.code]: " ".repeat(5e6) }]) expect(carried(i(bad))).toBeNull();
 });
 
 // (the Ruby one compiles the whole SketchUp layer)
@@ -279,5 +279,34 @@ describe("a script saved as a plugin", { timeout: 120_000 }, () => {
 
   it("counts versions up", () => {
     expect(["1.0.0", "1.2.9", "2", ""].map(nextVersion)).toEqual(["1.0.1", "1.2.10", "1.0.0", "1.0.0"]);
+  });
+});
+
+describe("a script from someone's file (security round 0.3.22)", () => {
+  it("gets an id of its own, so it never counts as one the person ran", async () => {
+    vi.doMock("../src/engine", () => ({ onModelReplaced: () => {} }));
+    const { addScript, markRan, removeScript, scriptsState, setBuilt } = await import("../src/scripts/store");
+    for (const id of ["constructor", "__proto__", "toString", "sample-stair"]) {
+      const mine = addScript({ name: "mine" })!;
+      markRan(mine.id);
+      setBuilt(mine.id, 7);
+      removeScript(mine.id);
+      expect(scriptsState().ran.has(mine.id) || scriptsState().built.has(mine.id)).toBe(false);
+      for (const given of [id, mine.id]) {
+        const made = addScript({ id: given, name: "theirs", code: "const width = 1;" })!;
+        expect(made.id).not.toBe(given);
+        expect(made.from).toBe(given);
+        expect(scriptsState().ran.has(made.id)).toBe(false);
+      }
+    }
+  });
+
+  it("is read in a moment, however long a line in it is", () => {
+    for (const code of [`a = 1${" ".repeat(400_000)}x`, `a = ${"1".repeat(400_000)}x`, `a = 1; // [${"1".repeat(400_000)}`]) {
+      const start = performance.now();
+      expect(readParams(code)).toEqual([]);
+      expect(writeParam(code, "a", 2)).toBe(code);
+      expect(performance.now() - start).toBeLessThan(200);
+    }
   });
 });

@@ -34,13 +34,13 @@ interface State {
   /** the last change couldn't be kept (no room, or a private window) */
   unsaved: boolean;
   /** the component each script last built in this model (not saved: ids are the model's) */
-  built: Record<string, number>;
+  built: ReadonlyMap<string, number>;
   /** the scripts the person has run themselves since the app started: only these run again when a value changes */
-  ran: Record<string, true>;
+  ran: ReadonlySet<string>;
 }
 const first = readList(read(LIST_KEY)) ?? samples();
 const storedHeight = Number(read(HEIGHT_KEY));
-let state: State = { open: read(OPEN_KEY) === "1", height: storedHeight >= DOCK_MIN_HEIGHT ? storedHeight : DOCK_DEFAULT_HEIGHT, list: first, current: first[0]?.id ?? null, unsaved: false, built: {}, ran: {} };
+let state: State = { open: read(OPEN_KEY) === "1", height: storedHeight >= DOCK_MIN_HEIGHT ? storedHeight : DOCK_DEFAULT_HEIGHT, list: first, current: first[0]?.id ?? null, unsaved: false, built: new Map(), ran: new Set() };
 const watchers = new Set<() => void>();
 const set = (next: Partial<State>) => {
   state = { ...state, ...next };
@@ -57,23 +57,27 @@ export const currentScript = (s: State = state): Script | undefined => s.list.fi
 export const editScript = (id: string, change: Partial<Omit<Script, "id">>) => setList(state.list.map((s) => (s.id === id ? { ...s, ...change } : s)));
 /** who made the last script saved as a plugin (the same person, most likely) */
 export const lastAuthor = (): string => [...state.list].reverse().find((s) => s.plugin?.author)?.plugin?.author ?? "";
-export const setBuilt = (id: string, component: number | undefined) => component !== undefined && set({ built: { ...state.built, [id]: component } });
+export const setBuilt = (id: string, component: number | undefined) => component !== undefined && set({ built: new Map(state.built).set(id, component) });
 
-export const markRan = (id: string) => set({ ran: { ...state.ran, [id]: true } });
+export const markRan = (id: string) => set({ ran: new Set(state.ran).add(id) });
 
 const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-/** Add a script and show it. With an id that is free it keeps it (one that came with an object). */
+/** Add a script and show it. It always gets an id of its own: the one an object came with is someone else's to choose, and
+ *  could be that of a script the person has run. */
 export function addScript(s: Partial<Script> & { name: string }): Script | null {
   if (state.list.length >= MAX_SCRIPTS) return null;
-  const free = s.id && !state.list.some((x) => x.id === s.id);
-  const made: Script = { lang: "javascript", code: BLANK, object: true, ...s, id: free ? s.id! : newId() };
+  const made: Script = { lang: "javascript", code: BLANK, object: true, ...s, ...(s.id ? { from: s.id } : {}), id: newId() };
   setList([...state.list, made], { current: made.id });
   return made;
 }
 export function removeScript(id: string) {
   const at = state.list.findIndex((s) => s.id === id);
   const list = state.list.filter((s) => s.id !== id);
+  const [built, ran] = [new Map(state.built), new Set(state.ran)];
+  built.delete(id);
+  ran.delete(id);
+  set({ built, ran });
   setList(list, state.current === id ? { current: (list[at] ?? list[at - 1])?.id ?? null } : {});
 }
 // the ids of what scripts built belong to the model they built it in
-onModelReplaced(() => set({ built: {} }));
+onModelReplaced(() => set({ built: new Map() }));

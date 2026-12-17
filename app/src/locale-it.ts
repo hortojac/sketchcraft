@@ -3652,6 +3652,7 @@ export default {
   "cm.about": "Descrizione (facoltativa)",
   "cm.by": "Il tuo nome, come sarà citato",
   "cm.numbers": "{size}, {faces} facce.",
+  "cm.names": "Tutti vedranno questi nomi al suo interno: {list}",
   "cm.stays": "Non inviati: {list}.",
   "cm.left.hidden": "parti nascoste",
   "cm.left.pictures": "immagini sui materiali",

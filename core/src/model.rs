@@ -767,8 +767,8 @@ struct FaceCells {
     to: Option<Id>,
     cell: f64,
     cells: HashMap<[i64; 3], Vec<Id>>,
-    /// faces too big to list in every cell they touch: always candidates
-    big: Vec<Id>,
+    /// faces too big to list in every cell they touch, with their boxes: always candidates
+    big: Vec<(Id, DVec3, DVec3)>,
 }
 
 impl Default for FaceCells {
@@ -809,7 +809,7 @@ impl FaceCells {
                 let (a, b) = self.range(lo, hi);
                 let count = (0..3).map(|i| (b[i] - a[i]).saturating_add(1)).fold(1i64, |x, y| x.saturating_mul(y));
                 if count > Self::MAX_CELLS {
-                    self.big.push(id);
+                    self.big.push((id, lo, hi));
                     continue;
                 }
                 for x in a[0]..=b[0] {
@@ -898,11 +898,19 @@ impl Lookup {
 
     /// The faces whose boxes touch the box `lo`..`hi`, in id order (None when this Lookup doesn't index faces).
     pub(crate) fn faces_near(&mut self, m: &Model, lo: DVec3, hi: DVec3) -> Option<Vec<Id>> {
+        self.faces_around(m, lo, hi, f64::INFINITY)
+    }
+
+    /// `faces_near`, where a face that is further off than `within` may be left out. In a drawing of paper size every
+    /// face is "big" next to the cells, and each new one would be compared with them all.
+    fn faces_around(&mut self, m: &Model, lo: DVec3, hi: DVec3, within: f64) -> Option<Vec<Id>> {
         let cells = self.faces.as_mut()?;
         cells.take_in(m);
         let (a, b) = cells.range(lo, hi);
         let count = (0..3).map(|i| (b[i] - a[i]).saturating_add(1)).fold(1i64, |x, y| x.saturating_mul(y));
-        let mut out: Vec<Id> = cells.big.clone();
+        let pad = DVec3::splat(within);
+        let (from, to) = (lo - pad, hi + pad);
+        let mut out: Vec<Id> = cells.big.iter().filter(|(_, l, h)| l.cmple(to).all() && h.cmpge(from).all()).map(|(id, ..)| *id).collect();
         if count > FaceCells::MAX_CELLS {
             // a big new face: too many cells to visit one by one, so go through the cells that hold anything and keep
             // those inside its box (the same faces as below; a whole-model list made every big face check them all,
@@ -1291,7 +1299,7 @@ impl Model {
         // the faces worth comparing with: those near this one when the caller keeps a face index, else all
         let (lo, hi) = pts.iter().fold((pts[0], pts[0]), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
         let exact = look.as_deref().is_some_and(|l| l.exact);
-        let near: Option<Vec<Id>> = look.as_deref_mut().and_then(|l| l.faces_near(self, lo, hi));
+        let near: Option<Vec<Id>> = look.as_deref_mut().and_then(|l| l.faces_around(self, lo, hi, 1e-3));
         let candidates = || -> Box<dyn Iterator<Item = (&Id, &Face)> + '_> {
             match &near {
                 Some(ids) => Box::new(ids.iter().filter_map(|id| self.faces.get_key_value(id))),

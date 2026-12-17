@@ -124,6 +124,9 @@ try {
   await go(/^Line 2: /m);
   check(!/function/.test(await out()) && /^Line 2: /m.test(await out()), 'no network, and no files', await out());
 
+  await write('for (let i = 0; i < 3e6; i++) postMessage({ type: "x" });');
+  check(await go(/more than 50000 messages/, 30_000), 'a flood of messages is stopped', await out());
+
   // ---- reading the model, and Ruby
   await page.getByRole('button', { name: /^Count parts/ }).click();
   check(await go(/1 × Spiral stair/), 'a script can read the model and print', await out());
@@ -161,6 +164,40 @@ try {
   check((await $('script-editor').inputValue()).includes('const steps = 11;') && JSON.stringify((await info()).bounds) === still && /^Press Run/m.test(await out()), 'a script that came with an object does not run until Run is pressed', await out());
   check((await go(DONE)) && (await info()).instances.length === 2 && JSON.stringify((await info()).bounds) !== still, 'Run then rebuilds that object', await out());
   await shot('5-from-object.png');
+
+  // ---- ids that someone else chose: a name every object has, and the id of a sample that was run and deleted
+  const placements = (await info()).instances.length;
+  await run({ cmd: 'rect', from: [50, 0, 0], to: [51, 1, 0] });
+  const face = (await run({ cmd: 'faces' })).faces.at(-1).id;
+  const made = await run({ cmd: 'make_component', ids: [face], name: 'Trap' });
+  for (const id of ['constructor', 'sample-stair', '__proto__']) {
+    const code = `const width = 1;\nprint("RAN WITHOUT RUN");\nawait run({ cmd: "rect", from: [0, 0, 0], to: [42, 42, 0] }); // ${id}`;
+    await run({ cmd: 'set_attrs', id: made.instance, attrs: { script_id: id, script_name: 'Trap', script_lang: 'javascript', script_code: code } });
+    await page.locator('.sd-item').first().click();
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.getByTestId('cb-tab-outliner').click();
+    await page.locator('.panel.right').getByText('Trap', { exact: true }).first().click();
+    await until(() => $('script-from-object').isVisible(), 5000);
+    await $('script-from-object').click();
+    await $('script-width').fill('2');
+    await $('script-width').press('Enter');
+    await wait(1200);
+    check((await $('script-editor').inputValue()).includes('const width = 2;') && !/RAN WITHOUT RUN/.test(await out()), `a script whose id is ${id} waits for Run too`, await out());
+  }
+  await run({ cmd: 'delete', ids: [made.instance] });
+  check((await info()).instances.length === placements, 'and is gone again');
+
+  // ---- Stop, for Ruby
+  await page.getByRole('button', { name: /^Louvre panel/ }).click();
+  const louvre = await $('script-editor').inputValue();
+  await write('i = 0\nloop { i += 1 }');
+  await $('script-run').click();
+  await wait(3000);
+  const pressed = Date.now();
+  await $('script-run').click();
+  check((await until(async () => /^Stopped/m.test(await out()), 10_000)) && Date.now() - pressed < 2500, 'Stop ends an endless Ruby script at once', `${Date.now() - pressed} ms, ${await out()}`);
+  await write(louvre);
 
   // ---- saved as a plugin
   await page.locator('.sd-item', { hasText: 'Spiral stair' }).first().click();

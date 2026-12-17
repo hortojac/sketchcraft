@@ -3652,6 +3652,7 @@ export default {
   "cm.about": "Opis (opcjonalnie)",
   "cm.by": "Twoje imię lub nazwa, jak mają być podane",
   "cm.numbers": "{size}, ściany: {faces}.",
+  "cm.names": "Wszyscy zobaczą te nazwy w modelu: {list}",
   "cm.stays": "Nie zostaną wysłane: {list}.",
   "cm.left.hidden": "ukryte części",
   "cm.left.pictures": "obrazy na materiałach",

@@ -22,6 +22,11 @@ struct Fake {
     pulls: Vec<Value>,
     key_gone: bool,
     refuse_pull: bool,
+    /// what their copy says its branch is (main)
+    branch: Option<&'static str>,
+    /// signing out while GitHub is asked who it is
+    meanwhile: Option<Arc<Hub>>,
+    messages: Vec<String>,
 }
 
 fn answer(f: &mut Fake, line: &str, auth: &str, body: &str) -> (u16, Value) {
@@ -47,9 +52,14 @@ fn answer(f: &mut Fake, line: &str, auth: &str, body: &str) -> (u16, Value) {
     let up = "/repos/jasonsutter87/sketchcraft";
     let (method, path) = line.split_once(' ').unwrap();
     match (method, path) {
-        ("GET", "/user") => (200, json!({"login": "Pat-B"})),
+        ("GET", "/user") => {
+            if let Some(h) = f.meanwhile.take() {
+                h.sign_out();
+            }
+            (200, json!({"login": "Pat-B"}))
+        }
         ("GET", p) if p.starts_with(&format!("{up}/pulls?")) => (200, json!(f.pulls)),
-        ("POST", p) if p == format!("{up}/forks") => (202, json!({"name": "sketchcraft-1", "owner": {"login": "pat-b"}, "default_branch": "main"})),
+        ("POST", p) if p == format!("{up}/forks") => (202, json!({"name": "sketchcraft-1", "owner": {"login": "pat-b"}, "default_branch": f.branch.unwrap_or("main")})),
         ("GET", "/repos/Pat-B/sketchcraft-1/git/ref/heads/main") if f.forking > 0 => {
             f.forking -= 1;
             (409, json!({"message": "Git Repository is empty."}))
@@ -62,6 +72,7 @@ fn answer(f: &mut Fake, line: &str, auth: &str, body: &str) -> (u16, Value) {
             (201, json!({"sha": "ttt2"}))
         }
         ("POST", "/repos/Pat-B/sketchcraft-1/git/commits") => {
+            f.messages.push(b["message"].as_str().unwrap().into());
             assert!(b["parents"] == json!(["aaa"]) && b["tree"] == "ttt2");
             (201, json!({"sha": "ccc"}))
         }
@@ -174,7 +185,7 @@ fn a_model_becomes_a_pull_request_from_their_copy() {
             assert_eq!(sent[format!("warehouse/community/{folder}/{n}").as_str()], &sub["files"][n]);
         }
         let asked = &f.pulls[0]["asked"];
-        assert!(asked["base"] == "develop" && asked["title"] == "Community model: Garden \"bench\"");
+        assert!(asked["base"] == "develop" && asked["title"] == format!("Community model: {folder}"));
         let body = asked["body"].as_str().unwrap();
         assert!(body.contains("by Pat") && body.contains(sketchcraft::community::CONSENT), "{body}");
     }
@@ -221,4 +232,39 @@ fn github_knows_the_app() {
     assert!(c.code.len() == 9 && c.every >= 5, "{c:?}");
     std::thread::sleep(Duration::from_secs(c.every + 1));
     assert_eq!(hub.check(), Ok(SignIn::Waiting(0)));
+}
+
+#[test]
+fn a_branch_name_cannot_lead_to_another_address() {
+    for bad in ["../../../../../../../user/emails", "a/../b", "/x", "a//b"] {
+        let (hub, fake) = signed_in(Fake { branch: Some(bad), ..Default::default() });
+        assert!(hub.send(&submission()).is_err(), "{bad}");
+        assert!(fake.lock().unwrap().asked.iter().all(|l| !l.contains("emails") && !l.contains("/git/ref")), "{bad}");
+    }
+}
+
+#[test]
+fn signing_out_while_it_signs_in_leaves_nobody_signed_in() {
+    let (hub, fake) = github(Fake::default());
+    let hub = Arc::new(hub);
+    hub.begin().unwrap();
+    fake.lock().unwrap().meanwhile = Some(hub.clone());
+    assert_eq!(hub.check(), Err(SIGNED_OUT.into()));
+    assert_eq!(hub.login(), None);
+}
+
+#[test]
+fn the_persons_words_do_nothing_on_github() {
+    let mut e = sketchcraft::Engine::new();
+    e.exec_json(&json!({"cmd": "rect", "from": [0, 0, 0], "to": [1, 1, 0]}).to_string());
+    e.exec_json(&json!({"cmd": "rect", "from": [0, 0, 1], "to": [1, 1, 1]}).to_string());
+    let sub = e.exec_json(&json!({"cmd": "community_pack", "ids": [], "title": "Chair, fixes #12", "description": "by @someone ``` <img src=x> closes #3", "by": "Pat", "consent": sketchcraft::community::CONSENT}).to_string());
+    assert_eq!(sub["ok"], true, "{sub}");
+    let (hub, fake) = signed_in(Fake::default());
+    hub.send(&sub).unwrap();
+    let f = fake.lock().unwrap();
+    assert!(!f.messages[0].contains('#') && !f.pulls[0]["asked"]["title"].as_str().unwrap().contains('#'), "{:?}", f.messages);
+    let body = f.pulls[0]["asked"]["body"].as_str().unwrap();
+    let block = body.split("```").nth(1).unwrap();
+    assert!(body.matches("```").count() == 2 && block.contains("fixes #12") && block.contains("@someone") && block.contains("closes #3"), "{body}");
 }

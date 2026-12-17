@@ -1,5 +1,6 @@
 // The bug report the debugger copies: plain Markdown, in English (it is for an issue on GitHub). What the window shows, and
-// nothing more: no model, no file names, no paths.
+// nothing more: no model, and file names and paths taken out where they can be told (`clean` in log.ts). A name the person gave
+// a part can be in a message, so the window asks them to read it before they post it.
 import { commandLine, commands, problems, waiting, type DebugEvent } from "./log";
 
 export interface About {

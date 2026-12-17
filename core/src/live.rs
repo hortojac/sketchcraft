@@ -811,9 +811,11 @@ impl Live {
         let weigh = (!in_call && !self.engine.in_batch()) || name == "begin_batch";
         let (before, size_before, depth_before) = (self.engine.revision(), if weigh { size(&self.engine) } else { 0 }, self.engine.undo_depth());
         let destructive = DESTRUCTIVE.contains(&name);
+        // a LayOut document opened as the model takes the place of what was open, as `open` does
+        let replaces = matches!(name, "new" | "open") || (name == "import_layout" && cmd["replace"] == true);
         let mut r = self.engine.exec_value_as_from(caller, cmd.clone(), from);
         // the person starting over (or opening something else) after the model file couldn't be read: saving resumes
-        if (self.held || self.blocked) && r["ok"] == true && matches!(caller, Caller::Ui) && matches!(name, "new" | "open") {
+        if (self.held || self.blocked) && r["ok"] == true && matches!(caller, Caller::Ui) && replaces {
             self.held = false;
             self.blocked = false;
         }
@@ -868,14 +870,14 @@ impl Live {
             }
             let force = if let Some(b) = batch {
                 Some(b)
-            } else if matches!(name, "new" | "open") || shrank || destructive {
+            } else if replaces || shrank || destructive {
                 let kind = match name {
                     "new" => "new",
-                    "open" => "open",
+                    "open" | "import_layout" if replaces => "open",
                     "delete" | "purge" | "explode" | "ungroup" | "clear_guides" | "delete_view" | "delete_material" | "purge_materials" => "del",
                     _ => "shr",
                 };
-                Some(Force { origin, kind: if shrank && !destructive { "shr" } else { kind }, big: false })
+                Some(Force { origin, kind: if shrank && !destructive && !replaces { "shr" } else { kind }, big: false })
             } else {
                 None
             };
@@ -896,7 +898,7 @@ impl Live {
                     // what this command did is being thrown away: it is not a step to undo
                     self.engine.drop_steps_after(depth_before);
                     if self.load(false) {
-                        if !had_batch && attempt < 3 && !matches!(name, "undo" | "redo" | "new" | "open") {
+                        if !had_batch && attempt < 3 && !matches!(name, "undo" | "redo") && !replaces {
                             return self.exec_attempt(caller, cmd, from, attempt + 1);
                         }
                         return json!({"ok": false, "error": match kept {

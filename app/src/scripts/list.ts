@@ -24,7 +24,7 @@ export function readList(raw: string | null): Script[] | null {
     seen.add(x.id);
     const p = x.plugin;
     const plugin = p && [p.description, p.author, p.version].every((v) => typeof v === "string") ? { plugin: { description: p.description.slice(0, 300), author: p.author.slice(0, 80), version: p.version.slice(0, 20) } } : {};
-    out.push({ id: x.id, name: typeof x.name === "string" ? x.name.slice(0, 80) : "", lang: x.lang, code: x.code.slice(0, MAX_CODE), object: x.object !== false, ...plugin });
+    out.push({ id: x.id, name: typeof x.name === "string" ? x.name.slice(0, 80) : "", lang: x.lang, code: x.code.slice(0, MAX_CODE), object: x.object !== false, ...(typeof x.from === "string" ? { from: x.from.slice(0, 60) } : {}), ...plugin });
     if (out.length >= MAX_SCRIPTS) break;
   }
   return out;

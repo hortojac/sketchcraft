@@ -12,6 +12,8 @@ export interface Script {
   code: string;
   /** keep what it builds in one object that running again replaces */
   object: boolean;
+  /** the id it had in the object it was opened from */
+  from?: string;
   /** what it was last saved as a plugin with */
   plugin?: { description: string; author: string; version: string };
 }
@@ -63,14 +65,14 @@ export function readError(text: string, workerLine: number | undefined, code: st
 
 /** The placement a run replaces: the picked one, else one of the component the script last built or opened, else any it made. */
 export function objectOf(script: Script, instances: Placed[], picked: number[], component: number | undefined): Placed | undefined {
-  const mine = instances.filter((i) => i.attrs?.[ATTR.id] && (i.component === component || i.attrs[ATTR.id] === script.id));
+  const mine = instances.filter((i) => i.attrs?.[ATTR.id] && (i.component === component || i.attrs[ATTR.id] === script.id || i.attrs[ATTR.id] === script.from));
   return mine.find((i) => picked.includes(i.id)) ?? mine.find((i) => i.component === component) ?? mine[0];
 }
 
 /** The script an object carries, if it is whole (a file from someone else may hold anything). */
 export function carried(i: Placed | undefined): Script | null {
   const a = i?.attrs;
-  if (!a?.[ATTR.id] || typeof a[ATTR.code] !== "string") return null;
+  if (!a?.[ATTR.id] || typeof a[ATTR.code] !== "string" || a[ATTR.code].length > MAX_KEPT_CODE) return null;
   const lang = a[ATTR.lang];
   if (lang !== "javascript" && lang !== "ruby") return null;
   return { id: a[ATTR.id].slice(0, 60), name: (a[ATTR.name] ?? "").slice(0, 80), lang, code: a[ATTR.code], object: true };

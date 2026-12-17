@@ -150,3 +150,61 @@ fn the_picture_has_the_whole_model_in_it_whatever_its_size() {
         assert!(edge == 0 && all > 60, "{x} x {y} x {z}: {edge} at the edge, {all} in all");
     }
 }
+
+#[test]
+fn hidden_lines_stay_behind_unless_they_are_a_side_of_what_is_sent() {
+    let mut e = Engine::new();
+    let g = boxed(&mut e, "Seat", [0., 0., 0.]);
+    // a hidden line of its own, in the group and in a component: what it draws could be anything
+    for _ in 0..2 {
+        let (a, b) = (e.model.next_id, e.model.next_id + 1);
+        let group = serde_json::from_value(g.clone()).unwrap();
+        for (id, x) in [(a, 0.123), (b, 0.456)] {
+            e.model.vertices.insert(id, sketchcraft::model::Vertex { p: glam::DVec3::new(x, 0.2, 0.1), group });
+        }
+        e.model.edges.insert(b + 1, sketchcraft::model::Edge { a, b, group, hidden: true, ..Default::default() });
+        e.model.next_id = b + 2;
+    }
+    let side = *e.model.edges.iter().find(|(_, x)| !x.hidden).unwrap().0;
+    e.model.edges.get_mut(&side).unwrap().hidden = true;
+    for step in ["a group", "a component"] {
+        let r = pack(&mut e, json!([]));
+        // (making a component joins the two lines, which are the same)
+        assert!(r["left_out"]["hidden"].as_u64() >= Some(1), "{step}: {r}");
+        let (folder, sub, model) = files(&r);
+        assert!(!model.contains("0.123") && !model.contains("0.456"), "{step}");
+        assert!(step == "a component" || model.contains("\"hidden\":true"), "{step}: the side keeps its flag");
+        assert!(problems(&folder, &sub, &model).is_empty(), "{step}");
+        if step == "a group" {
+            ok(&mut e, json!({"cmd": "make_component", "ids": [g], "name": "Bench"}));
+            assert_eq!(e.model.definitions.len(), 1);
+        }
+    }
+}
+
+#[test]
+fn the_person_sees_every_name_that_goes_along() {
+    let mut e = Engine::new();
+    let g = boxed(&mut e, "Smith kitchen", [0., 0., 0.]);
+    ok(&mut e, json!({"cmd": "material", "name": "Client oak", "color": [0.5, 0.4, 0.3]}));
+    ok(&mut e, json!({"cmd": "paint", "ids": [g], "material": "Client oak"}));
+    let names = ok(&mut e, json!({"cmd": "community_preview", "ids": []}))["names"].clone();
+    assert_eq!(names, json!(["Client oak", "Smith kitchen"]));
+    let (folder, sub, model) = files(&pack(&mut e, json!([])));
+    let said = check(&folder, sub.as_bytes(), model.as_bytes());
+    assert!(said.problems.is_empty() && names.as_array().unwrap().iter().all(|n| said.names.contains(n.as_str().unwrap())), "{:?}", said.names);
+}
+
+#[test]
+fn a_key_said_twice_is_refused() {
+    let mut e = Engine::new();
+    boxed(&mut e, "Seat", [0., 0., 0.]);
+    let (folder, sub, model) = files(&pack(&mut e, json!([])));
+    let twice = |text: &str, key: &str| {
+        let at = text.find(&format!("\"{key}\"")).unwrap_or_else(|| panic!("no {key}"));
+        format!("{}\"{key}\": null, {}", &text[..at], &text[at..])
+    };
+    for (s, m) in [(twice(&sub, "title"), model.clone()), (sub.clone(), twice(&model, "name")), (sub.clone(), twice(&model, "groups"))] {
+        assert!(problems(&folder, &s, &m)[0].contains("twice"), "{:?}", problems(&folder, &s, &m));
+    }
+}

@@ -3652,6 +3652,7 @@ export default {
   "cm.about": "Beschrijving (optioneel)",
   "cm.by": "Uw naam, zoals die vermeld wordt",
   "cm.numbers": "{size}, {faces} vlakken.",
+  "cm.names": "Iedereen kan deze namen erin zien: {list}",
   "cm.stays": "Niet verzonden: {list}.",
   "cm.left.hidden": "verborgen delen",
   "cm.left.pictures": "afbeeldingen op materialen",

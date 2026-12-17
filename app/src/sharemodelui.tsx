@@ -161,6 +161,11 @@ export function ShareModelDialog({ units, picked, onClose, onToast }: { units: s
               {look.left.length > 0 && <> {t("cm.stays").replace("{list}", () => look.left.map(([k, n]) => `${t(`cm.left.${k}`)} (${n})`).join(", "))}</>}
             </p>
           )}
+          {look && look.names.length > 0 && (
+            <p className="muted small share-names" data-testid="share-names">
+              {t("cm.names").replace("{list}", () => look.names.join(", "))}
+            </p>
+          )}
           {look && (
             <label className="share-agree">
               <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} data-testid="share-agree" />

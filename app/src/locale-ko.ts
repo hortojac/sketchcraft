@@ -3652,6 +3652,7 @@ export default {
   "cm.about": "설명(선택 사항)",
   "cm.by": "표시될 이름",
   "cm.numbers": "{size}, 면 {faces}개.",
+  "cm.names": "모델에 들어 있는 다음 이름은 누구나 볼 수 있습니다: {list}",
   "cm.stays": "보내지 않음: {list}.",
   "cm.left.hidden": "숨긴 부분",
   "cm.left.pictures": "재질의 이미지",

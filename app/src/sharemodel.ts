@@ -28,6 +28,8 @@ export interface Preview {
   size: number[];
   consent: string;
   sha256: string;
+  /** every name in it: they are published with it */
+  names: string[];
   left: [(typeof LEFT_KINDS)[number], number][];
 }
 
@@ -36,7 +38,7 @@ export async function previewShare(ids: number[]): Promise<Preview | { error: st
   const r = await exec({ cmd: "community_preview", ids });
   if (!r.ok) return { error: String(r.error ?? "") };
   const left = (r.left_out ?? {}) as Record<string, number>;
-  return { picture: String(r.picture), faces: Number(r.faces), size: r.size as number[], consent: String(r.consent), sha256: String(r.sha256), left: LEFT_KINDS.filter((k) => left[k] > 0).map((k) => [k, left[k]]) };
+  return { picture: String(r.picture), faces: Number(r.faces), size: r.size as number[], consent: String(r.consent), sha256: String(r.sha256), names: (r.names ?? []) as string[], left: LEFT_KINDS.filter((k) => left[k] > 0).map((k) => [k, left[k]]) };
 }
 
 interface Started {

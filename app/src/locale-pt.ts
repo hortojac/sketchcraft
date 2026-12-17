@@ -3652,6 +3652,7 @@ export default {
   "cm.about": "Descrição (opcional)",
   "cm.by": "O seu nome, como será creditado",
   "cm.numbers": "{size}, {faces} faces.",
+  "cm.names": "Todos verão estes nomes que ele contém: {list}",
   "cm.stays": "Não enviado: {list}.",
   "cm.left.hidden": "partes ocultas",
   "cm.left.pictures": "imagens nos materiais",

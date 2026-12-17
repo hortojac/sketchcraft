@@ -3652,6 +3652,7 @@ export default {
   "cm.about": "说明（可选）",
   "cm.by": "署名时使用的名字",
   "cm.numbers": "{size}，{faces} 个面。",
+  "cm.names": "所有人都会看到其中的这些名称：{list}",
   "cm.stays": "不会发送：{list}。",
   "cm.left.hidden": "隐藏的部分",
   "cm.left.pictures": "材质上的图片",

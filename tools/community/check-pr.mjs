@@ -8,6 +8,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+/** A stranger's words, as JSON. GitHub's runner also takes "##[command]" anywhere in a line for a command, so no # is printed. */
+export const quoted = (x) => JSON.stringify(x).replaceAll('#', '\\u0023');
+
 const ROOT = 'warehouse/community/';
 /** The model folders among changed paths, and what else is wrong with the list. */
 export function foldersIn(lines) {
@@ -17,8 +20,8 @@ export function foldersIn(lines) {
     const [kind, ...files] = line.split('\t');
     const file = files.at(-1) ?? '';
     const m = /^warehouse\/community\/([a-z0-9][a-z0-9-]{0,59})\/(model\.sketchcraft|submission\.json)$/.exec(file);
-    if (!m) problems.push(`${JSON.stringify(file)} isn't part of a submission`);
-    else if (kind !== 'A') problems.push(`${JSON.stringify(file)} changes a model that is already here`);
+    if (!m) problems.push(`${quoted(file)} isn't part of a submission`);
+    else if (kind !== 'A') problems.push(`${quoted(file)} changes a model that is already here`);
     else folders.add(m[1]);
   }
   return { folders: [...folders], problems };
@@ -45,8 +48,8 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
       problems.push(`${f}: the checker stopped`);
       continue;
     }
-    console.log(`${f}: every name in it, to read: ${JSON.stringify(said.names)}`);
-    problems.push(...said.problems.map((p) => `${f}: ${JSON.stringify(p)}`));
+    console.log(`${f}: every name in it, to read: ${quoted(said.names)}`);
+    problems.push(...said.problems.map((p) => `${f}: ${quoted(p)}`));
   }
   for (const p of problems) console.log(`PROBLEM ${p}`);
   console.log(problems.length ? `${problems.length} problem(s)` : `${folders.length} model(s), nothing wrong found; a person still decides`);

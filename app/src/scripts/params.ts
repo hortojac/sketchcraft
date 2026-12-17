@@ -18,6 +18,8 @@ export interface Param {
   line: number;
 }
 
+/** A longer line is not a value: the patterns below take the square of a line's length. */
+const MAX_LINE = 500;
 /** The most fields a script gets. */
 export const MAX_PARAMS = 40;
 const LITERAL = String.raw`-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?|true|false|"[^"\\]*"|'[^'\\]*'`;
@@ -38,6 +40,7 @@ export function readParams(code: string): Param[] {
   for (const [line, raw] of code.split("\n").entries()) {
     const text = raw.replace(/\r$/, "");
     const trimmed = text.trim();
+    if (text.length > MAX_LINE && !inBlock && !/^(\/\/|#|\/\*)/.test(trimmed)) break;
     if (inBlock) {
       inBlock = !trimmed.includes("*/");
       continue;

@@ -3652,6 +3652,7 @@ export default {
   "cm.about": "คำอธิบาย (ไม่บังคับ)",
   "cm.by": "ชื่อของคุณที่จะให้เครดิต",
   "cm.numbers": "{size}, {faces} หน้า",
+  "cm.names": "ทุกคนจะเห็นชื่อเหล่านี้ในโมเดล: {list}",
   "cm.stays": "ไม่ส่ง: {list}",
   "cm.left.hidden": "ส่วนที่ซ่อนอยู่",
   "cm.left.pictures": "รูปบนวัสดุ",

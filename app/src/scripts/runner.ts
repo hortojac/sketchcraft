@@ -43,7 +43,7 @@ export function useScriptRunner({ scene, sel, runScript, refresh, fit }: { /** b
   const runOne = useCallback(async (script: Script) => {
     const { scene: now, sel: picked, runScript: go, refresh: redraw } = live.current;
     const placed = now?.instances ?? [];
-    const old = script.object ? objectOf(script, placed, picked.instances, scriptsState().built[script.id]) : undefined;
+    const old = script.object ? objectOf(script, placed, picked.instances, scriptsState().built.get(script.id)) : undefined;
     const build = script.object ? objectBuild(script, old, placed, (cmd) => execPlugin(cmd, RUNNER_ID)) : null;
     let error: { text: string; line?: number } | null = null;
     let stopped = false;
@@ -102,7 +102,7 @@ export function useScriptRunner({ scene, sel, runScript, refresh, fit }: { /** b
       editScript(script.id, { code });
       // only what the person has run here themselves: opening a file never runs the script in it
       const { ran, built } = scriptsState();
-      if (!script.object || !ran[script.id] || built[script.id] === undefined) return;
+      if (!script.object || !ran.has(script.id) || !built.has(script.id)) return;
       clearTimeout(timer.current);
       timer.current = setTimeout(() => void run(), SETTLE_MS);
     },

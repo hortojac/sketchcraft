@@ -3652,6 +3652,7 @@ export default {
   "cm.about": "Mô tả (không bắt buộc)",
   "cm.by": "Tên bạn, như sẽ được ghi công",
   "cm.numbers": "{size}, {faces} mặt.",
+  "cm.names": "Mọi người sẽ thấy các tên này trong mô hình: {list}",
   "cm.stays": "Không gửi: {list}.",
   "cm.left.hidden": "phần bị ẩn",
   "cm.left.pictures": "ảnh trên vật liệu",

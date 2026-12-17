@@ -53,16 +53,37 @@ export class Ring {
   }
 }
 
-/** Text without file paths (a home folder names its owner) or email addresses, and not too long. */
+// what the app opens and writes: a name ending in one of these is the name of someone's file
+const FILES = "sketchcraft|rendercraft|skp|skb|layout|dxf|dwg|obj|mtl|glb|gltf|stl|3mf|3ds|3dm|dae|ifc|fbx|ply|las|laz|e57|xyz|pts|step|stp|iges|igs|usdz|osm|csv|svg|pdf|docx|xlsx|zip|png|jpe?g|webp|gif|bmp|tiff?|heic|hdr|exr|mp4|mov|webm";
+const CODE = "tsx?|m?js|jsx|rb|rs|wasm|html";
+const ENDS = new RegExp(String.raw`^(?:[^\n]*\.(?:${FILES})(?![A-Za-z0-9])|[^\n"'()]*?\.(?:${CODE})(?![A-Za-z0-9]))`, "i");
+const PATH = /(?:[a-z][a-z0-9+.-]*:\/\/[^\s/]*)?\/(?:@fs\/)?(?:Users|home)\/|(^|[^A-Za-z0-9])(?:file:\/\/|(?:[a-z][a-z0-9+.-]*:\/\/[^\s/]*)?\/(?:@fs\/)?(?:Volumes|private|tmp|var|mnt|media|storage|data|sdcard|root|opt|run|srv)\/|~[\w.-]*[\\/]|\\\\|[A-Za-z]:[\\/](?!\/))/i;
+const NAMED = new RegExp(String.raw`(^|[:"“‘\n] ?)((?:can't open|couldn't open|opened|imported|saved|exported|opening|importing|reading|open|read)\s+)?([^\n:"“”‹›]*[^\s:"“”‹›.][^\n:"“”‹›]*\.(${FILES}))(?![A-Za-z0-9])`, "gi");
+const ending = (path: string) => /\.[A-Za-z0-9]{1,14}$/.exec(path.trim())?.[0] ?? "";
+
+/** Text without file names and paths (a home folder names its owner, a file its client), email addresses or keys, and not
+ *  too long. Where a path ends can't be told (names have spaces, commas and brackets in them), so it is taken to the last
+ *  ending we know on its line, or to the end of the line. */
 export function clean(raw: string): string {
   // (cut first: the patterns below never see megabytes)
   let s = String(raw).slice(0, MAX_TEXT * 3);
-  const kind = (path: string) => `‹file${/\.[A-Za-z0-9]{1,14}$/.exec(path.trim())?.[0] ?? ""}›`;
   // in quotes: to the closing quote, whatever is in it
-  s = s.replace(/(["'`“‘])((?:file:\/\/|~[\\/]|\/|\\\\|[A-Za-z]:[\\/])[^"'`”’\n]*)(["'`”’])/g, (_, a: string, p: string, b: string) => a + kind(p) + b);
-  // not in quotes: names have spaces in them, so to the next punctuation
-  s = s.replace(/(^|[^A-Za-z0-9])((?:file:\/\/\/?|~\/|\/(?=(?:@fs\/)?(?:Users|home|Volumes|private|tmp|var|mnt|media|storage|data|sdcard|root|opt|run)\/)|\\\\|[A-Za-z]:[\\/])[^\n"'`:;,|()<>]*)/g, (_, a: string, p: string) => a + kind(p));
+  s = s.replace(/(["“‘`'])((?:file:\/\/|~[\\/]|\/|\\\\|[A-Za-z]:[\\/])[^"'`”’\n]*)(["”’`'])(?![A-Za-z0-9])/g, (_, a: string, p: string, b: string) => `${a}‹file${ending(p)}›${b}`);
+  s = s
+    .split("\n")
+    .map((line) => {
+      const at = PATH.exec(line);
+      if (!at) return line;
+      // (older WebKit has no look-behind: the character before the path is matched, and stays)
+      const from = at.index + (at[1]?.length ?? 0);
+      const rest = line.slice(from);
+      const path = ENDS.exec(rest)?.[0] ?? rest;
+      return `${line.slice(0, from)}‹file${ending(path)}›${rest.slice(path.length)}`;
+    })
+    .join("\n");
+  s = s.replace(NAMED, (_, before: string, did: string | undefined, _name: string, kind: string) => `${before}${did ?? ""}‹file.${kind}›`);
   s = s.replace(/[^\s@"'<>()]+@[^\s@"'<>()]+\.[A-Za-z]{2,}/g, "‹email›");
+  s = s.replace(/\b(?:gh[a-z]_|github_pat_)[A-Za-z0-9_]{10,}/g, "‹key›");
   return s.length > MAX_TEXT ? `${s.slice(0, MAX_TEXT)}…` : s;
 }
 

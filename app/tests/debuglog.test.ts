@@ -83,6 +83,14 @@ describe("what it leaves out", () => {
       ["file:///home/pat/x.ply", "‹file.ply›"],
       ["~/Desktop/x.gif", "‹file.gif›"],
       ["write to pat@example.com", "write to ‹email›"],
+      ["Opened Smith (divorce) ….layout: 1 page in the Layout workspace", "Opened ‹file.layout›: 1 page in the Layout workspace"],
+      ["can't open /Users/jason/House (Smith family).sketchcraft", "can't open ‹file.sketchcraft›"],
+      ["/Users/jason/Bob's house/plan, v2.skp", "‹file.skp›"],
+      ["asset://localhost/Users/jason/secret.skp", "‹file.skp›"],
+      ["/srv/jason/secret.skp", "‹file.skp›"],
+      ["~jason/secret.skp", "‹file.skp›"],
+      ["can't write /home/pat/Smith house: no room", "can't write ‹file›"],
+      ["token gho_abcdefghijklmnop1234", "token ‹key›"], // made up for this test: mycelium:allow-key
     ])
       expect(clean(raw)).toBe(want);
     expect(clean("    at run (http://127.0.0.1:8098/@fs/Users/pat/app/src/x.ts:3:4)")).not.toContain("pat");

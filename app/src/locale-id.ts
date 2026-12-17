@@ -3652,6 +3652,7 @@ export default {
   "cm.about": "Deskripsi (opsional)",
   "cm.by": "Nama Anda, seperti yang akan dicantumkan",
   "cm.numbers": "{size}, {faces} muka.",
+  "cm.names": "Semua orang akan melihat nama-nama ini di dalamnya: {list}",
   "cm.stays": "Tidak dikirim: {list}.",
   "cm.left.hidden": "bagian tersembunyi",
   "cm.left.pictures": "gambar pada material",

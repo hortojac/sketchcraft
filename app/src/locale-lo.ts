@@ -3651,6 +3651,7 @@ export default {
   "cm.about": "ຄຳອະທິບາຍ (ບໍ່ບັງຄັບ)",
   "cm.by": "ຊື່ຂອງທ່ານທີ່ຈະໃຫ້ກຽດ",
   "cm.numbers": "{size}, {faces} ໜ້າ.",
+  "cm.names": "ທຸກຄົນຈະເຫັນຊື່ເຫຼົ່ານີ້ໃນແບບຈຳລອງ: {list}",
   "cm.stays": "ບໍ່ສົ່ງ: {list}.",
   "cm.left.hidden": "ສ່ວນທີ່ເຊື່ອງໄວ້",
   "cm.left.pictures": "ຮູບເທິງວັດສະດຸ",

@@ -266,13 +266,13 @@ export function usePlugins({ sel, setSel, scene, tool, setTool, say, sayAs, runF
         ask,
       }).then(refresh);
     }
-    let stopped = false;
-    hooks.running(() => (stopped = true));
+    const stop = new AbortController();
+    hooks.running(() => stop.abort());
     const answers: string[][] = [];
     const opts: RubyOpts = { item: 0, selection: pickedForRuby(), model: await readForRuby(plugin), runId: Date.now().toString(36) };
     for (let round = 0; round < 12; round++) {
-      const r = await runRuby(plugin, { ...opts, answers: [...answers] });
-      if (stopped) return hooks.failed("");
+      const r = await runRuby(plugin, { ...opts, answers: [...answers] }, stop.signal);
+      if (stop.signal.aborted) return hooks.failed("");
       if (r.need) {
         const got = await askRuby(plugin, r.need);
         if (!got) return hooks.failed("");
@@ -280,7 +280,7 @@ export function usePlugins({ sel, setSel, scene, tool, setTool, say, sayAs, runF
         continue;
       }
       if (r.error) return hooks.failed(cleanLabel(r.error, 300));
-      await applyRuby(plugin, { ...r, attrs: undefined, defaults: undefined }, hooks, () => stopped);
+      await applyRuby(plugin, { ...r, attrs: undefined, defaults: undefined }, hooks, () => stop.signal.aborted);
       return;
     }
     hooks.failed("it kept asking for input, so it was stopped");

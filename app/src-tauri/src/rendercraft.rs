@@ -155,10 +155,24 @@ fn fetch(url: &str, digest: &str, work: &Path) -> Result<PathBuf, String> {
     Ok(file)
 }
 
+/// The first RenderCraft SketchCraft works with. An older one is never fetched, signed or not: whoever got hold of the
+/// account could put an old release back up, with whatever was wrong in it.
+const OLDEST: [u64; 3] = [0, 2, 0];
+
+fn version(v: &str) -> Option<[u64; 3]> {
+    let n: Vec<u64> = v.split('.').map(|x| x.parse().ok()).collect::<Option<_>>()?;
+    n.try_into().ok()
+}
+
 /// The file for this computer in GitHub's answer: its address and its SHA-256.
 fn pick(answer: &serde_json::Value) -> Option<(String, String)> {
     let file = answer["assets"].as_array()?.iter().find(|a| a["name"].as_str().is_some_and(|n| n.ends_with(MINE)))?;
     let (url, digest) = (file["browser_download_url"].as_str()?, file["digest"].as_str()?.strip_prefix("sha256:")?);
+    // (the signature says which version the file is; the release has to be of that version too)
+    let tag = answer["tag_name"].as_str()?.strip_prefix('v')?;
+    if version(tag)? < OLDEST || url.rsplit('/').next() != Some(&format!("RenderCraft-{tag}{MINE}")) {
+        return None;
+    }
     (url.starts_with(FROM) && !url.contains("..") && digest.len() == 64).then(|| (url.into(), digest.to_lowercase()))
 }
 
@@ -313,13 +327,20 @@ mod tests {
 
     #[test]
     fn only_its_own_release_will_do() {
-        let answer = |url: &str, digest: &str| serde_json::json!({"assets": [{"name": "SHA256SUMS", "browser_download_url": "x"}, {"name": format!("RenderCraft-9.0.0{MINE}"), "browser_download_url": url, "digest": digest}]});
+        let answer = |url: &str, digest: &str| serde_json::json!({"tag_name": "v9.0.0", "assets": [{"name": "SHA256SUMS", "browser_download_url": "x"}, {"name": format!("RenderCraft-9.0.0{MINE}"), "browser_download_url": url, "digest": digest}]});
         let (ours, sum) = (format!("{FROM}v9.0.0/RenderCraft-9.0.0{MINE}"), format!("sha256:{}", "AB".repeat(32)));
         assert_eq!(pick(&answer(&ours, &sum)), Some((ours.clone(), "ab".repeat(32))));
         assert!(pick(&answer("https://example.com/RenderCraft.dmg", &sum)).is_none());
         assert!(pick(&answer(&format!("{FROM}../../../../someone/else.dmg"), &sum)).is_none());
         assert!(pick(&answer(&ours, "sha256:12")).is_none() && pick(&answer(&ours, "")).is_none());
         assert!(pick(&serde_json::json!({"message": "rate limit"})).is_none());
+        // an older one, signed as it once was, put up as the newest
+        let mut old = answer(&format!("{FROM}v9.9.9/RenderCraft-9.0.0{MINE}"), &sum);
+        old["tag_name"] = "v9.9.9".into();
+        assert!(pick(&old).is_none());
+        let mut old = answer(&format!("{FROM}v0.1.0/RenderCraft-0.1.0{MINE}"), &sum);
+        old["tag_name"] = "v0.1.0".into();
+        assert!(pick(&old).is_none());
     }
 
     #[test]

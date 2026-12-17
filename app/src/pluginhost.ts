@@ -113,6 +113,8 @@ export const RUBY_REPLAY_MS = LIMIT_MS;
 export const MAX_SELECTS = 200;
 /** The most commands one plugin run may send (each is checked, run and counted by the engine). */
 export const MAX_COMMANDS = 10_000;
+/** The most messages of every kind: each one takes the window a moment, also those it does nothing with. */
+export const MAX_MESSAGES = 50_000;
 
 /**
  * Plugin commands run as ONE undo step: the engine's batch opens at the first command
@@ -433,6 +435,7 @@ export function runPlugin(
     const queue = jobQueue();
     const forms = formGate();
     let selects = 0;
+    let messages = 0;
     let timer = 0 as unknown as ReturnType<typeof setTimeout>;
     let closing = false;
     // a minute of running (time spent filling in its forms or waiting for downloads doesn't count: those have their own limits)
@@ -479,6 +482,11 @@ export function runPlugin(
       finish();
     };
     worker.onmessage = async (e) => {
+      if (++messages > MAX_MESSAGES) {
+        if (closing) return;
+        fail(`sent more than ${MAX_MESSAGES} messages, so it was stopped.`);
+        return finish();
+      }
       const m = e.data ?? {};
       if (closing && m.type !== "exec") return;
       if (m.type === "exec") {
@@ -586,6 +594,7 @@ export async function startPluginTool(
   let busy = false;
   const handledFor = eventGate();
   let pendingMove: ToolPoint | null = null;
+  let messages = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let over = false;
   // one undo step per tool event (a click): the batch opens at its first command and closes when it is handled
@@ -614,6 +623,7 @@ export async function startPluginTool(
   const send = (m: Record<string, unknown>) => {
     if (over) return;
     busy = true;
+    messages = 0;
     arm();
     worker.postMessage({ ...m, seq: handledFor.sent(++seq) });
   };
@@ -622,8 +632,12 @@ export async function startPluginTool(
     end();
   };
   worker.onmessage = async (e) => {
-    const m = e.data ?? {};
     if (over) return;
+    if (++messages > MAX_MESSAGES) {
+      env.toast(`${plugin.name} sent more than ${MAX_MESSAGES} messages on one step, so its tool was stopped.`, true);
+      return end();
+    }
+    const m = e.data ?? {};
     if (m.type === "exec") {
       answerExec(m, worker, gate, batch, full, queue);
       // the gate refuses every command past the limit; stop the tool now instead of leaving it to its step timer

@@ -3652,6 +3652,7 @@ export default {
   "cm.about": "Açıklama (isteğe bağlı)",
   "cm.by": "Belirtilecek adınız",
   "cm.numbers": "{size}, {faces} yüzey.",
+  "cm.names": "İçindeki şu adları herkes görecek: {list}",
   "cm.stays": "Gönderilmeyenler: {list}.",
   "cm.left.hidden": "gizli parçalar",
   "cm.left.pictures": "malzemelerdeki resimler",

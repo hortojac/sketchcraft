@@ -214,12 +214,17 @@ impl Hub {
                     // the person closed the window, or started again, while this was asked
                     return Err(SIGNED_OUT.into());
                 }
-                (s.device, s.key) = (None, Some(key));
+                (s.device, s.key) = (None, Some(key.clone()));
             }
             let who = self.api("signing in", "GET", "/user", None).and_then(|u| token(&u["login"]).ok_or_else(|| "GitHub didn't say who you are".into()));
             return match who {
                 Ok(login) => {
-                    self.state().login = Some(login.clone());
+                    let mut s = self.state();
+                    if s.key.as_deref() != Some(&key) {
+                        // signed out while GitHub was asked who it is
+                        return Err(SIGNED_OUT.into());
+                    }
+                    s.login = Some(login.clone());
                     Ok(SignIn::In(login))
                 }
                 Err(e) => {
@@ -249,7 +254,12 @@ impl Hub {
             if !f["owner"]["login"].as_str().is_some_and(|o| o.eq_ignore_ascii_case(login)) {
                 return Err("GitHub made the copy somewhere else".into());
             }
-            (format!("{login}/{name}"), f["default_branch"].as_str().unwrap_or("main").to_string())
+            let branch = f["default_branch"].as_str().unwrap_or("main");
+            // (not a branch's name, and it would lead to another address)
+            if branch.split('/').any(|p| p.is_empty() || p == "." || p == "..") {
+                return Err("GitHub didn't say where your copy is".into());
+            }
+            (format!("{login}/{name}"), branch.to_string())
         };
         // a new copy takes GitHub a moment
         for _ in 0..40 {
@@ -288,7 +298,10 @@ impl Hub {
 
     fn open(&self, login: &str, branch: &str, files: &[(String, &Value); 2], about: &Value) -> Result<String, String> {
         let sending = "sending the model";
-        let title = format!("Community model: {}", about["title"].as_str().unwrap_or_default());
+        // the title as it is in the folder's name, in plain letters: GitHub acts on words like "fixes #12" in a commit
+        let title = format!("Community model: {}", branch.trim_start_matches("community/"));
+        // and the person's own words go in a block that GitHub shows as they are
+        let word = |k: &str| about[k].as_str().unwrap_or_default().replace(['`', '\r'], "'");
         let (repo, from) = self.copy(login)?;
         let sha = |v: &Value| token(&v["sha"]).ok_or("GitHub's answer was cut short");
         let commit = self.api(sending, "GET", &format!("/repos/{repo}/git/commits/{from}"), None)?;
@@ -311,10 +324,10 @@ impl Hub {
         }
         let size = about["size"].as_array().into_iter().flatten().filter_map(Value::as_f64).map(|s| format!("{s:.2}")).collect::<Vec<_>>().join(" × ");
         let text = format!(
-            "**{}** by {}\n\n{}\n\n{size} m, {} faces.\n\n> {}\n\nSent from SketchCraft (File › Share a model). Refs #298",
-            about["title"].as_str().unwrap_or_default(),
-            about["by"].as_str().unwrap_or_default(),
-            about["description"].as_str().unwrap_or_default(),
+            "```text\n{}\nby {}\n\n{}\n```\n\n{size} m, {} faces.\n\n> {}\n\nSent from SketchCraft (File › Share a model). Refs #298",
+            word("title"),
+            word("by"),
+            word("description"),
             about["faces"],
             about["consent"].as_str().unwrap_or_default()
         );

@@ -149,3 +149,10 @@ $thumb-height: 150px;
   letter-spacing: 0.08em;
   user-select: all;
 }
+
+// every name that is published with the model: all of them, however many
+.share-names {
+  max-height: 5.5em;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}

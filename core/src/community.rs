@@ -11,7 +11,7 @@ use crate::plugcatalog::text;
 use anyhow::{bail, Result};
 use glam::{DMat4, DVec3};
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 /// What the person agrees to, word for word; kept in the submission. A change of the words needs a new `VERSION`.
 pub const CONSENT: &str = "I made this model myself, or I have the right to share it. I put it in the public domain (CC0 1.0): anyone may use, change and sell it, without asking or naming me. This can't be taken back.";
@@ -71,7 +71,14 @@ fn plain(m: &Model, roots: Option<&[Id]>, tags_off: &BTreeSet<&str>, left: &mut 
         }
         out.faces.insert(k, Face { outer: f.outer.clone(), holes: f.holes.clone(), material, group: f.group, vcol: f.vcol.clone(), ..Default::default() });
     }
+    // the sides of what is sent: such an edge may be hidden (a smooth surface); any other hidden one stays behind
+    let side = |a: Id, b: Id| (a.min(b), a.max(b));
+    let sides: HashSet<(Id, Id)> = out.faces.values().flat_map(|f| f.loops()).flat_map(|l| (0..l.len()).map(move |i| side(l[i], l[(i + 1) % l.len()]))).collect();
     for (&k, e) in m.edges.iter().filter(|(_, e)| asked(e.group) && seen(e.group)) {
+        if e.hidden && !sides.contains(&side(e.a, e.b)) {
+            left.hidden += 1;
+            continue;
+        }
         out.edges.insert(k, Edge { a: e.a, b: e.b, group: e.group, soft: e.soft, curve: e.curve, hidden: e.hidden, draft: None, seam: false, knots: e.knots });
     }
     let ends: BTreeSet<Id> = out.edges.values().flat_map(|e| [e.a, e.b]).chain(out.faces.values().flat_map(|f| f.loops().flatten().copied())).collect();
@@ -196,7 +203,7 @@ pub fn preview(m: &Model, ids: &[Id]) -> Result<Value> {
     use base64::Engine as _;
     let p = pack(m, ids)?;
     let picture = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(picture(&p.model, 480)?));
-    Ok(json!({"picture": picture, "faces": p.faces, "size": p.size, "bytes": p.text.len(), "left_out": left_json(&p), "consent": CONSENT, "sha256": crate::safety::sha256_hex(p.text.as_bytes())}))
+    Ok(json!({"picture": picture, "faces": p.faces, "size": p.size, "bytes": p.text.len(), "left_out": left_json(&p), "names": names_in(&p.model), "consent": CONSENT, "sha256": crate::safety::sha256_hex(p.text.as_bytes())}))
 }
 
 /// The packed model from above its front corner, all of it in the picture.
@@ -256,10 +263,72 @@ pub fn check(folder_name: &str, submission: &[u8], model: &[u8]) -> Report {
     r
 }
 
+/// Every name in a packed model: its groups, components and materials (a plain colour's name is only its number).
+fn names_in(m: &Model) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for x in std::iter::once(m).chain(m.definitions.values().map(|d| &*d.model)) {
+        names.extend(x.groups.values().map(|g| g.name.clone()).chain(x.instances.values().map(|i| i.name.clone())).chain(x.materials.keys().cloned()));
+    }
+    names.extend(m.definitions.values().map(|d| d.name.clone()));
+    names.retain(|n| !n.is_empty() && !(n.len() == 7 && n.starts_with('#') && n[1..].bytes().all(|b| b.is_ascii_hexdigit())));
+    names
+}
+
+/// JSON in which no object says the same key twice. Readers differ in which of the two they take, so what was checked
+/// might not be what is read later.
+struct Once;
+impl<'de> serde::Deserialize<'de> for Once {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = Once;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("JSON")
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Once, E> {
+                Ok(Once)
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Once, E> {
+                Ok(Once)
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Once, E> {
+                Ok(Once)
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Once, E> {
+                Ok(Once)
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Once, E> {
+                Ok(Once)
+            }
+            fn visit_unit<E>(self) -> Result<Once, E> {
+                Ok(Once)
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut a: A) -> Result<Once, A::Error> {
+                while a.next_element::<Once>()?.is_some() {}
+                Ok(Once)
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut a: A) -> Result<Once, A::Error> {
+                let mut seen = HashSet::new();
+                while let Some(k) = a.next_key::<String>()? {
+                    if !seen.insert(k) {
+                        return Err(serde::de::Error::custom("the same key twice"));
+                    }
+                    a.next_value::<Once>()?;
+                }
+                Ok(Once)
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
 fn checked(folder_name: &str, submission: &[u8], model: &[u8]) -> Result<(Model, BTreeSet<String>)> {
     let rec: Value = serde_json::from_slice(submission).map_err(|_| anyhow::anyhow!("submission.json isn't valid JSON"))?;
     let Ok(raw) = std::str::from_utf8(model) else { bail!("model.sketchcraft isn't text") };
     let Ok(given) = serde_json::from_str::<Value>(raw) else { bail!("model.sketchcraft isn't a SketchCraft file") };
+    if serde_json::from_slice::<Once>(submission).is_err() || serde_json::from_str::<Once>(raw).is_err() {
+        bail!("a file in it isn't plain JSON (it may say one thing twice)");
+    }
     let (m, _) = crate::library::parse_model(raw, "the model")?;
     let p = pack(&m, &[])?;
     if !same(&given, &serde_json::from_str(&p.text)?) {
@@ -278,11 +347,7 @@ fn checked(folder_name: &str, submission: &[u8], model: &[u8]) -> Result<(Model,
     if folder_name != want_folder {
         bail!("the folder is named {folder_name:?}; it should be {want_folder:?}");
     }
-    let mut names: BTreeSet<String> = [title, description, by].into();
-    for x in std::iter::once(&sent.model).chain(sent.model.definitions.values().map(|d| &*d.model)) {
-        names.extend(x.groups.values().map(|g| g.name.clone()).chain(x.instances.values().map(|i| i.name.clone())).chain(x.materials.keys().cloned()));
-    }
-    names.extend(sent.model.definitions.values().map(|d| d.name.clone()));
-    names.remove("");
+    let mut names = names_in(&sent.model);
+    names.extend([title, description, by].into_iter().filter(|n| !n.is_empty()));
     Ok((sent.model, names))
 }
