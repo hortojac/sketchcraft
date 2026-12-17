@@ -523,6 +523,9 @@ impl Material {
 
 /// The most crossings between outlines that are cut apart under a time limit (about a second's work).
 const MAX_CROSSINGS: usize = 4_000;
+/// The same for the person's own command, which has no time limit: far past anything drawn by hand, well short of
+/// what takes a boolean gigabytes (outlines from a file or a plugin can cross each other a million times).
+const MAX_CROSSINGS_UNTIMED: usize = 50_000;
 
 fn rings(p: &geo::Polygon<f64>) -> impl Iterator<Item = &geo::LineString<f64>> {
     std::iter::once(p.exterior()).chain(p.interiors())
@@ -1508,9 +1511,7 @@ impl Model {
     /// Under a time limit: an error when the outlines in `lines` cross each other (or themselves) so often that cutting
     /// them up, which can't be interrupted, could outlast it.
     fn check_crossings<'a>(&self, lines: impl IntoIterator<Item = &'a geo::LineString<f64>>) -> Result<()> {
-        if self.effective_deadline().is_none() {
-            return Ok(());
-        }
+        let most = if self.effective_deadline().is_none() { MAX_CROSSINGS_UNTIMED } else { MAX_CROSSINGS };
         // [least x, most x, least y, most y] and the ends, by least x
         let mut segs: Vec<([f64; 4], geo::Line<f64>)> = lines.into_iter().flat_map(|l| l.lines()).map(|l| ([l.start.x.min(l.end.x), l.start.x.max(l.end.x), l.start.y.min(l.end.y), l.start.y.max(l.end.y)], l)).collect();
         if segs.len() < 200 {
@@ -1535,7 +1536,7 @@ impl Model {
                     } else {
                         touches += 1;
                     }
-                    if crossings > MAX_CROSSINGS || touches > segs.len() * 4 {
+                    if crossings > most || touches > segs.len().max(most) * 4 {
                         bail!("these outlines cross each other too many times to cut them apart in time: use simpler ones");
                     }
                 }
@@ -1585,8 +1586,11 @@ impl Model {
             let theirs: Vec<Id> = self.faces[pid].loops().flatten().copied().collect();
             made.extend(self.pieces_of(&mine, inter, &theirs, look)?);
             near.extend(theirs);
+            // (the faces under the new one may overlap each other, from a file: their pieces cross as theirs do)
+            self.check_crossings(covered.iter().flat_map(rings).chain(inter.iter().flat_map(rings)))?;
             covered = covered.union(inter);
         }
+        self.check_crossings(rings(&mpoly).chain(covered.iter().flat_map(rings)))?;
         let rest = MultiPolygon::new(vec![mpoly.clone()]).difference(&covered);
         let outside = self.pieces_of(&mine, &rest, &near, look)?;
         for (pid, inter) in &hits {
@@ -2370,6 +2374,7 @@ impl Model {
         for (gid, inter) in &hits {
             self.subtract_region(*gid, &to3(inter), &t.outer)?;
             crate::deadline::poll();
+            self.check_crossings(all.iter().flat_map(rings).chain(inter.iter().flat_map(rings)))?;
             all = all.union(inter);
         }
         self.subtract_region(fid, &to3(&all), &[])?;
