@@ -1040,7 +1040,7 @@ export default {
   "context.round": "Round…",
   "context.roundAsk": "Round these edges with a radius of",
   "context.editCurve": "Edit curve",
-  "god.title": "God mode",
+  "god.title": "Master debugger",
   "god.problems": "Problems",
   "god.commands": "Commands",
   "god.clear": "Clear",

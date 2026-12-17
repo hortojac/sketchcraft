@@ -1040,7 +1040,7 @@ export default {
   "context.round": "ມົນມຸມ…",
   "context.roundAsk": "ມົນເສັ້ນຂອບເຫຼົ່ານີ້ດ້ວຍລັດສະໝີ",
   "context.editCurve": "ແກ້ໄຂເສັ້ນໂຄ້ງ",
-  "god.title": "ໂໝດພະເຈົ້າ",
+  "god.title": "ຕົວດີບັກຫຼັກ",
   "god.problems": "ບັນຫາ",
   "god.commands": "ຄຳສັ່ງ",
   "god.clear": "ລ້າງ",

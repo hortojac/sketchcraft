@@ -1041,7 +1041,7 @@ export default {
   "context.round": "丸め…",
   "context.roundAsk": "これらのエッジを丸める半径",
   "context.editCurve": "カーブを編集",
-  "god.title": "ゴッドモード",
+  "god.title": "マスターデバッガー",
   "god.problems": "問題",
   "god.commands": "コマンド",
   "god.clear": "消去",

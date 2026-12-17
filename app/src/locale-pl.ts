@@ -1041,7 +1041,7 @@ export default {
   "context.round": "Zaokrąglij…",
   "context.roundAsk": "Zaokrąglij te krawędzie promieniem",
   "context.editCurve": "Edytuj krzywą",
-  "god.title": "Tryb boga",
+  "god.title": "Główny debugger",
   "god.problems": "Problemy",
   "god.commands": "Polecenia",
   "god.clear": "Wyczyść",

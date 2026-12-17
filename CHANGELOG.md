@@ -23,7 +23,7 @@ What changed in each SketchCraft release, newest first. The format follows
 - **Share a model.** **File › Share a model** offers a model you made to the Warehouse, whole or just what is selected.
   You see a picture of what will be sent and a list of what stays behind, put it in the public domain, sign in with
   GitHub, and it arrives as a pull request in your name. We look at each one before it is listed. Desktop app only. (#298)
-- **God mode.** Type ↑ ↑ ↓ ↓ ← → ← → B A in the model and a debugger opens: every error and warning since SketchCraft
+- **Master debugger.** Type ↑ ↑ ↓ ↓ ← → ← → B A in the model and a debugger opens: every error and warning since SketchCraft
   started, the commands that ran before each one and how long they took, and how fast the window draws. **Copy bug report**
   puts it on the clipboard for a GitHub issue. It is kept in a small, fixed amount of memory, nothing is sent, and file
   paths are taken out. The code again closes it.

@@ -1041,7 +1041,7 @@ export default {
   "context.round": "Yuvarla…",
   "context.roundAsk": "Bu kenarları şu yarıçapla yuvarla",
   "context.editCurve": "Eğriyi düzenle",
-  "god.title": "Tanrı modu",
+  "god.title": "Ana hata ayıklayıcı",
   "god.problems": "Sorunlar",
   "god.commands": "Komutlar",
   "god.clear": "Temizle",

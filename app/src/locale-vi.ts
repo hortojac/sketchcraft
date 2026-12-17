@@ -1041,7 +1041,7 @@ export default {
   "context.round": "Bo tròn…",
   "context.roundAsk": "Bo tròn các cạnh này với bán kính",
   "context.editCurve": "Sửa đường cong",
-  "god.title": "Chế độ thần",
+  "god.title": "Trình gỡ lỗi chính",
   "god.problems": "Sự cố",
   "god.commands": "Lệnh",
   "god.clear": "Xóa",

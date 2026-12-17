@@ -1041,7 +1041,7 @@ export default {
   "context.round": "Bulatkan…",
   "context.roundAsk": "Bulatkan tepi ini dengan radius",
   "context.editCurve": "Edit kurva",
-  "god.title": "Mode dewa",
+  "god.title": "Debugger utama",
   "god.problems": "Masalah",
   "god.commands": "Perintah",
   "god.clear": "Bersihkan",

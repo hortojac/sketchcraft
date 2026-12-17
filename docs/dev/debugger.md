@@ -1,4 +1,4 @@
-# God mode: the debugger
+# The master debugger
 
 ↑ ↑ ↓ ↓ ← → ← → B A, typed anywhere but in a text field, opens it; the same again closes it. Code: `app/src/debug/`.
 Tests: `app/tests/debuglog.test.ts`, `tools/ui-tests/god-mode.mjs`.

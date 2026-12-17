@@ -1041,7 +1041,7 @@ export default {
   "context.round": "Arredondar…",
   "context.roundAsk": "Arredondar estas arestas com raio de",
   "context.editCurve": "Editar curva",
-  "god.title": "Modo deus",
+  "god.title": "Depurador mestre",
   "god.problems": "Problemas",
   "god.commands": "Comandos",
   "god.clear": "Limpar",

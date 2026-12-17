@@ -1041,7 +1041,7 @@ export default {
   "context.round": "圆角…",
   "context.roundAsk": "用此半径将这些边圆角：",
   "context.editCurve": "编辑曲线",
-  "god.title": "上帝模式",
+  "god.title": "主调试器",
   "god.problems": "问题",
   "god.commands": "命令",
   "god.clear": "清除",

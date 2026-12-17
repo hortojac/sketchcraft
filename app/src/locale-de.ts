@@ -1041,7 +1041,7 @@ export default {
   "context.round": "Abrunden…",
   "context.roundAsk": "Diese Kanten abrunden mit einem Radius von",
   "context.editCurve": "Kurve bearbeiten",
-  "god.title": "Gottmodus",
+  "god.title": "Master-Debugger",
   "god.problems": "Probleme",
   "god.commands": "Befehle",
   "god.clear": "Leeren",

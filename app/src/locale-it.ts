@@ -1041,7 +1041,7 @@ export default {
   "context.round": "Arrotonda…",
   "context.roundAsk": "Arrotonda questi spigoli con raggio",
   "context.editCurve": "Modifica curva",
-  "god.title": "Modalità dio",
+  "god.title": "Debugger master",
   "god.problems": "Problemi",
   "god.commands": "Comandi",
   "god.clear": "Svuota",

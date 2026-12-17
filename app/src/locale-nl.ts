@@ -1041,7 +1041,7 @@ export default {
   "context.round": "Afronden…",
   "context.roundAsk": "Deze randen afronden met een straal van",
   "context.editCurve": "Curve bewerken",
-  "god.title": "Godmodus",
+  "god.title": "Meesterdebugger",
   "god.problems": "Problemen",
   "god.commands": "Opdrachten",
   "god.clear": "Wissen",

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// God mode (the debugger behind ↑↑↓↓←→←→BA) in a real page on the browser engine: what went wrong before it was opened is
+// The master debugger (the one behind ↑↑↓↓←→←→BA) in a real page on the browser engine: what went wrong before it was opened is
 // there, the code's B and A pick no tool, the same error many times is one line, and the copied report has no file paths.
 //   node tools/ui-tests/god-mode.mjs            (or: node tools/ui-tests/run.mjs god-mode)
 // It starts its own dev page with the browser engine (app/public/engine/sketchcraft_web.wasm); without it, it says so and passes.

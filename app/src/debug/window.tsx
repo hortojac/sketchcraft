@@ -1,4 +1,4 @@
-// God mode: the debugger behind ↑↑↓↓←→←→BA. Shows what log.ts has noted, how the window and the engine are doing, and
+// The master debugger behind ↑↑↓↓←→←→BA. Shows what log.ts has noted, how the window and the engine are doing, and
 // copies a bug report.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Scene } from "../engine";

@@ -1041,7 +1041,7 @@ export default {
   "context.round": "Arrondir…",
   "context.roundAsk": "Arrondir ces arêtes avec un rayon de",
   "context.editCurve": "Modifier la courbe",
-  "god.title": "Mode dieu",
+  "god.title": "Débogueur maître",
   "god.problems": "Problèmes",
   "god.commands": "Commandes",
   "god.clear": "Effacer",

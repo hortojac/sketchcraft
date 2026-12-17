@@ -1041,7 +1041,7 @@ export default {
   "context.round": "둥글리기…",
   "context.roundAsk": "이 모서리를 둥글릴 반경",
   "context.editCurve": "곡선 편집",
-  "god.title": "갓 모드",
+  "god.title": "마스터 디버거",
   "god.problems": "문제",
   "god.commands": "명령",
   "god.clear": "지우기",

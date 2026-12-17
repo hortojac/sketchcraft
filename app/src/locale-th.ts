@@ -1041,7 +1041,7 @@ export default {
   "context.round": "ทำให้โค้งมน…",
   "context.roundAsk": "ทำให้ขอบเหล่านี้โค้งมนด้วยรัศมี",
   "context.editCurve": "แก้ไขเส้นโค้ง",
-  "god.title": "โหมดพระเจ้า",
+  "god.title": "ตัวดีบักหลัก",
   "god.problems": "ปัญหา",
   "god.commands": "คำสั่ง",
   "god.clear": "ล้าง",
