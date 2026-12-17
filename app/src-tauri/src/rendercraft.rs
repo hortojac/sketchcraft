@@ -6,11 +6,13 @@
 //! writes the copy again and the open window takes it in, with the lights and the film made there kept.
 //!
 //! Getting it: only after the person said yes. The latest release is looked up at GitHub's fixed address, the file
-//! must come from that project's own releases, and its SHA-256 must be the one GitHub worked out, or it isn't used.
+//! must come from that project's own releases, its SHA-256 must be the one GitHub worked out, and it must be signed by
+//! RenderCraft's maker, or it isn't used.
 //! It goes where the person's own apps go; nothing asks for an administrator.
 //!
 //! Safety: only the program `find` found is started, with fixed arguments and one absolute path, never through a shell.
 
+use minisign_verify::{PublicKey, Signature};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -20,6 +22,9 @@ use std::time::{Duration, Instant};
 const LATEST: &str = "https://api.github.com/repos/jasonsutter87/rendercraft/releases/latest";
 /// Nothing is taken from anywhere else.
 const FROM: &str = "https://github.com/jasonsutter87/rendercraft/releases/download/";
+/// What RenderCraft's releases are signed with (minisign; its repository's packaging/update.pub). The other half isn't on
+/// GitHub: whoever gets hold of the account can put up a release, but not one that is put on anyone's computer from here.
+const KEY: &str = "RWTrx/QWYAyAyFJ624rpJO+8XoPMLJ971loTyTlT+69cSIQh4UocZ5dg";
 /// Which of a release's files is for this computer.
 const MINE: &str = if cfg!(target_os = "macos") { "-mac.dmg" } else if cfg!(windows) { "-windows.zip" } else { "-linux-x86_64.tar.gz" };
 const BIGGEST: u64 = 300 << 20;
@@ -121,6 +126,33 @@ impl Open {
         open.push((copy.to_path_buf(), child));
         Ok(Did::Opened)
     }
+}
+
+/// Is `body` the file that was signed as `name`? (That says which version it is, and for what kind of computer: another one
+/// won't do, even one that was signed too.)
+fn signed(key: &str, body: &[u8], signature: &str, name: &str) -> Result<(), String> {
+    let key = PublicKey::from_base64(key).map_err(|_| "this copy has no key to check RenderCraft with")?;
+    let s = Signature::decode(signature).map_err(|_| "the download isn't signed as it should be, so it wasn't used")?;
+    key.verify(body, &s, false).map_err(|_| "the download isn't signed by RenderCraft's maker, so it wasn't used")?;
+    if s.trusted_comment() != name {
+        return Err("what was signed is another file, so it wasn't used".into());
+    }
+    Ok(())
+}
+
+/// Download the file at `url` and its signature into `work`, and check both what GitHub and what its maker say it is.
+fn fetch(url: &str, digest: &str, work: &Path) -> Result<PathBuf, String> {
+    let (file, sig) = (work.join(format!("new{MINE}")), work.join("new.minisig"));
+    download(&format!("{url}.minisig"), &sig, 30).map_err(|e| format!("{e} (its signature)"))?;
+    download(url, &file, 900)?;
+    let body = std::fs::read(&file).map_err(|e| e.to_string())?;
+    let got: String = Sha256::digest(&body).iter().map(|b| format!("{b:02x}")).collect();
+    if got != digest {
+        return Err("what was downloaded isn't what was released, so it wasn't used".into());
+    }
+    let signature = std::fs::read(&sig).map_err(|e| e.to_string())?;
+    signed(KEY, &body, &String::from_utf8_lossy(&signature), url.rsplit('/').next().unwrap_or_default())?;
+    Ok(file)
 }
 
 /// The file for this computer in GitHub's answer: its address and its SHA-256.
@@ -244,15 +276,11 @@ pub fn install() -> Result<PathBuf, String> {
     let app = home_for()?;
     let work = private_folder()?;
     let done = (|| {
-        let (about, file) = (work.join("latest.json"), work.join(format!("new{MINE}")));
+        let about = work.join("latest.json");
         download(LATEST, &about, 30)?;
         let about = std::fs::read(&about).map_err(|e| e.to_string())?;
         let (url, digest) = serde_json::from_slice(&about).ok().as_ref().and_then(pick).ok_or("there is no RenderCraft for this computer yet")?;
-        download(&url, &file, 900)?;
-        let got: String = Sha256::digest(std::fs::read(&file).map_err(|e| e.to_string())?).iter().map(|b| format!("{b:02x}")).collect();
-        if got != digest {
-            return Err("what was downloaded isn't what was released, so it wasn't used".to_string());
-        }
+        let file = fetch(&url, &digest, &work)?;
         put(&file, &work, &app)
     })();
     remove(&work);
@@ -292,6 +320,27 @@ mod tests {
         assert!(pick(&answer(&format!("{FROM}../../../../someone/else.dmg"), &sum)).is_none());
         assert!(pick(&answer(&ours, "sha256:12")).is_none() && pick(&answer(&ours, "")).is_none());
         assert!(pick(&serde_json::json!({"message": "rate limit"})).is_none());
+    }
+
+    #[test]
+    fn this_copy_can_check_rendercraft() {
+        PublicKey::from_base64(KEY).unwrap();
+    }
+
+    /// (signed with a key that was made for this and thrown away)
+    #[test]
+    fn only_what_was_signed_will_do() {
+        let key = include_str!("testdata/key.pub").trim().lines().last().unwrap();
+        let (ours, theirs) = (include_str!("testdata/ours.minisig"), include_str!("testdata/theirs.minisig"));
+        let (body, name) = (b"the new version", "RenderCraft-9.0.0-mac.dmg");
+        signed(key, body, ours, name).unwrap();
+        let no = |r: Result<(), String>, why: &str| assert!(r.as_ref().is_err_and(|e| e.contains(why)), "{r:?}");
+        no(signed(key, b"another version", ours, name), "isn't signed by");
+        no(signed(key, body, theirs, name), "isn't signed by");
+        no(signed(KEY, body, ours, name), "isn't signed by");
+        no(signed(key, body, ours, "RenderCraft-9.1.0-mac.dmg"), "another file");
+        no(signed(key, body, &ours.replace("9.0.0", "9.1.0"), "RenderCraft-9.1.0-mac.dmg"), "isn't signed by");
+        no(signed(key, body, "", name), "isn't signed as");
     }
 
     #[test]
@@ -363,12 +412,11 @@ mod tests {
         let Some(d) = env("SKETCHCRAFT_TRY_RENDERCRAFT") else { return };
         let app = d.join(if cfg!(target_os = "macos") { "RenderCraft.app" } else if cfg!(windows) { "RenderCraft.exe" } else { "rendercraft" });
         let work = temp("real");
-        let (about, file) = (work.join("a.json"), work.join(format!("new{MINE}")));
+        let about = work.join("a.json");
         download(LATEST, &about, 30).unwrap();
         let (url, digest) = pick(&serde_json::from_slice(&std::fs::read(&about).unwrap()).unwrap()).unwrap();
-        download(&url, &file, 900).unwrap();
-        let got: String = Sha256::digest(std::fs::read(&file).unwrap()).iter().map(|b| format!("{b:02x}")).collect();
-        assert_eq!(got, digest);
+        assert!(fetch(&url, &"0".repeat(64), &work).unwrap_err().contains("isn't what was released"));
+        let file = fetch(&url, &digest, &work).unwrap();
         for _ in 0..2 {
             put(&file, &work, &app).unwrap();
             remove(&work.join("disk"));

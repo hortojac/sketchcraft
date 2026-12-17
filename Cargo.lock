@@ -3935,6 +3935,7 @@ dependencies = [
  "base64 0.22.1",
  "hidapi",
  "image",
+ "minisign-verify",
  "serde",
  "serde_json",
  "sha2",

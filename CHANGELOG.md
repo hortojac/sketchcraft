@@ -31,7 +31,7 @@ What changed in each SketchCraft release, newest first. The format follows
   model in RenderCraft, this project's free app for realistic pictures and films, from the view you are in. Unsaved
   changes come along. Choose it again after a change and the same window updates, with the lights and film you made
   there kept. If RenderCraft isn't on your computer, SketchCraft asks once, then downloads it from its releases page,
-  checks it and opens it. On Mac, Windows and Linux.
+  checks that it is signed by its maker and opens it. On Mac, Windows and Linux.
 
 ### Fixed
 - **Making a component keeps everything in the group.** Loose lines, and components placed inside the group, were deleted
