@@ -3962,6 +3962,7 @@ export default function Viewport(props: Props) {
     const op = st.current.op;
     if (op?.t !== "rotate" || !op.ref) return;
     st.current.op = null;
+    st.current.lock = null; // the axis lock was for this turn only (#818)
     if (live.current.tool === "protractor" || op.copy) clearPreview();
     if (live.current.tool === "protractor") {
       // an angled guide line through the center
@@ -4648,6 +4649,42 @@ export default function Viewport(props: Props) {
       L.onMeasure(tl(op.copy ? "menu.copy" : "vp.m.distance"), fmt(op.delta.length()));
       return;
     };
+    // The rotation plane's normal: the locked axis if an arrow key is held (the
+    // protractor's axis lock, #818), else the face under the cursor, else up.
+    const rotateNormal = (sn: Snap): THREE.Vector3 => (st.current.lock != null ? AXES[st.current.lock].clone() : sn.face ? V(sn.face.normal) : UP.clone());
+    /** Which world axis (red/green/blue) a direction lies on, or null when it is off-axis. */
+    const axisOfNormal = (n: THREE.Vector3): Axis | null => {
+      for (let i = 0; i < 3; i++) if (Math.abs(n.dot(AXES[i])) > 0.999) return i as Axis;
+      return null;
+    };
+    /** World length of one screen pixel at a point, so a gizmo holds its on-screen size as you zoom. */
+    const worldPerPixel = (p: THREE.Vector3): number => {
+      const cam = t.current!.camera;
+      const h = rect().height || 1;
+      if ((cam as THREE.OrthographicCamera).isOrthographicCamera) {
+        const o = cam as THREE.OrthographicCamera;
+        return (o.top - o.bottom) / o.zoom / h;
+      }
+      const pc = cam as THREE.PerspectiveCamera;
+      return (2 * Math.tan(THREE.MathUtils.degToRad(pc.fov) / 2) * pc.position.distanceTo(p)) / h;
+    };
+    /** The Rotate/Protractor dial drawn in its turning plane: a graduated ring ticked every
+     *  5°, longer every 15°, coloured by its axis when axis-aligned, neutral otherwise (#818). */
+    const protractorDial = (center: THREE.Vector3, n: THREE.Vector3): void => {
+      const [u, v] = basis(n);
+      const axis = axisOfNormal(n);
+      const col = axis != null ? AXIS_COLORS[axis] : 0x8a8ea0;
+      const radius = Math.max(1e-3, worldPerPixel(center) * 96);
+      const at = (deg: number, r: number) => center.clone().addScaledVector(u, Math.cos(THREE.MathUtils.degToRad(deg)) * r).addScaledVector(v, Math.sin(THREE.MathUtils.degToRad(deg)) * r);
+      T.preview.add(polyline(Array.from({ length: 96 }, (_, i) => at((i / 96) * 360, radius)), col, true));
+      const ticks: number[] = [];
+      for (let d = 0; d < 360; d += 5) {
+        const a = at(d, d % 15 === 0 ? radius * 0.86 : radius * 0.93);
+        const b = at(d, radius);
+        ticks.push(a.x, a.y, a.z, b.x, b.y, b.z);
+      }
+      T.preview.add(lines(ticks, col, false));
+    };
     /** Rotate's start or end point: a snapped point (endpoint, midpoint, on an edge…) laid into the turning plane, or
      *  where the pointer meets that plane when nothing is near */
     const rotatePoint = (E: InferEnv, e: { clientX: number; clientY: number }, op: { center: THREE.Vector3; n: THREE.Vector3 }): { p: THREE.Vector3; snap: Snap | null } | null => {
@@ -4660,15 +4697,15 @@ export default function Viewport(props: Props) {
       const q = ray(e).intersectPlane(plane, new THREE.Vector3());
       return q ? { p: q, snap: null } : null;
     };
-    const moveRotate = ({ e, L, E, op }: MoveArgs<"rotate">) => {
+    const moveRotate = ({ e, L, E, op, lock }: MoveArgs<"rotate">) => {
+      // before the reference arm is set, an arrow key still re-aims the turning plane (#818)
+      if (op.ref == null && lock != null) op.n.copy(AXES[lock]);
       // the start and end points snap like any other point (#515), then lie flat in the turning plane
       const at = rotatePoint(E, e, op);
       if (!at) return;
       const q = at.p;
-      const [u, v] = basis(op.n);
       const R = Math.max(0.5, q.distanceTo(op.center));
-      const ring = Array.from({ length: 48 }, (_, i) => op.center.clone().addScaledVector(u, Math.cos((i / 48) * Math.PI * 2) * R).addScaledVector(v, Math.sin((i / 48) * Math.PI * 2) * R));
-      T.preview.add(polyline(ring, 0x3e63dd, true));
+      protractorDial(op.center, op.n);
       if (at.snap) showSnap(at.snap);
       else setHint(null);
       if (!op.ref) {
@@ -4680,9 +4717,8 @@ export default function Viewport(props: Props) {
       const a0 = op.ref.clone().sub(op.center);
       const a1 = q.clone().sub(op.center);
       let ang = THREE.MathUtils.radToDeg(Math.atan2(a0.clone().cross(a1).dot(op.n), a0.dot(a1)));
-      // free pointing rounds to 15° steps near them; a snapped point means exactly that point's angle
-      const s15 = Math.round(ang / 15) * 15;
-      if (!at.snap && Math.abs(ang - s15) < 2.5) ang = s15;
+      // free pointing settles on the nearest 5° gradation; a snapped point keeps that point's exact angle (#818)
+      if (!at.snap) ang = Math.round(ang / 5) * 5;
       op.angle = ang;
       T.preview.add(polyline([op.center, op.ref], 0x8a8ea0));
       T.preview.add(polyline([op.center, q], ACCENT));
@@ -4927,6 +4963,9 @@ export default function Viewport(props: Props) {
       if (["axes", "line", "freehand", "spline", "arc", "arccenter", "arc3", "pie", "rect", "rrect", "circle", "polygon", "torus", "tape", "dimension", "text", "move", "rotate", "scale", "place", "wall", "stairs", "column", "protractor"].includes(L.tool)) {
         const sn = infer(E, e, {});
         showSnap(sn);
+        // Rotate/Protractor: show the graduated dial where a click would drop the centre, so the
+        // turning plane (and any axis lock) is visible before the first click (#818)
+        if (L.tool === "rotate" || L.tool === "protractor") protractorDial(sn.p, rotateNormal(sn));
         // placing a fixture near a wall: say it will sit against it
         const spot = L.tool === "place" ? fixtureSpot(L.placeAsset, sn, e.shiftKey) : null;
         if (spot?.wall) {
@@ -5253,7 +5292,7 @@ export default function Viewport(props: Props) {
         return;
       }
       const sn = infer(E, e, {});
-      st.current.op = { t: "rotate", center: sn.p, n: sn.face ? V(sn.face.normal) : UP.clone(), ref: null, angle: 0, ids: [] };
+      st.current.op = { t: "rotate", center: sn.p, n: rotateNormal(sn), ref: null, angle: 0, ids: [] };
       return;
     };
     const downMove = async ({ e, L, E, op, sel }: DownArgs) => {
@@ -5307,7 +5346,7 @@ export default function Viewport(props: Props) {
       const ids = selIds(s2);
       const sn = infer(E, e, {});
       if (L.tool === "move") st.current.op = { t: "move", base: sn.p, ids, delta: new THREE.Vector3(), copy: e.altKey || e.ctrlKey };
-      else st.current.op = { t: "rotate", center: sn.p, n: sn.face ? V(sn.face.normal) : UP.clone(), ref: null, angle: 0, ids, copy: e.altKey || e.ctrlKey };
+      else st.current.op = { t: "rotate", center: sn.p, n: rotateNormal(sn), ref: null, angle: 0, ids, copy: e.altKey || e.ctrlKey };
       return;
     };
     const downTape = async ({ e, E, op }: DownArgs) => {
