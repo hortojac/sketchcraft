@@ -375,9 +375,68 @@ pub(crate) fn download(plugin: &str, url: &str) -> Result<Vec<u8>> {
     download_in_process(&agent_of(plugin), url, TOTAL_SECS)
 }
 
+// ---- Signed official downloads (#816) ----
+//
+// The plugin library and the Warehouse are served from the project's own site, and every file the app takes from there
+// is already checked against a size and a SHA-256 in the index. That trusts the index, which trusts the site: a site or
+// CDN compromise could serve a different index, and a different plugin or model with it. So every official download also
+// carries a minisign signature at `<url>.minisig`, made with the project's key (the same one the app updater trusts), and
+// the app refuses a file the project did not sign. The browser build does no downloads, so none of this is built for it.
+
+/// The project's minisign public key, compiled in: the raw key line of app/src-tauri/tauri.conf.json's updater `pubkey`.
+#[cfg(not(target_family = "wasm"))]
+const PROJECT_KEY: &str = "RWQccND4PJ6jf6OMImxcpF9608i163I/ylAjum+4yPAkiF6IfiIhl2nR";
+
+/// While the site is being rolled over to serving signatures, a download with no `.minisig` is allowed (a signature that
+/// IS there must still verify, and the size and SHA-256 checks still run). Flip to `true` once every official file is
+/// signed, to refuse an unsigned one outright.
+#[cfg(not(target_family = "wasm"))]
+const REQUIRE_SIGNATURE: bool = false;
+
+/// Check that `signature` (a minisign `.minisig`) signs `body` with `key`. The signature covers the bytes only; a file
+/// served under the wrong name is caught by the SHA-256 the signed index lists for it, so the trusted comment is not read.
+#[cfg(not(target_family = "wasm"))]
+fn verify_signature(key: &str, body: &[u8], signature: &str) -> Result<()> {
+    use minisign_verify::{PublicKey, Signature};
+    let key = PublicKey::from_base64(key).map_err(|_| anyhow::anyhow!("this copy has no key to check downloads with"))?;
+    let sig = Signature::decode(signature).map_err(|_| anyhow::anyhow!("that download's signature can't be read, so it wasn't used"))?;
+    key.verify(body, &sig, false).map_err(|_| anyhow::anyhow!("that download isn't signed by the project, so it wasn't used"))
+}
+
+/// Download an official file (the plugin library or the Warehouse) and check the project signed it. The signature is a
+/// `<url>.minisig` beside the file; a missing one is allowed only while `REQUIRE_SIGNATURE` is false.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn download_official(scope: &str, url: &str) -> Result<Vec<u8>> {
+    let bytes = download(scope, url)?;
+    match download(scope, &format!("{url}.minisig")) {
+        Ok(sig) => verify_signature(PROJECT_KEY, &bytes, &String::from_utf8_lossy(&sig))?,
+        Err(e) if REQUIRE_SIGNATURE => return Err(e.context("that download has no signature to check it by, so it wasn't used")),
+        Err(_) => {} // soft rollout: the site may not serve signatures yet; the caller still checks size and SHA-256
+    }
+    Ok(bytes)
+}
+
+#[cfg(target_family = "wasm")]
+pub(crate) fn download_official(_scope: &str, _url: &str) -> Result<Vec<u8>> {
+    bail!("downloads need the desktop app, not the browser")
+}
+
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_project_signed_download_passes() {
+        // a key and signature made for a test and thrown away (shared with the RenderCraft check, over `the new version`)
+        let key = include_str!("testdata/key.pub").trim().lines().last().unwrap();
+        let sig = include_str!("testdata/ours.minisig");
+        let body = b"the new version";
+        verify_signature(key, body, sig).expect("the file as signed verifies");
+        assert!(verify_signature(key, b"a tampered file", sig).is_err(), "changed bytes are caught");
+        assert!(verify_signature(PROJECT_KEY, body, sig).is_err(), "another key does not verify it");
+        assert!(verify_signature(key, body, "not a signature").is_err(), "a signature we can't read is refused");
+        assert!(verify_signature("not a key", body, sig).is_err(), "a key we can't read is refused");
+    }
 
     #[test]
     fn every_way_of_downloading_answers_to_the_same_checker() {

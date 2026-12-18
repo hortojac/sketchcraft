@@ -3963,6 +3963,7 @@ dependencies = [
  "glam",
  "image",
  "libc",
+ "minisign-verify",
  "pdf-writer",
  "quick-xml",
  "serde",
