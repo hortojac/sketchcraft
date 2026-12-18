@@ -27,7 +27,9 @@ The RenderCraft version: RenderCraft in one click, Scripts, Share a model, and S
   as a form. Add it to your own plugins, or save a .zip to give to someone. (Refs #786)
 - **Share a model.** **File › Share a model** offers a model you made to the Warehouse, whole or just what is selected.
   You see a picture of what will be sent and a list of what stays behind, put it in the public domain, sign in with
-  GitHub, and it arrives as a pull request in your name. We look at each one before it is listed. Desktop app only. (#298)
+  GitHub, and it arrives as a pull request in your name. We look at each one before it is listed. Desktop app only. Once
+  merged it appears in the Warehouse within minutes, in the app and on the website, under **Community › Shared by builders**
+  with your name on its card (search finds it by your name too). The first one is a table die. (#298)
 - **SketchUp LayOut files open.** A `.layout` file opens straight into SketchCraft: its linework, filled shapes, text,
   dimensions and pictures become parts of the model you can edit, its layers become tags, and every page becomes a sheet
   in the Layout workspace at its own size. From File › Open or Import, or a double-click on the file. Thanks to

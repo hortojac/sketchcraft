@@ -3639,6 +3639,7 @@ export default {
   "wh.insert": "Insert",
   "wh.sizes": "Size",
   "wh.standard": "Standard",
+  "wh.by": "by {name}",
   "wh.placeIt": "{name}: click in the model to place it.",
   "wh.cantGet": "Couldn’t get {name}. Check your connection and try again.",
   "menu.shareModel": "Share a model…",

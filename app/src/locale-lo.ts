@@ -3639,6 +3639,7 @@ export default {
   "wh.insert": "ແຊກ",
   "wh.sizes": "ຂະໜາດ",
   "wh.standard": "ມາດຕະຖານ",
+  "wh.by": "ໂດຍ {name}",
   "wh.placeIt": "{name}: ກົດໃນແບບຈຳລອງເພື່ອວາງ.",
   "wh.cantGet": "ດຶງ {name} ບໍ່ໄດ້. ກວດສອບການເຊື່ອມຕໍ່ ແລ້ວລອງໃໝ່.",
   "menu.shareModel": "ແບ່ງປັນແບບຈຳລອງ…",

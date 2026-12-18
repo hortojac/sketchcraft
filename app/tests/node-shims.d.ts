@@ -8,6 +8,9 @@ declare module "node:fs" {
     readdirSync(p: string): string[];
     mkdtempSync(prefix: string): string;
     rmSync(p: string, o: { recursive: boolean; force: boolean }): void;
+    mkdirSync(p: string, o?: { recursive: boolean }): void;
+    writeFileSync(p: string, data: string): void;
+    symlinkSync(target: string, p: string): void;
     existsSync(p: string): boolean;
     statSync(p: string): { size: number };
   };

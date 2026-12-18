@@ -3640,6 +3640,7 @@ export default {
   "wh.insert": "Ekle",
   "wh.sizes": "Boyut",
   "wh.standard": "Standart",
+  "wh.by": "yapan: {name}",
   "wh.placeIt": "{name}: yerleştirmek için modelin içinde tıklayın.",
   "wh.cantGet": "{name} alınamadı. Bağlantınızı kontrol edip tekrar deneyin.",
   "menu.shareModel": "Model paylaş…",

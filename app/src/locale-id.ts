@@ -3640,6 +3640,7 @@ export default {
   "wh.insert": "Sisipkan",
   "wh.sizes": "Ukuran",
   "wh.standard": "Standar",
+  "wh.by": "oleh {name}",
   "wh.placeIt": "{name}: klik di model untuk menempatkannya.",
   "wh.cantGet": "Tidak dapat mengambil {name}. Periksa koneksi Anda lalu coba lagi.",
   "menu.shareModel": "Bagikan model…",

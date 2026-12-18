@@ -3640,6 +3640,7 @@ export default {
   "wh.insert": "插入",
   "wh.sizes": "尺寸",
   "wh.standard": "标准",
+  "wh.by": "作者：{name}",
   "wh.placeIt": "{name}：在模型中点击以放置。",
   "wh.cantGet": "无法获取 {name}。请检查网络后重试。",
   "menu.shareModel": "分享模型…",

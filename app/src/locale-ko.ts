@@ -3640,6 +3640,7 @@ export default {
   "wh.insert": "삽입",
   "wh.sizes": "크기",
   "wh.standard": "표준",
+  "wh.by": "만든 사람: {name}",
   "wh.placeIt": "{name}: 모델 안을 클릭하여 배치하세요.",
   "wh.cantGet": "{name}을(를) 가져오지 못했습니다. 연결을 확인하고 다시 시도하세요.",
   "menu.shareModel": "모델 공유…",

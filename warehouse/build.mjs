@@ -79,6 +79,8 @@ for (const entry of await loadRecipes()) {
   categories.get(meta.category).set(meta.pack, pack);
 }
 
+// (models people shared, #298, are not here: they are the community feed, tools/community/feed.mjs, which the app and the
+// site read live)
 if (failures) { console.error(`${failures} problem(s); nothing indexed`); process.exit(1); }
 if (!checkOnly) {
   const index = {

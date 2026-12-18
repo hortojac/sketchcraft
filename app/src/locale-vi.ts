@@ -3640,6 +3640,7 @@ export default {
   "wh.insert": "Chèn",
   "wh.sizes": "Kích thước",
   "wh.standard": "Tiêu chuẩn",
+  "wh.by": "của {name}",
   "wh.placeIt": "{name}: nhấp vào mô hình để đặt.",
   "wh.cantGet": "Không thể lấy {name}. Hãy kiểm tra kết nối và thử lại.",
   "menu.shareModel": "Chia sẻ mô hình…",

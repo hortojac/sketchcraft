@@ -3640,6 +3640,7 @@ export default {
   "wh.insert": "挿入",
   "wh.sizes": "サイズ",
   "wh.standard": "標準",
+  "wh.by": "作成：{name}",
   "wh.placeIt": "{name}：モデル内をクリックして配置します。",
   "wh.cantGet": "{name} を取得できませんでした。接続を確認して、もう一度お試しください。",
   "menu.shareModel": "モデルを共有…",

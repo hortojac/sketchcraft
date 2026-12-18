@@ -26,6 +26,11 @@ function Card({ m, units, busy, onInsert }: { m: WarehouseModel; units: string; 
       )}
       <div className="lib-card-body">
         <h3 title={m.description || undefined}>{m.name}</h3>
+        {m.by && (
+          <span className="muted small" data-testid={`wh-by-${m.id}`}>
+            {t("wh.by").replace("{name}", () => m.by ?? "")}
+          </span>
+        )}
         <span className="muted small" data-testid={`wh-size-${m.id}`}>
           {sizeText(v.size, units)}
         </span>

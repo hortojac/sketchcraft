@@ -3640,6 +3640,7 @@ export default {
   "wh.insert": "Inserir",
   "wh.sizes": "Tamanho",
   "wh.standard": "Padrão",
+  "wh.by": "por {name}",
   "wh.placeIt": "{name}: clique no modelo para posicioná-lo.",
   "wh.cantGet": "Não foi possível obter {name}. Verifique sua conexão e tente novamente.",
   "menu.shareModel": "Partilhar um modelo…",

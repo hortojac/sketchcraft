@@ -10,8 +10,14 @@
 //!
 //! These are the person's (the app's) commands only: plugins and agents can't call them (core/src/policy.rs), and in a
 //! group build they never leave the machine they were asked on (app/src/group/filter.ts).
+//! Models people shared (#298) come from a second index, the community feed: the sketchcraft repository's
+//! `community-feed` branch, which `.github/workflows/community-feed.yml` rebuilds whenever a shared model is merged, so a
+//! merged model shows without the site being rebuilt. It is read the same way (fixed address, same checks, its own kept
+//! copy) and its category is shown after the site's; a model id the site already has is left out of it.
+//!
 //! `SKETCHCRAFT_WAREHOUSE` may name a local folder that stands in for the site (tests, and trying a build before it is
-//! published): its index.json, and the files the entries name, read from that folder.
+//! published): its index.json, and the files the entries name, read from that folder (the feed's from its
+//! `community-feed` sub-folder).
 
 use crate::plugcatalog::{clean, plain_id, short, text};
 use anyhow::{bail, Context, Result};
@@ -21,7 +27,20 @@ use std::io::Read;
 use std::path::PathBuf;
 
 const BASE: &str = "https://trysketchcraft.com/warehouse/";
+/// The community feed (#298): raw files of a branch, served with CORS, so the website reads it too.
+const COMMUNITY_BASE: &str = "https://raw.githubusercontent.com/jasonsutter87/sketchcraft/community-feed/";
 const INDEX: &str = "index.json";
+/// The feed's index as it is kept beside the site's.
+const COMMUNITY_KEPT: &str = "community.json";
+/// The category of shared models.
+const COMMUNITY_ID: &str = "community";
+
+/// Which index an entry came from (its files are fetched from the same place).
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Source {
+    Site,
+    Community,
+}
 /// The index version this app reads.
 const VERSION: u64 = 1;
 /// A bigger index than this isn't one.
@@ -70,11 +89,13 @@ fn read_capped(file: &std::path::Path, max: usize) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Download `path` from the site (or read it from the local stand-in).
-fn get(path: &str, max: usize) -> Result<Vec<u8>> {
-    let bytes = match local_site() {
-        Some(dir) => read_capped(&dir.join(path), max).with_context(|| format!("the warehouse has no {}", short(path)))?,
-        None => crate::plugnet::download("warehouse", &format!("{BASE}{path}"))?,
+/// Download `path` from the site or the feed (or read it from the local stand-in).
+fn get(source: Source, path: &str, max: usize) -> Result<Vec<u8>> {
+    let bytes = match (local_site(), source) {
+        (Some(dir), Source::Site) => read_capped(&dir.join(path), max).with_context(|| format!("the warehouse has no {}", short(path)))?,
+        (Some(dir), Source::Community) => read_capped(&dir.join("community-feed").join(path), max).with_context(|| format!("the community feed has no {}", short(path)))?,
+        (None, Source::Site) => crate::plugnet::download("warehouse", &format!("{BASE}{path}"))?,
+        (None, Source::Community) => crate::plugnet::download("warehouse", &format!("{COMMUNITY_BASE}{path}"))?,
     };
     if bytes.len() > max {
         bail!("{} is bigger than the warehouse allows", short(path));
@@ -131,7 +152,12 @@ fn model(v: &Value) -> Option<Value> {
         return None;
     }
     let tags: Vec<String> = v["tags"].as_array().map(|a| a.iter().filter_map(|x| text(x, 30)).take(MAX_TAGS).collect()).unwrap_or_default();
-    Some(json!({"id": id, "name": text(&v["name"], 80)?, "description": text(&v["description"], 400).unwrap_or_default(), "tags": tags, "variants": variants}))
+    let mut m = json!({"id": id, "name": text(&v["name"], 80)?, "description": text(&v["description"], 400).unwrap_or_default(), "tags": tags, "variants": variants});
+    // who made it, for a model someone shared (#298)
+    if let Some(by) = text(&v["by"], 80) {
+        m["by"] = json!(by);
+    }
+    Some(m)
 }
 
 /// The `name`d, `id`ed entry of a category or pack, if whole (a plain id, not seen before in `seen`).
@@ -191,11 +217,49 @@ fn kept_index() -> Result<Vec<u8>> {
     read_capped(&cache_dir().join(INDEX), MAX_INDEX_BYTES).context("the warehouse hasn't been looked at yet")
 }
 
+/// The site's categories and the feed's, as one list: the site's own "community" category gives way to the feed's, and
+/// a shared model whose id the site already uses is left out.
+fn merged(site: Vec<Value>, feed: Vec<Value>) -> Vec<Value> {
+    let mut out: Vec<Value> = site.into_iter().filter(|c| c["id"] != COMMUNITY_ID).collect();
+    let taken: HashSet<String> = ids(&out).collect();
+    for mut c in feed.into_iter().filter(|c| c["id"] == COMMUNITY_ID) {
+        for p in c["packs"].as_array_mut().into_iter().flatten() {
+            if let Some(models) = p["models"].as_array_mut() {
+                models.retain(|m| !taken.contains(m["id"].as_str().unwrap_or_default()));
+            }
+        }
+        if let Some(packs) = c["packs"].as_array_mut() {
+            packs.retain(|p| p["models"].as_array().is_some_and(|m| !m.is_empty()));
+        }
+        if c["packs"].as_array().is_some_and(|p| !p.is_empty()) {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn ids(categories: &[Value]) -> impl Iterator<Item = String> + '_ {
+    categories.iter().flat_map(|c| c["packs"].as_array().into_iter().flatten()).flat_map(|p| p["models"].as_array().into_iter().flatten()).filter_map(|m| m["id"].as_str().map(String::from))
+}
+
+/// The community feed, fresh or the copy kept from last time: nothing when neither is there (it only adds to the site's).
+fn community() -> Vec<Value> {
+    let cache = cache_dir().join(COMMUNITY_KEPT);
+    match get(Source::Community, INDEX, MAX_INDEX_BYTES).and_then(|b| parse(&b).map(|c| (b, c))) {
+        Ok((b, cats)) => {
+            std::fs::create_dir_all(cache_dir()).ok();
+            crate::safety::write_atomic(&cache, &b).ok();
+            cats
+        }
+        Err(_) => read_capped(&cache, MAX_INDEX_BYTES).ok().and_then(|b| parse(&b).ok()).unwrap_or_default(),
+    }
+}
+
 /// The warehouse, fresh from the site when it can be reached and otherwise the copy kept from last time (`offline`: true,
 /// with `error` saying why). An error only when neither is there.
 pub fn browse() -> Result<Value> {
     let cache = cache_dir().join(INDEX);
-    let (bytes, offline, error) = match get(INDEX, MAX_INDEX_BYTES).and_then(|b| parse(&b).map(|_| b)) {
+    let (bytes, offline, error) = match get(Source::Site, INDEX, MAX_INDEX_BYTES).and_then(|b| parse(&b).map(|_| b)) {
         Ok(b) => {
             std::fs::create_dir_all(cache_dir()).ok();
             crate::safety::write_atomic(&cache, &b).ok();
@@ -207,12 +271,12 @@ pub fn browse() -> Result<Value> {
         },
     };
     let license = serde_json::from_slice::<Value>(&bytes).ok().and_then(|v| text(&v["license"], 40));
-    Ok(json!({"categories": parse(&bytes)?, "license": license, "offline": offline, "error": error.map(|e| clean(&e, 300))}))
+    Ok(json!({"categories": merged(parse(&bytes)?, community()), "license": license, "offline": offline, "error": error.map(|e| clean(&e, 300))}))
 }
 
 /// `file` of a variant, checked against what the index lists: kept on disk by its SHA-256 (a kept copy is checked again
 /// before every use, so a changed file is fetched afresh), refused unless its size and SHA-256 are the index's.
-fn verified(file: &Value, exts: &[&str], max: usize, folder: &str) -> Result<(Vec<u8>, PathBuf)> {
+fn verified(source: Source, file: &Value, exts: &[&str], max: usize, folder: &str) -> Result<(Vec<u8>, PathBuf)> {
     let f = listed(file, exts, max).context("the warehouse's entry is damaged")?;
     let name = f.path.rsplit('/').next().unwrap_or_default();
     let kept = cache_dir().join(folder).join(&f.sha256).join(name);
@@ -222,7 +286,7 @@ fn verified(file: &Value, exts: &[&str], max: usize, folder: &str) -> Result<(Ve
             return Ok((b, kept));
         }
     }
-    let bytes = get(&f.path, max)?;
+    let bytes = get(source, &f.path, max)?;
     if !good(&bytes) {
         bail!("the download of {} doesn't match the warehouse's fingerprint, so it wasn't used", short(name));
     }
@@ -231,8 +295,9 @@ fn verified(file: &Value, exts: &[&str], max: usize, folder: &str) -> Result<(Ve
     Ok((bytes, kept))
 }
 
-/// The variant's entry in the kept index (a fresh look when there is none).
-fn variant_for(model: &str, variant: &str) -> Result<Value> {
+/// The variant's entry in the kept indexes (a fresh look when there is none), and where its files come from: the site's
+/// first, then the feed's (as `merged` shows them).
+fn variant_for(model: &str, variant: &str) -> Result<(Value, Source)> {
     let bytes = match kept_index() {
         Ok(b) => b,
         Err(_) => {
@@ -240,25 +305,30 @@ fn variant_for(model: &str, variant: &str) -> Result<Value> {
             kept_index()?
         }
     };
-    let cats = parse(&bytes)?;
-    find(&cats, model, variant).cloned().with_context(|| format!("{} ({}) isn't in the warehouse", short(model), short(variant)))
+    let site: Vec<Value> = parse(&bytes)?.into_iter().filter(|c| c["id"] != COMMUNITY_ID).collect();
+    if let Some(v) = find(&site, model, variant) {
+        return Ok((v.clone(), Source::Site));
+    }
+    let feed = read_capped(&cache_dir().join(COMMUNITY_KEPT), MAX_INDEX_BYTES).ok().and_then(|b| parse(&b).ok()).unwrap_or_default();
+    let feed = merged(site, feed).into_iter().filter(|c| c["id"] == COMMUNITY_ID).collect::<Vec<_>>();
+    find(&feed, model, variant).cloned().map(|v| (v, Source::Community)).with_context(|| format!("{} ({}) isn't in the warehouse", short(model), short(variant)))
 }
 
 /// The model's file, downloaded (once), checked and kept: its path on this machine, for `insert_file`.
 pub fn fetch(model: &str, variant: &str) -> Result<Value> {
-    let v = variant_for(model, variant)?;
-    let (_, path) = verified(&v["model"], MODEL_EXT, MAX_MODEL_BYTES, "models")?;
+    let (v, source) = variant_for(model, variant)?;
+    let (_, path) = verified(source, &v["model"], MODEL_EXT, MAX_MODEL_BYTES, "models")?;
     Ok(json!({"path": path.to_string_lossy()}))
 }
 
 /// The variant's picture as a data: URL the page can show.
 pub fn picture(model: &str, variant: &str) -> Result<Value> {
     use base64::Engine as _;
-    let v = variant_for(model, variant)?;
+    let (v, source) = variant_for(model, variant)?;
     if v["thumbnail"].is_null() {
         bail!("{} has no picture", short(model));
     }
-    let (bytes, _) = verified(&v["thumbnail"], PICTURE_EXT, MAX_PICTURE_BYTES, "pictures")?;
+    let (bytes, _) = verified(source, &v["thumbnail"], PICTURE_EXT, MAX_PICTURE_BYTES, "pictures")?;
     let kind = match bytes.as_slice() {
         [0xff, 0xd8, 0xff, ..] => "image/jpeg",
         [0x89, b'P', b'N', b'G', ..] => "image/png",
@@ -370,6 +440,33 @@ mod tests {
         let cats = parse(&index(vec![m])).unwrap();
         assert_eq!(cats[0]["packs"][0]["models"][0]["name"], "Cone!");
         assert_eq!(cats[0]["packs"][0]["models"][0]["description"].as_str().unwrap().len(), 400);
+    }
+
+    #[test]
+    fn a_shared_model_keeps_its_builders_name_cleaned() {
+        let mut m = cone();
+        m["by"] = json!("Jason\u{202e} Sutter");
+        let cats = parse(&index(vec![m, cone()])).unwrap();
+        let models = &cats[0]["packs"][0]["models"];
+        assert_eq!(models[0]["by"], "Jason Sutter");
+        assert!(models[1].get("by").is_none(), "a recipe's model has no builder's name");
+    }
+
+    #[test]
+    fn the_feed_adds_its_community_category_after_the_sites_own() {
+        let site = parse(&index(vec![cone()])).unwrap();
+        let mut die = cone();
+        die["id"] = json!("table-die-7dd14a55");
+        die["by"] = json!("Jason Sutter");
+        let feed = |models: Vec<Value>| parse(json!({"version": 1, "categories": [{"id": "community", "name": "Community", "packs": [{"id": "shared-by-builders", "name": "Shared by builders", "models": models}]}, {"id": "urban", "name": "Urban", "packs": [{"id": "x", "name": "X", "models": [cone()]}]}]}).to_string().as_bytes()).unwrap();
+        let all = merged(site.clone(), feed(vec![die.clone(), cone()]));
+        assert_eq!(all.iter().map(|c| c["id"].as_str().unwrap()).collect::<Vec<_>>(), ["urban", "community"], "only the feed's community category");
+        let shared = &all[1]["packs"][0]["models"];
+        assert_eq!(shared.as_array().unwrap().len(), 1, "an id the site has is left out");
+        assert_eq!(shared[0]["by"], "Jason Sutter");
+        // nothing shared yet, or only ids the site has: no empty category
+        assert_eq!(merged(site.clone(), feed(vec![cone()])).len(), 1);
+        assert_eq!(merged(site, vec![]).len(), 1);
     }
 
     #[test]

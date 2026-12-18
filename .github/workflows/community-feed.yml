@@ -1,0 +1,43 @@
+name: Community feed
+
+# Every model people shared and we merged (#298), published as a small warehouse index that the app and the website read
+# live: tools/community/feed.mjs builds it, and it is pushed (replacing what was there) to the `community-feed` branch,
+# served from raw.githubusercontent.com. Runs only after a merge into develop: what it reads has been checked and looked at.
+
+on:
+  push:
+    branches: [develop]
+    paths: ["warehouse/community/**", "warehouse/lib/community.mjs", "tools/community/feed.mjs", ".github/workflows/community-feed.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: community-feed
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'jasonsutter87/sketchcraft'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The engine
+        run: cargo build --locked --release -p sketchcraft-core --bin sketchcraft
+      - name: Build the feed
+        run: node tools/community/feed.mjs target/release/sketchcraft feed
+      - name: Publish it to the community-feed branch
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          FROM: ${{ github.sha }}
+        run: |
+          cd feed
+          git init -q -b community-feed
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Community feed from $FROM"
+          git push -q -f "https://x-access-token:${TOKEN}@github.com/${REPO}.git" community-feed

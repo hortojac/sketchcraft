@@ -3640,6 +3640,7 @@ export default {
   "wh.insert": "Invoegen",
   "wh.sizes": "Maat",
   "wh.standard": "Standaard",
+  "wh.by": "door {name}",
   "wh.placeIt": "{name}: klik in het model om het te plaatsen.",
   "wh.cantGet": "{name} kon niet worden opgehaald. Controleer je verbinding en probeer het opnieuw.",
   "menu.shareModel": "Een model delen…",
