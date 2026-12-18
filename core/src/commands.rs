@@ -1257,7 +1257,13 @@ impl Engine {
             }
             Ok(Err(e)) => {
                 restore(self, saved);
-                json!({"ok": false, "error": e.to_string()})
+                let mut v = json!({"ok": false, "error": e.to_string()});
+                // a save refused because the file changed on disk: the app asks the person what to do (see `Save`)
+                if let Some(c) = e.downcast_ref::<files::FileConflict>() {
+                    v["conflict"] = json!(c.kind());
+                    v["found"] = json!(c.found.map(|s| s.to_token()));
+                }
+                v
             }
             Err(panic) if crate::deadline::is_exceeded(&*panic) => {
                 restore(self, saved);
