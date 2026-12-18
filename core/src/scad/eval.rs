@@ -955,7 +955,15 @@ fn eval_module(ctx: &Ctx, scope: &Rc<Scope>, name: &str, args: &[Arg], kids: &Rc
                 Ok(Shape::Flat(flat))
             }
         }
-        "resize" | "minkowski" | "surface" => {
+        "minkowski" => {
+            let kids: Vec<Shape> = kid(ctx)?.into_iter().filter(|s| !matches!(s, Shape::Empty)).collect();
+            let mut it = kids.into_iter();
+            match it.next() {
+                None => Ok(Shape::Empty),
+                Some(first) => it.try_fold(first, |acc, b| geom::minkowski(&acc, &b)),
+            }
+        }
+        "resize" | "surface" => {
             bail!("{name} isn't supported yet (coming in a later update)")
         }
 

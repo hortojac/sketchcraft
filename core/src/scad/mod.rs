@@ -112,9 +112,22 @@ mod tests {
     }
 
     #[test]
+    fn minkowski_sums_convex_shapes() {
+        use std::f64::consts::PI;
+        // two cubes sum exactly: [0,10]^3 (+) [0,4]^3 = [0,14]^3
+        near(vol("minkowski() { cube(10); cube(4); }"), 14.0f64.powi(3), "cube (+) cube");
+        // a square rounded by a disk: s^2 + 4*s*r + pi*r^2
+        near(vol("linear_extrude(1) minkowski() { square(10); circle(r = 2, $fn = 128); }"), 100.0 + 80.0 + PI * 4.0, "square (+) disk");
+        // a non-convex operand is refused for now
+        let e = super::run("minkowski() { difference() { cube(10); translate([5, 5, 5]) cube(10); } sphere(1); }", &serde_json::Map::new()).err().unwrap();
+        assert!(e.to_string().contains("convex"), "{e}");
+    }
+
+    #[test]
     fn deferred_ops_say_so() {
-        let e = super::run("minkowski() { cube(1); sphere(1); }", &serde_json::Map::new()).err().unwrap();
-        assert!(e.to_string().contains("minkowski") && e.to_string().contains("later"), "{e}");
+        // resize and surface are still deferred; they report it clearly
+        let e = super::run("resize([10, 0, 0]) cube(1);", &serde_json::Map::new()).err().unwrap();
+        assert!(e.to_string().contains("resize") && e.to_string().contains("later"), "{e}");
     }
 
     #[test]

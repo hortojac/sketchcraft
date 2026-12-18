@@ -633,6 +633,74 @@ pub fn points_of(shape: &Shape) -> Vec<DVec3> {
     }
 }
 
+// ---- minkowski ----
+
+/// The area of a 2D region (outlines minus their holes).
+fn flat_area(flat: &Flat) -> f64 {
+    flat.iter().map(|p| crate::geom::signed_area(&p.outer).abs() - p.holes.iter().map(|h| crate::geom::signed_area(h).abs()).sum::<f64>()).sum()
+}
+
+/// Refuse a 3D shape that isn't convex: a convex mesh equals its own hull, so its volume does.
+fn require_convex_3d(polys: &[Poly], pts: &[DVec3]) -> Result<()> {
+    let v = csg::volume(polys);
+    let hv = csg::volume(&hull_3d(pts)?);
+    if (hv - v).abs() > v.max(1.0) * 0.01 {
+        bail!("minkowski needs convex shapes here, and one isn't yet supported — round or offset a convex piece instead");
+    }
+    Ok(())
+}
+
+/// Refuse a 2D region that isn't convex (holes included).
+fn require_convex_2d(flat: &Flat, pts: &[DVec2]) -> Result<()> {
+    let a = flat_area(flat);
+    let h = hull_2d(pts);
+    let ha = if h.len() >= 3 { crate::geom::signed_area(&h).abs() } else { 0.0 };
+    if (ha - a).abs() > a.max(1.0) * 0.01 {
+        bail!("minkowski needs convex shapes here, and one isn't yet supported — round or offset a convex piece instead");
+    }
+    Ok(())
+}
+
+fn flat_points(flat: &Flat) -> Vec<DVec2> {
+    flat.iter().flat_map(|p| std::iter::once(&p.outer).chain(p.holes.iter())).flatten().copied().collect()
+}
+
+/// The Minkowski sum of two shapes. Correct when both are convex — then the sum is the convex hull of every pairwise
+/// vertex sum — and refused otherwise, since the general (non-convex) sum isn't built yet.
+pub fn minkowski(a: &Shape, b: &Shape) -> Result<Shape> {
+    let cap = |na: usize, nb: usize| -> Result<()> {
+        if na.saturating_mul(nb) > 300_000 {
+            bail!("minkowski's shapes are too detailed — use a coarser $fn");
+        }
+        Ok(())
+    };
+    match (a, b) {
+        (Shape::Empty, _) | (_, Shape::Empty) => Ok(Shape::Empty),
+        (Shape::Solid(pa), Shape::Solid(pb)) => {
+            let (va, vb) = (points_of(a), points_of(b));
+            cap(va.len(), vb.len())?;
+            require_convex_3d(pa, &va)?;
+            require_convex_3d(pb, &vb)?;
+            let sums: Vec<DVec3> = va.iter().flat_map(|&x| vb.iter().map(move |&y| x + y)).collect();
+            Ok(Shape::Solid(hull_3d(&sums)?))
+        }
+        (Shape::Flat(fa), Shape::Flat(fb)) => {
+            let (pa, pb) = (flat_points(fa), flat_points(fb));
+            cap(pa.len(), pb.len())?;
+            require_convex_2d(fa, &pa)?;
+            require_convex_2d(fb, &pb)?;
+            let sums: Vec<DVec2> = pa.iter().flat_map(|&x| pb.iter().map(move |&y| x + y)).collect();
+            let h = hull_2d(&sums);
+            if h.len() < 3 {
+                Ok(Shape::Empty)
+            } else {
+                Ok(Shape::Flat(vec![Poly2 { outer: h, holes: vec![] }]))
+            }
+        }
+        _ => bail!("minkowski can't mix 2D and 3D shapes"),
+    }
+}
+
 // ---- text ----
 
 /// An OutlinePen that collects a glyph's contours as flattened polylines, in em units, shifted by the pen's x.
