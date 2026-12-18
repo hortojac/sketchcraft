@@ -4,8 +4,14 @@
 /* ---------- dark skins: things that were drawn for a light page ---------- */
 
 [data-dark="1"] {
+  // A bold primary button sits on the saturated --accent (light in dark skins),
+  // so its label flips to the dark page colour to stay legible. A *small*
+  // primary button is different: .btn.small paints it with the soft --accent-soft
+  // wash (dark in dark skins) and its own light --accent-ink label. Flipping that
+  // label to --bg too left dark text on a dark wash, so it read as disabled —
+  // the About and update dialogs' buttons (#819). Leave small primary alone.
   .tool.on,
-  .btn.primary {
+  .btn.primary:not(.small) {
     color: var(--bg);
   }
 
