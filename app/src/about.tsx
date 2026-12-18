@@ -16,7 +16,7 @@ const WHERE: [LinkName, string][] = [
 
 // People who fund SketchCraft's code signing (GitHub Sponsors). Named supporters first, then the ones who chose to stay
 // private (shown as "Private sponsor"). Kept by hand, unlike the code thank-you, which is read from git history.
-const SUPPORTERS = ["Alvaro Celis", "Clark Wray"];
+const SUPPORTERS = ["Alvaro Celis", "Clark Wray", "Endi Rabbit"];
 const PRIVATE_SUPPORTERS = 2;
 
 export function AboutDialog({ onClose }: { onClose: () => void }) {
