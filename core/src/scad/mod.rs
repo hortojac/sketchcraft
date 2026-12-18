@@ -91,6 +91,15 @@ mod tests {
     }
 
     #[test]
+    fn offset_grows_and_shrinks() {
+        use std::f64::consts::PI;
+        // growing a 10-square by 1 (round): area = 100 + perimeter*r + pi*r^2 = 100 + 40 + pi
+        near(vol("linear_extrude(1) offset(r = 1, $fn = 128) square(10);"), 100.0 + 40.0 + PI, "offset out");
+        // shrinking a 10-square by 2 leaves a sharp 6x6 = 36
+        near(vol("linear_extrude(1) offset(r = -2, $fn = 128) square(10);"), 36.0, "offset in");
+    }
+
+    #[test]
     fn deferred_ops_say_so() {
         let e = super::run("minkowski() { cube(1); sphere(1); }", &serde_json::Map::new()).err().unwrap();
         assert!(e.to_string().contains("minkowski") && e.to_string().contains("later"), "{e}");

@@ -433,6 +433,67 @@ pub fn project(polys: &[Poly]) -> Flat {
     acc
 }
 
+// ---- offset ----
+
+/// Grow (`r > 0`) or shrink (`r < 0`) a 2D region by `r`, with rounded joins and `seg` sides to a full circle — OpenSCAD's
+/// `offset(r = …)`. Built from the region's boundary dilated by |r| (a disk at every vertex, a band along every edge):
+/// union that with the region to grow it, subtract it to shrink it. Winding-independent, holes included.
+pub fn offset(flat: &Flat, r: f64, seg: usize) -> Flat {
+    if r.abs() < 1e-12 || flat.is_empty() {
+        return flat.to_vec();
+    }
+    let n = seg.max(8);
+    let rad = r.abs();
+    let mut band: Flat = Vec::new();
+    for poly in flat {
+        for ring in std::iter::once(&poly.outer).chain(poly.holes.iter()) {
+            let m = ring.len();
+            if m < 2 {
+                continue;
+            }
+            for i in 0..m {
+                let (a, b) = (ring[i], ring[(i + 1) % m]);
+                band.push(ngon(a, rad, n));
+                let d = b - a;
+                let len = d.length();
+                if len > 1e-12 {
+                    let nrm = DVec2::new(-d.y, d.x) / len * rad; // left normal, length rad
+                    band.push(Poly2 { outer: vec![a - nrm, b - nrm, b + nrm, a + nrm], holes: vec![] });
+                }
+            }
+        }
+    }
+    let band = union_all(band);
+    if band.is_empty() {
+        return flat.to_vec();
+    }
+    flat_boolean(flat.to_vec(), band, if r > 0.0 { Op::Union } else { Op::Subtract })
+}
+
+/// A regular `n`-gon of radius `r` centred at `c`, counter-clockwise.
+fn ngon(c: DVec2, r: f64, n: usize) -> Poly2 {
+    let outer = (0..n)
+        .map(|i| {
+            let t = std::f64::consts::TAU * i as f64 / n as f64;
+            c + DVec2::new(r * t.cos(), r * t.sin())
+        })
+        .collect();
+    Poly2 { outer, holes: vec![] }
+}
+
+/// Union a pile of (possibly overlapping) 2D polygons into a clean region, one at a time so each `geo` call sees valid input.
+fn union_all(polys: Flat) -> Flat {
+    let mut it = polys.into_iter();
+    let mut acc = match it.next() {
+        Some(p) => vec![p],
+        None => return Vec::new(),
+    };
+    for p in it {
+        acc = flat_boolean(acc, vec![p], Op::Union);
+    }
+    acc
+}
+
 // ---- convex hull ----
 
 /// The convex hull of points in the plane (Andrew's monotone chain), counter-clockwise.

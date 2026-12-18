@@ -931,7 +931,19 @@ fn eval_module(ctx: &Ctx, scope: &Rc<Scope>, name: &str, args: &[Arg], kids: &Rc
                 Shape::Empty => Ok(Shape::Empty),
             }
         }
-        "offset" | "resize" | "minkowski" | "surface" | "text" => {
+        "offset" => {
+            let flat = match geom::combine(Op::Union, kid(ctx)?)? {
+                Shape::Flat(f) => f,
+                Shape::Empty => return Ok(Shape::Empty),
+                Shape::Solid(_) => bail!("offset works on 2D shapes"),
+            };
+            if a.get("delta").is_some() || a.get("chamfer").is_some() {
+                bail!("offset(delta = ...) isn't supported yet (coming in a later update); use offset(r = ...)");
+            }
+            let r = a.num("r", 0, 0.0);
+            Ok(Shape::Flat(geom::offset(&flat, r, specials.fragments(r.abs()))))
+        }
+        "resize" | "minkowski" | "surface" | "text" => {
             bail!("{name} isn't supported yet (coming in a later update)")
         }
 
