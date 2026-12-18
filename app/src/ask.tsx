@@ -12,6 +12,8 @@ interface Ask {
   hint?: string;
   /** a yes / no question: no text box, this on the OK button */
   confirm?: string;
+  /** a third answer beside OK and Cancel (`choose`): this on its button */
+  also?: string;
   done: (v: string | null) => void;
 }
 
@@ -47,12 +49,31 @@ export function ask(title: string, value = "", hint?: string, titleId?: string):
   });
 }
 
+/** What `choose` answers when its `also` button is taken (never text: a question with buttons has no text box). */
+const ALSO = "\u0000also";
+
+/** Ask a question with two answers and Cancel: "ok" (the first button, also Enter), "also" (the second), or null. */
+export function choose(title: string, hint: string, ok: string, also: string): Promise<"ok" | "also" | null> {
+  return new Promise((done) => {
+    if (show) open({ title, value: "", hint, confirm: ok, also, done: (v) => done(v == null ? null : v === ALSO ? "also" : "ok") });
+    else done(null);
+  });
+}
+
 /** Ask a yes / no question (`ok` labels the yes); true if confirmed. */
 export function confirm(title: string, hint: string, ok = "OK"): Promise<boolean> {
   return new Promise((done) => {
     if (show) open({ title, value: "", hint, confirm: ok, done: (v) => done(v != null) });
     else done(false);
   });
+}
+
+type FocusTarget = { tagName?: string; closest?: (selector: string) => unknown };
+
+/** Enter in a question with buttons takes the first answer (the safe one), unless a button of the question has the
+ *  focus (moved there with Tab): that button gets the key, as it would anywhere else. */
+export function enterTakesFirst(target: FocusTarget | null): boolean {
+  return !(target?.tagName === "BUTTON" && target.closest?.(".sheet.ask"));
 }
 
 export function AskHost() {
@@ -75,7 +96,7 @@ export function AskHost() {
     if (a && !a.confirm) setTimeout(() => input.current?.select(), 0);
     if (!a?.confirm) return;
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Enter") (e.preventDefault(), setA(null), a.done(""));
+      if (e.key === "Enter" && enterTakesFirst(e.target as FocusTarget | null)) (e.preventDefault(), setA(null), a.done(""));
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
@@ -102,6 +123,11 @@ export function AskHost() {
         <button className="btn small" onClick={() => finish(text)}>
           {a.confirm === undefined || a.confirm === "OK" ? t("dialog.ok") : a.confirm}
         </button>
+        {a.also && (
+          <button className="btn small" onClick={() => finish(ALSO)}>
+            {a.also}
+          </button>
+        )}
         <button className="btn small ghost" onClick={() => finish(null)}>
           {t("dialog.cancel")}
         </button>

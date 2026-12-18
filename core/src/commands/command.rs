@@ -635,7 +635,22 @@ pub enum Command {
         #[serde(flatten)]
         opts: RenderOpts,
     },
-    Save { path: String },
+    /// Write the model to `path`. Without `expect` or `expect_missing` it is written whatever is there (the CLI, scripts).
+    /// A protected save says what it expects, and nothing is written when the file is not that (the file is read whole
+    /// just before the new one is renamed into place):
+    /// - `expect`: the version (`stamp` of an `open` or a `save`) the file must still be. A version this build can't read
+    ///   (an older build's, or "unknown") matches nothing: the refusal then says which version is there.
+    /// - `expect_missing`: there must be no file there (saving again where a file was moved or deleted).
+    ///
+    /// A refusal says `conflict` ("changed": `found` is the version there now; "missing": nothing is there); a file that
+    /// can't be read is a plain error. A save that wrote answers with the `stamp` of what it wrote.
+    Save {
+        path: String,
+        #[serde(default)]
+        expect: Option<String>,
+        #[serde(default)]
+        expect_missing: bool,
+    },
     /// The model as the text a saved file holds (what `save` would write), for Build with friends: the host hands it to a
     /// builder who joins late. The person's own caller only (not in policy's lists, so a plugin or an agent is refused).
     ModelText,

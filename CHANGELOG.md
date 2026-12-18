@@ -6,6 +6,16 @@ What changed in each SketchCraft release, newest first. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **Save asks before writing over a file that changed on disk.** When another program changed, replaced or removed
+  the file you opened (another copy of SketchCraft, a sync folder, a script), File › Save used to write your open model
+  over it without a word, and so did the desktop autosave. Now Save checks the whole file first and asks: keep both
+  with **Save As…**, **Save over it**, or cancel (and, for a file that is gone, whether to save it there again). The
+  autosave doesn't write that file and says so once, until you save or open a model. A file remembered by an older
+  version, whose state SketchCraft can't know, is treated the same way: Save asks before writing it. The check is made
+  just before the new file is put in place, so another program (or another SketchCraft) that writes the file in
+  that last instant can still be missed; the CLI and scripts save as before, without the check.
+
 ## [0.3.22] - 2026-12-17
 
 The RenderCraft version: RenderCraft in one click, Scripts, Share a model, and SketchUp LayOut files.

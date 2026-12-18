@@ -9,7 +9,8 @@ import { MAX_BROWSER_FILE, fileTooBig } from "./filelimits";
 import type { RefObject } from "react";
 import type { Reply, Scene } from "./engine";
 import { exec, inTauri, onMobileApp, type Vec3 } from "./engine";
-import { confirm } from "./ask";
+import { choose, confirm } from "./ask";
+import { type DocFile, fileName, replyStamp, samePath, saveOutcome } from "./filestamp";
 import { useLocale } from "./locale";
 import { padSaved, writePadToModel } from "./scratchpad/store";
 
@@ -83,7 +84,7 @@ const BROWSER_ONLY = "In a browser SketchCraft opens .sketchcraft, .skp, .layout
 /** The model's name without its folder or extension (what a saved file is called after). */
 export const modelBase = (file: string | null) => (file?.split("/").pop() ?? "model").replace(/\.sketchcraft$/, "");
 
-export function useFileActions({ run, say, refresh, api, scene, figure, currentFile, setCurrentFile, setSel, onReport, onHeavy, onLayout }: {
+export function useFileActions({ run, say, refresh, api, scene, figure, currentFile, setCurrentFile, doc, setSel, onReport, onHeavy, onLayout }: {
   run: (cmd: Record<string, unknown>) => Promise<Reply>;
   say: (text: string, bad?: boolean) => void;
   refresh: () => Promise<void>;
@@ -91,7 +92,10 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
   scene: Scene | null;
   figure: FigureChoice;
   currentFile: string | null;
-  setCurrentFile: (p: string | null) => void;
+  /** another document is in the window: its file (if any) and the stamp of the version on disk it was read from */
+  setCurrentFile: (p: string | null, stamp?: string | null) => void;
+  /** the open document's file and its stamp on disk, for saving it without writing over somebody else's newer version */
+  doc: DocFile;
   setSel: (s: Sel) => void;
   /** a SketchUp import finished: what came across and what did not */
   onReport?: (r: NamedReport) => void;
@@ -105,14 +109,35 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
   const openExample = async (name: string, data: ExampleData) => {
     if ((scene?.faces.length ?? 0) > 0 && !(await confirm(`Open the ${name} example?`, "It takes the place of the model you have open. That one is kept: File › Restore from backup… brings it back.", "Open example"))) return;
     stopWatching();
-    const r = await run({ cmd: "open", data: await exampleText(data) });
-    if (!r.ok) return;
+    const data_ = await exampleText(data);
+    const swap = doc.detach();
+    const r = await run({ cmd: "open", data: data_ });
+    if (!r.ok) return swap.undo();
+    // another open started meanwhile: the window is that one's now
+    if (!swap.latest()) return;
     setCurrentFile(null);
     setSel(EMPTY);
     pickDimension(null); // a picked dimension belonged to the document before
     api.current?.fitSoon();
     await refresh();
     say(`Opened the ${name} example. File › Save As… keeps a copy of your own.`);
+  };
+
+  /** Before a file is opened as a new model (an import, a LayOut document): the window's file is let go of first, and
+   *  with `fresh` the engine starts a new model, which belongs to no file from the moment it is made, whatever the import
+   *  does next. Returns `failed`, what to do if the import then fails (a LayOut document replaces the model by itself,
+   *  all or nothing: the file is given back), and `latest` (see `DocFile.detach`); or null when the new model couldn't
+   *  be made (nothing changed) or another open has started since. */
+  const replaceWithNew = async (fresh: boolean): Promise<{ failed: () => void; latest: () => boolean } | null> => {
+    const swap = doc.detach();
+    if (!fresh) return { failed: swap.undo, latest: swap.latest };
+    if (!(await run({ cmd: "new" })).ok) {
+      swap.undo();
+      return null;
+    }
+    if (!swap.latest()) return null;
+    setCurrentFile(null);
+    return { failed: () => {}, latest: swap.latest };
   };
 
   const runTemplate = async (lines: string[]) => {
@@ -276,7 +301,9 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
   const file = {
     new: async () => {
       stopWatching();
-      await run({ cmd: "new", figure: figureToday(figure) });
+      const swap = doc.detach();
+      if (!(await run({ cmd: "new", figure: figureToday(figure) })).ok) return swap.undo();
+      if (!swap.latest()) return;
       setCurrentFile(null);
       setSel(EMPTY);
       pickDimension(null); // a picked dimension belonged to the document before
@@ -289,9 +316,11 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
         if (!MOBILE_IMPORT.test(f.name)) return say(`${f.name}: on the phone SketchCraft can open .skp, .layout, .fbx, .dxf and .obj files for now`, true);
         // A LayOut document replaces the model atomically in the engine. The
         // other formats still need a fresh model before they are imported.
-        if (!/\.layout$/i.test(f.name)) await run({ cmd: "new" });
+        const swap = await replaceWithNew(!/\.layout$/i.test(f.name));
+        if (!swap) return;
         const ok = await importFile(f, true);
-        if (!ok) return;
+        if (!ok) return swap.failed();
+        if (!swap.latest()) return;
         setCurrentFile(null);
         setSel(EMPTY);
         pickDimension(null); // a picked dimension belonged to the document before
@@ -304,20 +333,26 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
         if (fileTooBig(f)) return say(`${f.name} is too big to open here (the most is ${MAX_BROWSER_FILE / 1024 / 1024} MB)`, true);
         if (/\.sketchcraft$/i.test(f.name)) {
           // no path in a browser: ⌘S asks where to save
-          const r = await run({ cmd: "open", data: await f.text() });
-          if (!r.ok) return;
+          const text = await f.text();
+          const swap = doc.detach();
+          const r = await run({ cmd: "open", data: text });
+          if (!r.ok) return swap.undo();
+          if (!swap.latest()) return;
           stopWatching();
           api.current?.fitSoon();
           await refresh();
+          if (!swap.latest()) return;
           setCurrentFile(null);
           setSel(EMPTY);
           pickDimension(null); // a picked dimension belonged to the document before
           return;
         }
         // A LayOut document replaces the model atomically in the engine.
-        if (!/\.layout$/i.test(f.name)) await run({ cmd: "new" });
+        const swap = await replaceWithNew(!/\.layout$/i.test(f.name));
+        if (!swap) return;
         const ok = await importFile(f, true);
-        if (!ok) return;
+        if (!ok) return swap.failed();
+        if (!swap.latest()) return;
         setCurrentFile(null);
         setSel(EMPTY);
         pickDimension(null); // a picked dimension belonged to the document before
@@ -326,10 +361,12 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
       const path = await pickOpen();
       if (!path) return;
       if (path.toLowerCase().endsWith(".sketchcraft")) {
+        const swap = doc.detach();
         const r = await run({ cmd: "open", path });
-        if (!r.ok) return;
+        if (!r.ok) return swap.undo();
+        if (!swap.latest()) return;
         stopWatching();
-        setCurrentFile(path);
+        setCurrentFile(path, replyStamp(r));
         addRecent(path);
         api.current?.fitSoon();
         await refresh();
@@ -338,38 +375,87 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
         return;
       }
       // A LayOut document replaces the model atomically in the engine.
-      if (!path.toLowerCase().endsWith(".layout")) {
-        stopWatching();
-        await run({ cmd: "new" });
+      const layout = path.toLowerCase().endsWith(".layout");
+      if (!layout) stopWatching();
+      const swap = await replaceWithNew(!layout);
+      if (!swap) return;
+      if (!layout) {
         setSel(EMPTY);
         pickDimension(null); // a picked dimension belonged to the document before
       }
-      if (await importPath(path, true)) {
+      if (!(await importPath(path, true))) swap.failed();
+      else if (swap.latest()) {
         setCurrentFile(null);
         setSel(EMPTY);
         pickDimension(null); // a picked dimension belonged to the document before
       }
     },
     save: async (as = false) => {
+      // the document this save is for: if another takes the window's place while it waits (the picker, the sketches,
+      // the engine), it stops at its next step instead of writing the new one somewhere
+      const gen = doc.gen;
+      const stale = () => doc.gen !== gen;
       // a remembered path is checked again here: it only ever names a .sketchcraft file
-      let path = isModelPath(currentFile) ? currentFile : null;
+      let path = isModelPath(doc.path) ? doc.path : null;
       if (!path || as) {
-        path = await pickSave(currentFile?.split("/").pop() ?? "Untitled.sketchcraft", "sketchcraft", "SketchCraft model");
-        if (!path) return;
+        path = await pickSave(doc.path ? fileName(doc.path) : "Untitled.sketchcraft", "sketchcraft", "SketchCraft model");
+        if (!path || stale()) return;
         if (!path.toLowerCase().endsWith(".sketchcraft")) path += ".sketchcraft";
       }
+      const to: string = path;
       // the sketches go into the file when the person asked for that (and come out of it when they no longer do)
       const sketchesKept = await writePadToModel();
+      if (stale()) return;
       if (!sketchesKept) say(tr("pad.tooBig"), true);
-      const r = await run({ cmd: "save", path });
-      if (r.ok) {
-        if (sketchesKept) padSaved();
-        // Android: the file went to a document the system picker chose, which has no path to remember (⌘S asks again)
-        if (!isStagedPath(path)) {
-          setCurrentFile(path);
-          addRecent(path);
+      // saving to the document's own file (⌘S, or Save As… to the same name) checks that nobody else changed it since it
+      // was opened or last saved here; another name was chosen in the system's picker, which already asked about replacing
+      const own = samePath(to, doc.path);
+      // what the save expects: the document's own stamp (read when the save is sent), or what the person agreed to save over
+      let want: { expect?: string; expect_missing?: true } | null = null;
+      for (;;) {
+        const unknown = own && !want && doc.unknown;
+        const r = await doc.serial(async () => {
+          if (stale()) return { ok: false, error: "" };
+          const expect = own ? doc.expectFor(to) : undefined;
+          return run({ cmd: "save", path: to, ...(want ?? (expect ? { expect } : {})) });
+        });
+        if (stale()) return;
+        const out = saveOutcome(r);
+        if (out.kind === "failed") return;
+        if (out.kind === "saved") {
+          if (sketchesKept) padSaved();
+          // Android: the file went to a document the system picker chose, which has no path to remember (⌘S asks again)
+          if (!isStagedPath(to)) {
+            if (own) doc.saved(gen, to, out.stamp);
+            else setCurrentFile(to, out.stamp);
+            addRecent(to);
+          }
+          say(`Saved ${fileName(to)}`);
+          return;
         }
-        say(`Saved ${path.split("/").pop()}`);
+        // the file on disk is not the one this model came from: nothing was written. The autosave leaves it alone too,
+        // until the person decides here.
+        doc.autosaveHeld = true;
+        const name = fileName(to);
+        if (out.kind === "changed") {
+          // without the version that is there now, nothing can be saved over it on purpose either
+          if (!out.found) return say(`${name} was not saved: it isn't the version opened or last saved here`, true);
+          const [title, hint] = unknown ? (["save.unknownTitle", "save.unknownHint"] as const) : (["save.changedTitle", "save.changedHint"] as const);
+          const c = await choose(tr(title).replace("{name}", () => name), tr(hint), tr("menu.saveAs"), tr("save.overwrite"));
+          if (stale()) return;
+          if (c === "ok") {
+            await file.save(true);
+            return;
+          }
+          if (c !== "also") return;
+          // saving over it expects the version that was there: a newer one still is caught
+          want = { expect: out.found };
+        } else {
+          if (!(await confirm(tr("save.missingTitle").replace("{name}", () => name), tr("save.missingHint"), tr("save.recreate")))) return;
+          if (stale()) return;
+          // made only while there is still nothing there: a file that came back meanwhile is not written over
+          want = { expect_missing: true };
+        }
       }
     },
     import: async () => {
@@ -465,20 +551,29 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
     const layout = path.toLowerCase().endsWith(".layout");
     if (!layout && !isModelPath(path)) return false;
     if (layout) {
+      const swap = (await replaceWithNew(false))!;
       const ok = await importPath(path, true);
-      if (!ok) return false;
+      if (!ok) {
+        swap.failed();
+        return false;
+      }
+      if (!swap.latest()) return true;
       setCurrentFile(null);
       setSel(EMPTY);
       pickDimension(null); // a picked dimension belonged to the document before
       return true;
     }
     stopWatching();
+    const swap = doc.detach();
     const r = await run({ cmd: "open", path });
     if (!r.ok) {
+      swap.undo();
       forgetRecent(path);
       return false;
     }
-    setCurrentFile(path);
+    // another open started meanwhile: the window is that one's now (this file did open, so it stays on the list)
+    if (!swap.latest()) return true;
+    setCurrentFile(path, replyStamp(r));
     addRecent(path);
     setSel(EMPTY);
     pickDimension(null); // a picked dimension belonged to the document before

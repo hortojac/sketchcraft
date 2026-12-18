@@ -102,3 +102,17 @@ the next look at the file tries again. The last two tries of a rollback hold the
 so a person who saves all the time cannot keep it from finishing; if it still cannot finish, the person is told as well as
 the agent. A lock file that is a link, a folder or unreadable is repaired where possible, and the person is told once when no
 lock can be made at all. The file's stamp also holds a quick fingerprint of its first and last 64 KB.
+
+The person's own model files (the ones File › Open and File › Save name) are checked too, from the app. `open` answers
+with the `stamp` of the bytes it read (`FileVersion::to_token`, an opaque `v2:` line of text: time, size, identity and a
+128-bit hash of every byte), and the app keeps it beside the file's path (`app/src/filestamp.ts`). Save and the desktop
+autosave send it back as `expect`; just before the rename the engine reads the whole file again and writes only if it is
+still that version. Otherwise it refuses with `conflict` (`"changed"` or `"missing"`) and `found`, the version there now;
+a file that can't be read is a plain error, never a match. The app then asks the person: Save As…, Save over it (sent
+with `found` as `expect`, so a third version is still caught) or Cancel; for a file that is gone, "Save it there" sends
+`expect_missing`, which writes only while nothing is there. A file whose version the app doesn't know (remembered by an
+older version, or no stamp came back) is sent as `expect: "unknown"`, which matches nothing, so the person is asked
+first; the autosave never writes it. Limits: the check and the rename are two steps, and no lock is taken for these
+files, so another program, or another SketchCraft saving the same file at the same moment, can still write it in
+between (on Windows, where the file id isn't used, a file swapped in with the same size and time while it is being
+read is caught only by the hash of the next save); a save without `expect` (the CLI, scripts, agents) writes as before.
