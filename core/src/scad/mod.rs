@@ -100,6 +100,18 @@ mod tests {
     }
 
     #[test]
+    fn text_traces_glyphs() {
+        // laid out left to right with no overlap, four i's have four times one i's area
+        let one = vol("linear_extrude(1) text(\"i\", size = 10);");
+        let four = vol("linear_extrude(1) text(\"iiii\", size = 10);");
+        assert!(one > 0.0, "an 'i' has area");
+        near(four, one * 4.0, "four i's");
+        // an 'O' is a ring: its outline carries a hole
+        let o = super::geom::text("O", 10.0, "left", "baseline", 1.0, 64);
+        assert!(o.iter().any(|p| !p.holes.is_empty()), "an 'O' has a hole");
+    }
+
+    #[test]
     fn deferred_ops_say_so() {
         let e = super::run("minkowski() { cube(1); sphere(1); }", &serde_json::Map::new()).err().unwrap();
         assert!(e.to_string().contains("minkowski") && e.to_string().contains("later"), "{e}");

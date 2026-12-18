@@ -632,3 +632,146 @@ pub fn points_of(shape: &Shape) -> Vec<DVec3> {
             .collect(),
     }
 }
+
+// ---- text ----
+
+/// An OutlinePen that collects a glyph's contours as flattened polylines, in em units, shifted by the pen's x.
+struct Pen {
+    contours: Vec<Vec<DVec2>>,
+    cur: Vec<DVec2>,
+    last: DVec2,
+    dx: f64,
+    scale: f64,
+    seg: usize,
+}
+impl Pen {
+    fn at(&self, x: f32, y: f32) -> DVec2 {
+        DVec2::new(self.dx + x as f64 * self.scale, y as f64 * self.scale)
+    }
+    fn flush(&mut self) {
+        if self.cur.len() >= 3 {
+            self.contours.push(std::mem::take(&mut self.cur));
+        } else {
+            self.cur.clear();
+        }
+    }
+}
+impl skrifa::outline::OutlinePen for Pen {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.flush();
+        self.last = self.at(x, y);
+        self.cur.push(self.last);
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.last = self.at(x, y);
+        self.cur.push(self.last);
+    }
+    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
+        let (a, c, e) = (self.last, self.at(cx, cy), self.at(x, y));
+        for i in 1..=self.seg {
+            let t = i as f64 / self.seg as f64;
+            let m = 1.0 - t;
+            self.cur.push(a * (m * m) + c * (2.0 * m * t) + e * (t * t));
+        }
+        self.last = e;
+    }
+    fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
+        let (a, c0, c1, e) = (self.last, self.at(cx0, cy0), self.at(cx1, cy1), self.at(x, y));
+        for i in 1..=self.seg {
+            let t = i as f64 / self.seg as f64;
+            let m = 1.0 - t;
+            self.cur.push(a * (m * m * m) + c0 * (3.0 * m * m * t) + c1 * (3.0 * m * t * t) + e * (t * t * t));
+        }
+        self.last = e;
+    }
+    fn close(&mut self) {
+        self.flush();
+    }
+}
+
+/// Is `p` inside the polygon `ring`? Even-odd ray cast.
+fn point_in(ring: &[DVec2], p: DVec2) -> bool {
+    let mut inside = false;
+    let n = ring.len();
+    let mut j = n - 1;
+    for i in 0..n {
+        let (a, b) = (ring[i], ring[j]);
+        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+/// Nest a glyph's raw contours into outlines-with-holes: a contour inside an odd number of others is a hole of the
+/// smallest that holds it. Outlines are wound CCW, holes CW, as `geo` and the triangulator expect.
+fn nest(contours: Vec<Vec<DVec2>>) -> Flat {
+    let mut cs: Vec<(Vec<DVec2>, f64)> = contours.into_iter().map(|c| { let area = crate::geom::signed_area(&c); (c, area) }).filter(|(_, a)| a.abs() > 1e-9).collect();
+    cs.sort_by(|x, y| y.1.abs().total_cmp(&x.1.abs()));
+    let mut out: Vec<Poly2> = Vec::new();
+    for i in 0..cs.len() {
+        let rep = cs[i].0[0];
+        let depth = cs[..i].iter().filter(|(bigger, _)| point_in(bigger, rep)).count();
+        if depth % 2 == 0 {
+            let mut outer = cs[i].0.clone();
+            if crate::geom::signed_area(&outer) < 0.0 {
+                outer.reverse();
+            }
+            out.push(Poly2 { outer, holes: vec![] });
+        } else if let Some(parent) = out.iter_mut().rev().find(|p| point_in(&p.outer, rep)) {
+            let mut hole = cs[i].0.clone();
+            if crate::geom::signed_area(&hole) > 0.0 {
+                hole.reverse();
+            }
+            parent.holes.push(hole);
+        }
+    }
+    out
+}
+
+/// Lay out a string as 2D outlines, tracing the bundled drawing font (Inter). `size` is the em height; `halign`
+/// (left/center/right) and `valign` (baseline/top/bottom/center) place it; `spacing` scales the advance; `seg` sets how
+/// finely curves are flattened. Unknown glyphs draw as the font's "missing" box.
+pub fn text(s: &str, size: f64, halign: &str, valign: &str, spacing: f64, seg: usize) -> Flat {
+    use crate::draft::font;
+    use skrifa::instance::{LocationRef, Size};
+    use skrifa::outline::DrawSettings;
+    use skrifa::{GlyphId, MetadataProvider};
+
+    let bez = (seg / 4).clamp(2, 24);
+    let mut contours: Vec<Vec<DVec2>> = Vec::new();
+    let mut dx = 0.0_f64; // pen x, em units
+    for c in s.chars() {
+        let (fi, gid) = font::glyph(c, false);
+        let face = &font::fonts().faces[fi];
+        let mut pen = Pen { contours: vec![], cur: vec![], last: DVec2::ZERO, dx, scale: 1.0 / face.upem as f64, seg: bez };
+        if let Some(g) = face.font.outline_glyphs().get(GlyphId::new(gid as u32)) {
+            let _ = g.draw(DrawSettings::unhinted(Size::unscaled(), LocationRef::default()), &mut pen);
+        }
+        pen.flush();
+        contours.append(&mut pen.contours);
+        dx += font::advance_1000(fi, gid) / 1000.0 * spacing;
+    }
+    let polys = nest(contours);
+    if polys.is_empty() {
+        return Vec::new();
+    }
+    // alignment, from the font's own metrics (in 1/1000 em)
+    let (asc, desc, _, _) = font::fonts().faces[0].measures();
+    let (asc, desc) = (asc as f64 / 1000.0, desc as f64 / 1000.0); // desc < 0
+    let ox = match halign {
+        "center" => -dx / 2.0,
+        "right" => -dx,
+        _ => 0.0,
+    };
+    let oy = match valign {
+        "top" => -asc,
+        "bottom" => -desc,
+        "center" => -(asc + desc) / 2.0,
+        _ => 0.0,
+    };
+    let shift = DVec2::new(ox, oy);
+    let map = |r: &[DVec2]| -> Vec<DVec2> { r.iter().map(|p| (*p + shift) * size).collect() };
+    polys.iter().map(|p| Poly2 { outer: map(&p.outer), holes: p.holes.iter().map(|h| map(h)).collect() }).collect()
+}

@@ -943,7 +943,19 @@ fn eval_module(ctx: &Ctx, scope: &Rc<Scope>, name: &str, args: &[Arg], kids: &Rc
             let r = a.num("r", 0, 0.0);
             Ok(Shape::Flat(geom::offset(&flat, r, specials.fragments(r.abs()))))
         }
-        "resize" | "minkowski" | "surface" | "text" => {
+        "text" => {
+            let s = match a.by("text", 0) {
+                Some(Value::Str(s)) => s.to_string(),
+                _ => return Ok(Shape::Empty),
+            };
+            let flat = geom::text(&s, a.num("size", 1, 10.0), &a.string("halign", usize::MAX, "left"), &a.string("valign", usize::MAX, "baseline"), a.num("spacing", usize::MAX, 1.0), specials.fragments(a.num("size", 1, 10.0)));
+            if flat.is_empty() {
+                Ok(Shape::Empty)
+            } else {
+                Ok(Shape::Flat(flat))
+            }
+        }
+        "resize" | "minkowski" | "surface" => {
             bail!("{name} isn't supported yet (coming in a later update)")
         }
 
@@ -1151,6 +1163,12 @@ impl Args {
     }
     fn bool(&self, name: &str, default: bool) -> bool {
         self.named.get(name).map(truthy).unwrap_or(default)
+    }
+    fn string(&self, name: &str, pos: usize, default: &'static str) -> String {
+        match self.by(name, pos) {
+            Some(Value::Str(s)) => s.to_string(),
+            _ => default.to_string(),
+        }
     }
     fn vec3(&self, name: &str, pos: usize, default: DVec3) -> DVec3 {
         self.by(name, pos).and_then(|v| to_vec3(v, if name == "size" { default.x } else { 0.0 })).unwrap_or(default)
