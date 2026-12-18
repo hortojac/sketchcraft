@@ -60,6 +60,13 @@ pub struct Edge {
     /// a UV seam: unwrapping cuts the surface along it (see docs/dev/uv-editor.md)
     #[serde(default, skip_serializing_if = "is_false")]
     pub seam: bool,
+    /// the curve was drawn through this edge's `a` end (1), its `b` end (2) or both: the points it is edited by (curveedit.rs)
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub knots: u8,
+}
+
+fn is_zero(n: &u8) -> bool {
+    *n == 0
 }
 
 pub(crate) fn is_false(b: &bool) -> bool {
@@ -493,6 +500,17 @@ impl Default for Material {
 }
 
 impl Material {
+    /// How solid it looks in the model view, 0.05 to 1. Glass nobody gave an opacity is clear too: asked for, or a plain
+    /// colour called so (the panes of the app's own windows).
+    pub fn solidity(&self, name: &str) -> f32 {
+        let named = || name.split(|c: char| !c.is_alphanumeric()).any(|w| w.eq_ignore_ascii_case("glass"));
+        if self.texture.is_none() && self.opacity >= 1.0 && self.glass.unwrap_or_else(named) {
+            GLASS_SOLIDITY
+        } else {
+            self.opacity.clamp(0.05, 1.0)
+        }
+    }
+
     /// Roughness and metalness as renders use them (asked for, else from the name).
     pub fn pbr(&self, name: &str) -> (f32, f32) {
         let n = name.to_ascii_lowercase();
@@ -502,6 +520,19 @@ impl Material {
         (rough, metal)
     }
 }
+
+/// The most crossings between outlines that are cut apart under a time limit (about a second's work).
+pub(crate) const MAX_CROSSINGS: usize = 4_000;
+/// The same for the person's own command, which has no time limit: far past anything drawn by hand, well short of
+/// what takes a boolean gigabytes (outlines from a file or a plugin can cross each other a million times).
+const MAX_CROSSINGS_UNTIMED: usize = 50_000;
+
+fn rings(p: &geo::Polygon<f64>) -> impl Iterator<Item = &geo::LineString<f64>> {
+    std::iter::once(p.exterior()).chain(p.interiors())
+}
+
+/// How solid glass looks in the model view when nobody said.
+pub const GLASS_SOLIDITY: f32 = 0.35;
 
 fn one() -> f32 {
     1.0
@@ -760,8 +791,8 @@ struct FaceCells {
     to: Option<Id>,
     cell: f64,
     cells: HashMap<[i64; 3], Vec<Id>>,
-    /// faces too big to list in every cell they touch: always candidates
-    big: Vec<Id>,
+    /// faces too big to list in every cell they touch, with their boxes: always candidates
+    big: Vec<(Id, DVec3, DVec3)>,
 }
 
 impl Default for FaceCells {
@@ -802,7 +833,7 @@ impl FaceCells {
                 let (a, b) = self.range(lo, hi);
                 let count = (0..3).map(|i| (b[i] - a[i]).saturating_add(1)).fold(1i64, |x, y| x.saturating_mul(y));
                 if count > Self::MAX_CELLS {
-                    self.big.push(id);
+                    self.big.push((id, lo, hi));
                     continue;
                 }
                 for x in a[0]..=b[0] {
@@ -891,11 +922,19 @@ impl Lookup {
 
     /// The faces whose boxes touch the box `lo`..`hi`, in id order (None when this Lookup doesn't index faces).
     pub(crate) fn faces_near(&mut self, m: &Model, lo: DVec3, hi: DVec3) -> Option<Vec<Id>> {
+        self.faces_around(m, lo, hi, f64::INFINITY)
+    }
+
+    /// `faces_near`, where a face that is further off than `within` may be left out. In a drawing of paper size every
+    /// face is "big" next to the cells, and each new one would be compared with them all.
+    fn faces_around(&mut self, m: &Model, lo: DVec3, hi: DVec3, within: f64) -> Option<Vec<Id>> {
         let cells = self.faces.as_mut()?;
         cells.take_in(m);
         let (a, b) = cells.range(lo, hi);
         let count = (0..3).map(|i| (b[i] - a[i]).saturating_add(1)).fold(1i64, |x, y| x.saturating_mul(y));
-        let mut out: Vec<Id> = cells.big.clone();
+        let pad = DVec3::splat(within);
+        let (from, to) = (lo - pad, hi + pad);
+        let mut out: Vec<Id> = cells.big.iter().filter(|(_, l, h)| l.cmple(to).all() && h.cmpge(from).all()).map(|(id, ..)| *id).collect();
         if count > FaceCells::MAX_CELLS {
             // a big new face: too many cells to visit one by one, so go through the cells that hold anything and keep
             // those inside its box (the same faces as below; a whole-model list made every big face check them all,
@@ -1284,7 +1323,7 @@ impl Model {
         // the faces worth comparing with: those near this one when the caller keeps a face index, else all
         let (lo, hi) = pts.iter().fold((pts[0], pts[0]), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
         let exact = look.as_deref().is_some_and(|l| l.exact);
-        let near: Option<Vec<Id>> = look.as_deref_mut().and_then(|l| l.faces_near(self, lo, hi));
+        let near: Option<Vec<Id>> = look.as_deref_mut().and_then(|l| l.faces_around(self, lo, hi, 1e-3));
         let candidates = || -> Box<dyn Iterator<Item = (&Id, &Face)> + '_> {
             match &near {
                 Some(ids) => Box::new(ids.iter().filter_map(|id| self.faces.get_key_value(id))),
@@ -1311,7 +1350,8 @@ impl Model {
             if f.group != group || exact {
                 continue;
             }
-            if k % 64 == 0 {
+            // (each corner of one outline against each side of the other: for big ones that is work)
+            if k % 64 == 0 || mine.len() * f.outer.len() > 10_000 {
                 self.check_deadline()?;
             }
             let fp = self.pts(&f.outer);
@@ -1376,7 +1416,7 @@ impl Model {
             } else {
                 // the loop touches the face's outline: share whole edges with the
                 // faces across it, or the solid opens along that outline
-                lp = self.stitch_loop(&lp);
+                lp = self.stitch_loop(&lp)?;
                 // holes of the face inside the new loop are the new face's (as for a loop drawn strictly inside)
                 let around: Vec<Vec<Id>> = self.faces[&pid].holes.iter().filter(|h| geom::to2d(&self.pts(h), u, v).iter().all(|p| geom::inside_or_on(*p, &mine))).cloned().collect();
                 inner_holes.extend(around);
@@ -1438,6 +1478,7 @@ impl Model {
         let parent = self.faces[&pid].clone();
         let fp = self.pts(&parent.outer);
         let ppoly = self.poly2d(&parent, geom::newell(&fp));
+        self.check_crossings(rings(&ppoly).chain(cpoly.iter().flat_map(rings)))?;
         let result = ppoly.difference(cpoly);
 
         let pieces = self.pieces_of(&parent, &result, near, look)?;
@@ -1467,6 +1508,55 @@ impl Model {
         Polygon::new(ring(&f.outer), f.holes.iter().map(|h| ring(h)).collect())
     }
 
+    /// Under a time limit: an error when the outlines in `lines` cross each other (or themselves) so often that cutting
+    /// them up, which can't be interrupted, could outlast it.
+    fn check_crossings<'a>(&self, lines: impl IntoIterator<Item = &'a geo::LineString<f64>>) -> Result<()> {
+        let most = if self.effective_deadline().is_none() { MAX_CROSSINGS_UNTIMED } else { MAX_CROSSINGS };
+        if crosses_too_often(lines, most, &mut |i| if i % 256 == 0 { self.check_deadline() } else { Ok(()) })? {
+            bail!("these outlines cross each other too many times to cut them apart in time: use simpler ones");
+        }
+        Ok(())
+    }
+}
+
+/// Do the outlines in `lines` cross each other (or themselves) more than `most` times, or touch far more often than they
+/// have sides? Then cutting them up with a boolean, which can't be interrupted, could take minutes. `tick` is called with
+/// each side's number (to keep a time limit). Outlines of fewer than 200 sides in all are never too much.
+pub(crate) fn crosses_too_often<'a>(lines: impl IntoIterator<Item = &'a geo::LineString<f64>>, most: usize, tick: &mut dyn FnMut(usize) -> Result<()>) -> Result<bool> {
+    {
+        // [least x, most x, least y, most y] and the ends, by least x
+        let mut segs: Vec<([f64; 4], geo::Line<f64>)> = lines.into_iter().flat_map(|l| l.lines()).map(|l| ([l.start.x.min(l.end.x), l.start.x.max(l.end.x), l.start.y.min(l.end.y), l.start.y.max(l.end.y)], l)).collect();
+        if segs.len() < 200 {
+            return Ok(false);
+        }
+        segs.sort_by(|a, b| a.0[0].total_cmp(&b.0[0]));
+        let turn = |l: &geo::Line<f64>, p: geo::Coord<f64>| (l.end.x - l.start.x) * (p.y - l.start.y) - (l.end.y - l.start.y) * (p.x - l.start.x);
+        let (mut crossings, mut touches) = (0, 0);
+        for (i, (a, la)) in segs.iter().enumerate() {
+            tick(i)?;
+            for (b, lb) in segs[i + 1..].iter().take_while(|(b, _)| b[0] <= a[1]) {
+                if b[2] > a[3] || a[2] > b[3] {
+                    continue;
+                }
+                let (p, q) = (turn(la, lb.start) * turn(la, lb.end), turn(lb, la.start) * turn(lb, la.end));
+                if p <= 0.0 && q <= 0.0 {
+                    // (neighbours along an outline touch, and so do two outlines that share a side)
+                    if p < 0.0 && q < 0.0 {
+                        crossings += 1;
+                    } else {
+                        touches += 1;
+                    }
+                    if crossings > most || touches > segs.len().max(most) * 4 {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        Ok(false)
+    }
+}
+
+impl Model {
     /// The new loop `lp` crosses faces of the group `coplanar` (same plane, not one inside the other: those are
     /// holes and cuts, above): every face is split along the other's outline, as SketchUp's sticky geometry does, so
     /// no two faces overlap. Each crossed face loses the overlap, which becomes a face of its own, and the part of
@@ -1489,7 +1579,9 @@ impl Model {
             if geom::newell(&self.pts(&f.outer)).dot(n) <= 0.0 {
                 continue;
             }
-            let inter = mpoly.intersection(&self.poly2d(f, n));
+            let theirs = self.poly2d(f, n);
+            self.check_crossings(rings(&mpoly).chain(rings(&theirs)))?;
+            let inter = mpoly.intersection(&theirs);
             if inter.unsigned_area() > CROSSING_MIN_AREA {
                 hits.push((pid, inter));
             }
@@ -1502,14 +1594,19 @@ impl Model {
         let mut made: Vec<Face> = Vec::new();
         let mut covered = MultiPolygon::new(vec![]);
         for (pid, inter) in &hits {
+            self.check_deadline()?;
             let theirs: Vec<Id> = self.faces[pid].loops().flatten().copied().collect();
             made.extend(self.pieces_of(&mine, inter, &theirs, look)?);
             near.extend(theirs);
+            // (the faces under the new one may overlap each other, from a file: their pieces cross as theirs do)
+            self.check_crossings(covered.iter().flat_map(rings).chain(inter.iter().flat_map(rings)))?;
             covered = covered.union(inter);
         }
+        self.check_crossings(rings(&mpoly).chain(covered.iter().flat_map(rings)))?;
         let rest = MultiPolygon::new(vec![mpoly.clone()]).difference(&covered);
         let outside = self.pieces_of(&mine, &rest, &near, look)?;
         for (pid, inter) in &hits {
+            self.check_deadline()?;
             self.carve_apart(*pid, inter, &mine.outer, look)?;
         }
         let ids: Vec<Id> = outside.into_iter().chain(made).map(|f| self.insert_face_with(f, look)).collect();
@@ -1576,18 +1673,22 @@ impl Model {
             }
             // a spike: the outline runs out along a line and straight back (a sliver of no width the boolean left on
             // decimal sizes). Its tip goes; corners that only carry straight on stay (an edge shared with a neighbour)
+            let mut from = 0;
             loop {
                 let n = out.len();
                 if n < 3 {
                     break;
                 }
-                let spike = (0..n).find(|&i| {
+                from = from.min(n - 1);
+                // (on from the last one, then round to the start: not over the whole outline for each)
+                let spike = (from..n).chain(0..from).find(|&i| {
                     let (a, b, c) = (m.p(out[(i + n - 1) % n]), m.p(out[i]), m.p(out[(i + 1) % n]));
                     let (ab, bc) = (b - a, c - b);
                     ab.cross(bc).length() <= WELD * (ab.length() + bc.length()) && ab.dot(bc) < 0.0
                 });
                 let Some(i) = spike else { break };
                 out.remove(i);
+                from = i.saturating_sub(2);
                 // its neighbours may now meet at one spot
                 let n = out.len();
                 if n >= 2 {
@@ -2257,7 +2358,9 @@ impl Model {
                 continue;
             }
             crate::deadline::poll();
-            let inter = tpoly.intersection(&poly_of(self, g));
+            let gpoly = poly_of(self, g);
+            self.check_crossings(rings(&tpoly).chain(rings(&gpoly)))?;
+            let inter = tpoly.intersection(&gpoly);
             if inter.unsigned_area() > 1e-9 {
                 hits.push((id, inter));
             }
@@ -2268,7 +2371,33 @@ impl Model {
         // the overlap's corners are the faces' own corners: a boolean on decimal sizes puts them a hair off, and a
         // region a hair short of a corner leaves a sliver of wall along it
         let snap_to: Vec<DVec3> = std::iter::once(&t).chain(hits.iter().filter_map(|(id, _)| self.faces.get(id))).flat_map(|f| f.loops().flatten().map(|v| self.p(*v)).collect::<Vec<_>>()).collect();
-        let snap = |p: DVec3| snap_to.iter().copied().filter(|q| q.distance(p) < WELD).min_by(|a, b| a.distance(p).total_cmp(&b.distance(p))).unwrap_or(p);
+        // snap each result corner to the nearest original corner within WELD. Bucket the corners into WELD-sized cells
+        // so this is a 27-cell look, not a scan of every corner for every corner (which was O(corners^2))
+        let scell = |p: DVec3| ((p.x / WELD).floor() as i64, (p.y / WELD).floor() as i64, (p.z / WELD).floor() as i64);
+        let mut sgrid: HashMap<(i64, i64, i64), Vec<DVec3>> = HashMap::new();
+        for &q in &snap_to {
+            sgrid.entry(scell(q)).or_default().push(q);
+        }
+        let snap = |p: DVec3| {
+            let c = scell(p);
+            let (mut best, mut bd) = (p, WELD);
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    for dz in -1..=1 {
+                        if let Some(v) = sgrid.get(&(c.0 + dx, c.1 + dy, c.2 + dz)) {
+                            for &q in v {
+                                let d = q.distance(p);
+                                if d < bd {
+                                    bd = d;
+                                    best = q;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            best
+        };
         let to3 = |mp: &MultiPolygon<f64>| -> Vec<(Vec<DVec3>, Vec<Vec<DVec3>>)> {
             let back = |ls: &LineString<f64>| -> Vec<DVec3> {
                 let mut pts: Vec<DVec3> = ls.coords().map(|c| snap(u * c.x + v * c.y + n * depth)).collect();
@@ -2283,6 +2412,7 @@ impl Model {
         for (gid, inter) in &hits {
             self.subtract_region(*gid, &to3(inter), &t.outer)?;
             crate::deadline::poll();
+            self.check_crossings(all.iter().flat_map(rings).chain(inter.iter().flat_map(rings)))?;
             all = all.union(inter);
         }
         self.subtract_region(fid, &to3(&all), &[])?;
@@ -2892,7 +3022,7 @@ impl Model {
             // a copy's curves are its own
             let curve = e.curve.map(|c| *curves.entry(c).or_insert_with(|| self.new_id()));
             let id = self.new_id();
-            self.edges.insert(id, Edge { a: map[&e.a], b: map[&e.b], group: Some(new), soft: e.soft, hidden: e.hidden, curve, draft: e.draft.clone(), seam: e.seam });
+            self.edges.insert(id, Edge { a: map[&e.a], b: map[&e.b], group: Some(new), soft: e.soft, hidden: e.hidden, curve, draft: e.draft.clone(), seam: e.seam, knots: e.knots });
         }
         let faces: Vec<Face> = index.faces.get(&gid).into_iter().flatten().filter_map(|k| self.faces.get(k)).cloned().collect();
         for f in faces {
@@ -2976,6 +3106,52 @@ impl Model {
         );
         self.materials.entry(name.clone()).or_insert(Material { color, texture: None, opacity: 1.0, ..Default::default() });
         name
+    }
+
+    /// Make faces see-through (`to` 0.05 to 1: solid): each wears its own material at that opacity, named "Oak (50%)" or
+    /// "Oak (Gloss, 50%)", so nothing else painted with it changes. Returns the names.
+    pub(crate) fn set_opacity(&mut self, faces: &[Id], to: f32) -> BTreeSet<String> {
+        let to = to.clamp(0.05, 1.0);
+        let mut made = BTreeSet::new();
+        // what each material became: worked out once, not for every face that wears it
+        let mut became: HashMap<Option<String>, Option<String>> = HashMap::new();
+        for fid in faces {
+            let base = self.faces.get(fid).and_then(|f| f.material.clone());
+            if let Some(name) = became.get(&base) {
+                if let (Some(name), Some(f)) = (name, self.faces.get_mut(fid)) {
+                    f.material = Some(name.clone());
+                }
+                continue;
+            }
+            let full = base.as_deref().unwrap_or("Default");
+            // what is in the brackets already: a finish's name, and an earlier opacity
+            let (root, inside) = full.strip_suffix(')').and_then(|n| n.rsplit_once(" (")).unwrap_or((full, ""));
+            let mut words: Vec<String> = inside.split(", ").filter(|w| !w.is_empty() && !w.strip_suffix('%').is_some_and(|n| n.parse::<u32>().is_ok())).map(String::from).collect();
+            let named = |words: &[String]| if words.is_empty() { root.to_string() } else { format!("{root} ({})", words.join(", ")) };
+            if base.is_none() && to >= 1.0 {
+                became.insert(None, None);
+                continue;
+            }
+            let mut mat = base.as_deref().and_then(|b| self.materials.get(b)).cloned().unwrap_or_else(|| Material { color: crate::scene::DEFAULT_COLOR, ..Default::default() });
+            mat.opacity = to;
+            // solid glass has to say so: without it, it would be clear again
+            let still_clear = to >= 1.0 && (mat.solidity(&named(&words)) < 1.0 || self.materials.get(&named(&words)).is_some_and(|m| m.solidity(&named(&words)) < 1.0));
+            if still_clear {
+                mat.glass = Some(false);
+            }
+            if to < 1.0 || still_clear {
+                words.push(format!("{}%", (to * 100.0).round()));
+            }
+            // (a different material may have the name already)
+            let name = (1..).map(|i| if i == 1 { named(&words) } else { named(&words).replacen(root, &format!("{root} {i}"), 1) }).find(|n| self.materials.get(n).is_none_or(|m| *m == mat)).unwrap_or_else(|| named(&words));
+            self.materials.entry(name.clone()).or_insert(mat);
+            became.insert(base, Some(name.clone()));
+            if let Some(f) = self.faces.get_mut(fid) {
+                f.material = Some(name.clone());
+            }
+            made.insert(name);
+        }
+        made
     }
 
     /// Paint faces (or whole groups) with an existing material by name.

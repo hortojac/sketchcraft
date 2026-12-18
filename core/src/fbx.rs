@@ -82,10 +82,22 @@ impl Node {
     }
 }
 
+/// The arrays that are used. The others (normals, texture places, animation, bone weights) can be most of a file and are
+/// passed over without being unpacked.
+const USED_ARRAYS: [&str; 3] = ["Vertices", "PolygonVertexIndex", "Materials"];
+
+/// How much memory what is read out of one file may take. The numbers are kept 8 bytes each and arrive packed, so a
+/// small file can ask for a great deal; the biggest mesh the program works with takes a small part of this.
+const MAX_HELD: usize = 512 << 20;
+
 struct Reader<'a> {
     d: &'a [u8],
     p: usize,
     wide: bool,
+    /// what is left of `MAX_HELD`
+    room: usize,
+    /// every array, not only `USED_ARRAYS`
+    all: bool,
 }
 
 impl<'a> Reader<'a> {
@@ -104,15 +116,24 @@ impl<'a> Reader<'a> {
         Ok(if self.wide { u64::from_le_bytes(self.take(8)?.try_into()?) } else { self.u32()? as u64 })
     }
 
-    fn array(&mut self, size: usize) -> Result<Vec<u8>> {
+    /// Counts `bytes` against what one file may take.
+    fn hold(&mut self, bytes: usize) -> Result<()> {
+        self.room = self.room.checked_sub(bytes).ok_or_else(|| anyhow!("this FBX unpacks to more than {} MB, so it was not read", MAX_HELD >> 20))?;
+        Ok(())
+    }
+
+    /// An array's bytes, unpacked; None (and nothing unpacked) when it isn't one that is `wanted`.
+    fn array(&mut self, size: usize, wanted: bool) -> Result<Option<Vec<u8>>> {
         let count = self.u32()? as usize;
         let enc = self.u32()?;
         let bytes = self.u32()? as usize;
         let raw = self.take(bytes)?;
-        let want = count * size;
-        if want > 512 << 20 {
-            bail!("FBX array too large");
+        if !wanted {
+            return Ok(None);
         }
+        // (kept as 8 bytes each, whatever they are in the file)
+        self.hold(count.saturating_mul(8))?;
+        let want = count * size;
         // the declared size can lie: reserve a little and grow as data really
         // arrives, never inflate past it (a zlib bomb), and insist it matches
         let out = if enc == 1 {
@@ -125,10 +146,12 @@ impl<'a> Reader<'a> {
         if out.len() != want {
             bail!("FBX array is damaged (says {want} bytes, holds {})", out.len());
         }
-        Ok(out)
+        Ok(Some(out))
     }
 
-    fn prop(&mut self) -> Result<Prop> {
+    /// `arrays`: whether the arrays here are of use (see `USED_ARRAYS`).
+    fn prop(&mut self, arrays: bool) -> Result<Prop> {
+        self.hold(std::mem::size_of::<Prop>())?;
         let t = self.u8()?;
         Ok(match t {
             b'Y' => Prop::I(i16::from_le_bytes(self.take(2)?.try_into()?) as i64),
@@ -139,6 +162,7 @@ impl<'a> Reader<'a> {
             b'D' => Prop::F(f64::from_le_bytes(self.take(8)?.try_into()?)),
             b'S' => {
                 let n = self.u32()? as usize;
+                self.hold(n)?;
                 Prop::S(String::from_utf8_lossy(self.take(n)?).to_string())
             }
             b'R' => {
@@ -146,11 +170,11 @@ impl<'a> Reader<'a> {
                 self.take(n)?;
                 Prop::Other
             }
-            b'f' => Prop::Floats(self.array(4)?.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap()) as f64).collect()),
-            b'd' => Prop::Floats(self.array(8)?.chunks_exact(8).map(|c| f64::from_le_bytes(c.try_into().unwrap())).collect()),
-            b'i' => Prop::Ints(self.array(4)?.chunks_exact(4).map(|c| i32::from_le_bytes(c.try_into().unwrap()) as i64).collect()),
-            b'l' => Prop::Ints(self.array(8)?.chunks_exact(8).map(|c| i64::from_le_bytes(c.try_into().unwrap())).collect()),
-            b'b' => Prop::Ints(self.array(1)?.iter().map(|b| *b as i64).collect()),
+            b'f' => self.array(4, arrays)?.map_or(Prop::Other, |a| Prop::Floats(a.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap()) as f64).collect())),
+            b'd' => self.array(8, arrays)?.map_or(Prop::Other, |a| Prop::Floats(a.chunks_exact(8).map(|c| f64::from_le_bytes(c.try_into().unwrap())).collect())),
+            b'i' => self.array(4, arrays)?.map_or(Prop::Other, |a| Prop::Ints(a.chunks_exact(4).map(|c| i32::from_le_bytes(c.try_into().unwrap()) as i64).collect())),
+            b'l' => self.array(8, arrays)?.map_or(Prop::Other, |a| Prop::Ints(a.chunks_exact(8).map(|c| i64::from_le_bytes(c.try_into().unwrap())).collect())),
+            b'b' => self.array(1, arrays)?.map_or(Prop::Other, |a| Prop::Ints(a.iter().map(|b| *b as i64).collect())),
             _ => bail!("unknown FBX property type {:?} at {}", t as char, self.p - 1),
         })
     }
@@ -174,9 +198,11 @@ impl<'a> Reader<'a> {
             bail!("bad FBX node length");
         }
         let name = String::from_utf8_lossy(self.take(nlen)?).to_string();
+        self.hold(std::mem::size_of::<Node>() + nlen)?;
+        let arrays = self.all || USED_ARRAYS.contains(&name.as_str());
         let mut n = Node { name, ..Default::default() };
         for _ in 0..nprops {
-            n.props.push(self.prop()?);
+            n.props.push(self.prop(arrays)?);
         }
         while self.p < end {
             crate::deadline::poll();
@@ -193,7 +219,18 @@ impl<'a> Reader<'a> {
     }
 }
 
-pub(crate) fn parse(d: &[u8]) -> Result<Node> {
+/// What an import needs of a file (see `USED_ARRAYS`).
+fn parse(d: &[u8]) -> Result<Node> {
+    parse_with(d, false)
+}
+
+/// The whole file, for tests of what the export writes.
+#[cfg(test)]
+pub(crate) fn parse_all(d: &[u8]) -> Result<Node> {
+    parse_with(d, true)
+}
+
+fn parse_with(d: &[u8], all: bool) -> Result<Node> {
     if d.len() < 27 || &d[..20] != b"Kaydara FBX Binary  " {
         if d.starts_with(b"; FBX") {
             bail!("this is a text (ASCII) FBX; export it as binary FBX");
@@ -201,7 +238,7 @@ pub(crate) fn parse(d: &[u8]) -> Result<Node> {
         bail!("not a binary FBX file");
     }
     let version = u32::from_le_bytes(d[23..27].try_into()?);
-    let mut r = Reader { d, p: 27, wide: version >= 7500 };
+    let mut r = Reader { d, p: 27, wide: version >= 7500, room: MAX_HELD, all };
     let mut root = Node { name: "root".into(), ..Default::default() };
     while r.p + 13 < d.len() {
         crate::deadline::poll();
@@ -320,11 +357,11 @@ pub fn import(m: &mut Model, d: &[u8], name: &str, at: DVec3) -> Result<FbxResul
         let g = geoms[&geom_of[mid]];
         let (_, mname) = &models[mid];
         let verts = match g.get("Vertices").and_then(|v| v.props.first()) {
-            Some(Prop::Floats(v)) => v.clone(),
+            Some(Prop::Floats(v)) => v,
             _ => continue,
         };
         let index = match g.get("PolygonVertexIndex").and_then(|v| v.props.first()) {
-            Some(Prop::Ints(v)) => v.clone(),
+            Some(Prop::Ints(v)) => v,
             _ => continue,
         };
         let t = world * global(*mid);
@@ -332,9 +369,9 @@ pub fn import(m: &mut Model, d: &[u8], name: &str, at: DVec3) -> Result<FbxResul
         // per-polygon material, or one for the whole mesh
         let lem = g.get("LayerElementMaterial");
         let by_poly = lem.and_then(|l| l.get("MappingInformationType")).and_then(|p| p.props.first()).map(|p| p.str() == "ByPolygon").unwrap_or(false);
-        let poly_mats: Vec<i64> = match lem.and_then(|l| l.get("Materials")).and_then(|p| p.props.first()) {
-            Some(Prop::Ints(v)) => v.clone(),
-            _ => vec![],
+        let poly_mats: &[i64] = match lem.and_then(|l| l.get("Materials")).and_then(|p| p.props.first()) {
+            Some(Prop::Ints(v)) => v,
+            _ => &[],
         };
         let model_mats = mats_of.get(mid).cloned().unwrap_or_default();
         let mat_key = |k: usize| -> Option<String> {
@@ -346,8 +383,13 @@ pub fn import(m: &mut Model, d: &[u8], name: &str, at: DVec3) -> Result<FbxResul
         let mut mesh = Mesh::new(&mut def, Some(gid));
         let mut poly: Vec<DVec3> = Vec::new();
         let mut k = 0;
-        for &i in &index {
+        for &i in index {
             crate::deadline::poll();
+            // (many objects can share one mesh, and each gets its own copy here: a small file can be an enormous model)
+            mesh.check_size()?;
+            if poly.len() > crate::model::MAX_FACE_CORNERS {
+                bail!("a face in this FBX has more than {} corners, and SketchCraft works with faces of up to that many: split it into smaller faces in the program that made it", crate::model::MAX_FACE_CORNERS);
+            }
             let (v, last) = if i < 0 { ((-i - 1) as usize, true) } else { (i as usize, false) };
             if let Some(p) = pts.get(v) {
                 poly.push(*p);

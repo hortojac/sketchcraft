@@ -22,6 +22,7 @@ The [guide](guide/README.md), in eleven short chapters:
 - [Scripting and the CLI](dev/scripting.md): every command
 - [AI agents over MCP](dev/mcp.md)
 - [Bring your own AI: setup and recipes](dev/ai-recipes.md)
+- [Scripts](SCRIPTS.md): code that builds in the model, in JavaScript or SketchUp Ruby
 - [Writing a plugin](PLUGINS.md)
 - [Write a plugin in 10 minutes, and publish it](PUBLISH-A-PLUGIN.md)
 - [SketchUp Ruby scripts](dev/sketchup-ruby.md): what runs, and how

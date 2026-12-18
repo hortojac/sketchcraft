@@ -1,6 +1,6 @@
 //! FBX export tests: structure of the file, and a round trip through our own importer.
 use super::*;
-use crate::fbx::{parse, Node, Prop};
+use crate::fbx::{parse_all, Node, Prop};
 use crate::Engine;
 use serde_json::{json, Value};
 
@@ -69,7 +69,7 @@ fn a_textured_box_carries_uvs_a_material_and_its_picture() {
     assert_eq!(&bytes[..21], b"Kaydara FBX Binary  \0");
     assert_eq!(u32::from_le_bytes(bytes[23..27].try_into().unwrap()), 7400);
     assert!(bytes.ends_with(&[0xf8, 0x5a, 0x8c, 0x6a, 0xde, 0xf5, 0xd9, 0x7e, 0xec, 0xe9, 0x0c, 0xe3, 0x75, 0x8f, 0x29, 0x0b]));
-    let root = parse(&bytes).unwrap();
+    let root = parse_all(&bytes).unwrap();
     let gs = root.get("GlobalSettings").unwrap().p70();
     assert_eq!(gs["UpAxis"][0].int(), Some(1));
     assert_eq!(gs["UnitScaleFactor"][0].num(), Some(100.0));
@@ -107,7 +107,7 @@ fn groups_and_components_keep_their_names_and_nesting() {
     run(&mut e, json!({"cmd":"group","ids":[room],"name":"House"}));
     let path = dir.join("tree.fbx");
     let r = run(&mut e, json!({"cmd":"export_fbx","path":path}));
-    let root = parse(&std::fs::read(&path).unwrap()).unwrap();
+    let root = parse_all(&std::fs::read(&path).unwrap()).unwrap();
     let ms = models(&root);
     let by = |name: &str| ms.iter().find(|m| m.1 == name).unwrap_or_else(|| panic!("no model {name} in {ms:?}")).clone();
     let (house, room, wall, floor) = (by("House"), by("Room"), by("Wall"), by("Floor"));
@@ -137,7 +137,7 @@ fn the_texturing_set_round_trips_through_our_importer() {
     let (meshes, tris) = (r["meshes"].as_u64().unwrap() as usize, r["triangles"].as_u64().unwrap() as usize);
     assert!(meshes >= 6 && tris > 500, "{meshes} {tris}");
     let bytes = std::fs::read(&path).unwrap();
-    let root = parse(&bytes).unwrap();
+    let root = parse_all(&bytes).unwrap();
     assert_eq!(models(&root).iter().filter(|m| m.2 == "Mesh").count(), meshes);
     let mut back = crate::model::Model::default();
     let imp = crate::fbx::import(&mut back, &bytes, "Set", DVec3::ZERO).unwrap();
@@ -164,7 +164,7 @@ fn names_stay_stable_across_two_exports_of_an_edited_model() {
     assert_eq!(e.revision(), rev, "exporting is not a change: the live link would export again and again");
     let before = std::fs::read(&path).unwrap();
     let names = |bytes: &[u8]| {
-        let root = parse(bytes).unwrap();
+        let root = parse_all(bytes).unwrap();
         let mut v: Vec<(i64, String)> = models(&root).into_iter().map(|(id, n, _)| (id, n)).collect();
         let mats: Vec<String> = root.get("Objects").unwrap().all("Material").map(|m| m.props[1].str().to_string()).collect();
         v.sort();

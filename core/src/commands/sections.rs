@@ -71,6 +71,8 @@ pub fn cut_answer(cut: &crate::section::Cut, drafting: &crate::drafting::Draftin
     for r in &cut.regions {
         let (o, h, tag) = (&r.outer, &r.holes, r.tag.as_deref());
         let style = tag.and_then(|t| drafting.tag_style(t));
+        // (a fill with very many corners takes a while: a command's time limit is looked at between them)
+        crate::deadline::poll();
         let tris = crate::geom::triangulate(o, h, cut.n);
         if let (Some(t), Some(st)) = (tag, style) {
             if st.cut.outline_mm > 0.0 || crate::draft::ir::parse_hex(&st.color).is_some() {

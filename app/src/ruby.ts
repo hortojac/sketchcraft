@@ -20,9 +20,12 @@ const text = (url: string) => fetch(url).then((r) => (r.ok ? r.text() : Promise.
 const opal = () => (runtime ??= text("ruby/opal.js"));
 const opalCompiler = () => (compiler ??= text("ruby/opal-compiler.js"));
 
-async function worker(code: string, limitMs: number, msg: unknown): Promise<Record<string, unknown>> {
+const STOPPED = "it was stopped";
+
+async function worker(code: string, limitMs: number, msg: unknown, signal?: AbortSignal): Promise<Record<string, unknown>> {
   const safe = await pluginSandboxHolds();
   if (!safe.ok) return { error: `plugins are off: ${safe.why}` };
+  if (signal?.aborted) return { error: STOPPED };
   return new Promise((resolve) => {
     const { worker: w, stop } = startWorker([code]);
     const done = (r: Record<string, unknown>) => {
@@ -31,6 +34,7 @@ async function worker(code: string, limitMs: number, msg: unknown): Promise<Reco
       resolve(r);
     };
     const timer = setTimeout(() => done({ error: "it took too long, so it was stopped" }), limitMs);
+    signal?.addEventListener("abort", () => done({ error: STOPPED }), { once: true });
     w.onmessage = (e) => done(e.data ?? {});
     w.onerror = (e) => done({ error: e.message || "it hit an error" });
     w.postMessage(msg);
@@ -41,7 +45,7 @@ async function worker(code: string, limitMs: number, msg: unknown): Promise<Reco
 const COMPILE_MS = 180_000;
 
 /** Ruby files to JavaScript modules (Opal.modules), by name without .rb. */
-async function compile(files: Record<string, string>): Promise<{ js?: string; error?: string }> {
+async function compile(files: Record<string, string>, signal?: AbortSignal): Promise<{ js?: string; error?: string }> {
   const [rt, comp] = await Promise.all([opal(), opalCompiler()]);
   const driver = `
 self.onmessage = (e) => {
@@ -63,7 +67,7 @@ self.onmessage = (e) => {
   }
 };`;
   const plain = Object.fromEntries(Object.entries(files).map(([name, src]) => [name, plainRuby(src)]));
-  const r = (await worker(`${SANDBOX_PREFACE}\n${rt}\n;\n${comp}\n;\n${driver}`, COMPILE_MS, { files: plain })) as { js?: string; error?: string };
+  const r = (await worker(`${SANDBOX_PREFACE}\n${rt}\n;\n${comp}\n;\n${driver}`, COMPILE_MS, { files: plain }, signal)) as { js?: string; error?: string };
   return r.js ? { js: fullRuby(r.js) } : r;
 }
 
@@ -110,7 +114,7 @@ function dropOldCache() {
   }
 }
 
-async function cachedCompile(files: Record<string, string>): Promise<{ js?: string; error?: string }> {
+async function cachedCompile(files: Record<string, string>, signal?: AbortSignal): Promise<{ js?: string; error?: string }> {
   let key = "";
   try {
     key = CACHE_PREFIX + (await sha256(JSON.stringify(files)));
@@ -123,7 +127,7 @@ async function cachedCompile(files: Record<string, string>): Promise<{ js?: stri
   } catch {
     /* no storage or no crypto: compile every time */
   }
-  const r = await compile(files);
+  const r = await compile(files, signal);
   if (r.js && key) {
     try {
       localStorage.setItem(key, JSON.stringify({ js: r.js, h: await sha256(r.js), t: Date.now() }));
@@ -139,7 +143,7 @@ const compiled = new Map<string, Promise<{ js?: string; error?: string }>>();
 let apiJs: Promise<{ js?: string; error?: string }> | null = null;
 
 /** The plugin's files compiled, once per version of them (keyed by a hash of every file). */
-async function compiledPlugin(p: Plugin): Promise<{ js?: string; error?: string }> {
+async function compiledPlugin(p: Plugin, signal?: AbortSignal): Promise<{ js?: string; error?: string }> {
   const files = withStandIns(p.files ?? {});
   let key = p.id;
   try {
@@ -149,7 +153,10 @@ async function compiledPlugin(p: Plugin): Promise<{ js?: string; error?: string 
   }
   if (!compiled.has(key)) {
     const named = Object.fromEntries(Object.entries(files).map(([k, v]) => [k.replace(/\.rb$/i, ""), v]));
-    compiled.set(key, cachedCompile(named));
+    const work = cachedCompile(named, signal);
+    compiled.set(key, work);
+    // stopped halfway: the next run compiles it again
+    signal?.addEventListener("abort", () => void work.then((r) => r.error && compiled.delete(key)), { once: true });
   }
   return compiled.get(key)!;
 }
@@ -268,28 +275,33 @@ export interface OpenRuby {
  * `answers` for its input boxes so far. Nothing touches the model: the result
  * says what to do.
  */
-export async function runRuby(p: Plugin, opts: RubyOpts): Promise<RubyRun> {
-  const o = await openRuby(p, opts, false);
-  o.stop();
-  return o.first;
+export async function runRuby(p: Plugin, opts: RubyOpts, signal?: AbortSignal): Promise<RubyRun> {
+  const run = openRuby(p, opts, false, signal).then((o) => (o.stop(), o.first));
+  if (!signal) return run;
+  // (what it waits for can be shared with other scripts, like the Ruby layer itself: that goes on, this doesn't)
+  return Promise.race([run, new Promise<RubyRun>((r) => signal.addEventListener("abort", () => r({ ...NOTHING, error: STOPPED }), { once: true }))]);
 }
+
+const NOTHING: RubyRun = { journal: [], menu: [], out: "", toasts: [], dialogs: [] };
 
 /** The longest one event may take in a tool. */
 const EVENT_MS = 10_000;
 
 /** As `runRuby`, but with `live` the sandbox stays, with the tool the menu item picked still in use, for events sent as they happen. */
-export async function openRuby(p: Plugin, opts: RubyOpts, live = true): Promise<OpenRuby> {
-  const empty: RubyRun = { journal: [], menu: [], out: "", toasts: [], dialogs: [] };
+export async function openRuby(p: Plugin, opts: RubyOpts, live = true, signal?: AbortSignal): Promise<OpenRuby> {
+  const empty = NOTHING;
   const failed = (error: string): OpenRuby => ({ first: { ...empty, error }, send: () => Promise.resolve({ ...empty, error }), stop: () => {} });
   apiJs ??= cachedCompile({ sketchup_api: SKETCHUP_RB, sketchup_tools: SKETCHUP_TOOLS_RB, sketchup_model: SKETCHUP_MODEL_RB });
-  const [rt, api, mine, safe, ...libs] = await Promise.all([opal(), apiJs, compiledPlugin(p), pluginSandboxHolds(), ...(opts.libs ?? []).map(compiledPlugin)]);
+  const [rt, api, mine, safe, ...libs] = await Promise.all([opal(), apiJs, compiledPlugin(p, signal), pluginSandboxHolds(), ...(opts.libs ?? []).map((l) => compiledPlugin(l))]);
   if (api.error) return failed(`SketchCraft's Ruby layer: ${api.error}`);
   const bad = [mine, ...libs].find((x) => x.error);
   if (bad) return failed(bad.error!);
   if (!safe.ok) return failed(`plugins are off: ${safe.why}`);
+  if (signal?.aborted) return failed(STOPPED);
   const entries = (p.entry ?? []).map((e) => e.replace(/\.rb$/i, ""));
   // Kernel#require finds the plugin's own files by name; a few SketchUp library names are already loaded
   const { worker: w, stop } = startWorker([`${SANDBOX_PREFACE}\n${rt}\n;\n${api.js}\n;\n${libs.map((l) => l.js).join("\n;\n")}\n;\n${mine.js}\n;\n${RUBY_SHIMS}\n;\n${RUBY_DRIVER}\nself.onmessage = (e) => postMessage(globalThis.__ruby(e.data));`]);
+  signal?.addEventListener("abort", stop, { once: true });
   // one message, one answer, in turn
   const ask = (msg: unknown, limitMs: number) =>
     new Promise<RubyRun>((resolve) => {

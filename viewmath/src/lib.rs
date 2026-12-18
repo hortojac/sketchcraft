@@ -8,9 +8,11 @@
 
 pub mod brush;
 pub mod curve;
+pub mod lay;
 pub mod marquee;
 pub mod opening;
 pub mod paper;
+pub mod papersnap;
 pub mod photo;
 pub mod smooth;
 pub mod snap;

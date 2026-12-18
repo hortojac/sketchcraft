@@ -168,6 +168,10 @@ impl Command {
                 | Command::PluginFetch { .. }
                 | Command::MapTile { .. }
                 | Command::InstallPlugin { .. }
+                | Command::PackPlugin { .. }
+                | Command::CommunityPreview { .. }
+                | Command::CommunityPack { .. }
+                | Command::CurvePoints { .. }
                 | Command::PluginSample { .. }
                 | Command::RemovePlugin { .. }
                 | Command::PluginLibrary
@@ -1085,12 +1089,12 @@ impl Engine {
         let is_env = matches!(cmd, Command::Environment { .. });
         // a model from a newer SketchCraft is only looked at: whatever would change it, or write it out as a model file, is refused
         if let Some(ro) = &self.read_only {
-            if (cmd.mutates() || is_env || matches!(cmd, Command::Undo | Command::Redo | Command::BeginBatch | Command::Save { .. })) && !matches!(cmd, Command::New { .. } | Command::Open { .. }) {
+            if (cmd.mutates() || is_env || matches!(cmd, Command::Undo | Command::Redo | Command::BeginBatch | Command::Save { .. })) && !matches!(cmd, Command::New { .. } | Command::Open { .. } | Command::ImportLayout { replace: true, .. }) {
                 return json!({"ok": false, "error": ro.refusal(), "read_only": true});
             }
         }
         // laid out, the parts are only looked at: changes wait until the model is back (New and Open end the view)
-        if self.laid_out.is_some() && (cmd.mutates() || is_env || matches!(cmd, Command::Undo | Command::Redo | Command::BeginBatch)) && !matches!(cmd, Command::New { .. } | Command::Open { .. }) {
+        if self.laid_out.is_some() && (cmd.mutates() || is_env || matches!(cmd, Command::Undo | Command::Redo | Command::BeginBatch)) && !matches!(cmd, Command::New { .. } | Command::Open { .. } | Command::ImportLayout { replace: true, .. }) {
             if !self.untrusted && self.laid_out_by_other {
                 // a plugin or an agent switched the view on: the person's own edit ends it rather than being refused
                 self.laid_out = None;
@@ -1111,6 +1115,10 @@ impl Engine {
         // opening a file replaces the model and the history with it: Undo must never
         // step back to a model that isn't the one on disk
         let is_open = matches!(cmd, Command::Open { .. });
+        // A LayOut document opened as the model replaces it in the same way, but
+        // only after the whole document has imported successfully.
+        let is_replace = matches!(cmd, Command::ImportLayout { replace: true, .. });
+        let replaces_model = is_open || is_replace;
         let mutates = cmd.mutates() || is_env;
         // Edit and Close only move where the person works: no copy of the model for Undo, no checks of the model, no step (#559: on a
         // big model the copy alone took a good part of a second)
@@ -1136,7 +1144,7 @@ impl Engine {
         // else (repeat commands such as `array`, and anything an agent or a plugin runs) is held to MAX_GROWTH
         let grow_cap = if self.untrusted {
             crate::model::MAX_GROWTH
-        } else if matches!(cmd, Command::ImportObj { .. } | Command::ImportSkp { .. } | Command::ImportSketchcraft { .. } | Command::ImportDxf { .. } | Command::ImportDwg { .. } | Command::ImportFbx { .. } | Command::ImportIfc { .. } | Command::ImportCloud { .. } | Command::ImportScan { .. } | Command::TerrainGrid { .. } | Command::TerrainFromContours { .. } | Command::Open { .. }) {
+        } else if matches!(cmd, Command::ImportObj { .. } | Command::ImportSkp { .. } | Command::ImportLayout { .. } | Command::ImportSketchcraft { .. } | Command::ImportDxf { .. } | Command::ImportDwg { .. } | Command::ImportFbx { .. } | Command::ImportIfc { .. } | Command::ImportCloud { .. } | Command::ImportScan { .. } | Command::TerrainGrid { .. } | Command::TerrainFromContours { .. } | Command::Open { .. }) {
             crate::model::MAX_ENTITIES
         } else {
             crate::model::MAX_GROWTH
@@ -1152,11 +1160,11 @@ impl Engine {
             }
             crate::safety::take_skipped();
             self.run(cmd).map(|mut v| {
-                if is_new {
+                if is_new || is_replace {
                     self.read_only = None;
                 }
                 // a new or opened model ends the laid-out view (a reload by `Live` puts it back)
-                if is_new || is_open {
+                if is_new || replaces_model {
                     self.laid_out = None;
                     self.anim_at = None;
                     // nothing drawn or worked out for the last model is any use for this one (a kept scene copy of
@@ -1164,7 +1172,7 @@ impl Engine {
                     self.drawings.clear();
                 }
                 // dimensions on sheets follow what the command did, in the same undo step (see `anchors`)
-                if mutates && !moves_work_only && !is_new && !is_open {
+                if mutates && !moves_work_only && !is_new && !replaces_model {
                     self.settle_anchors();
                     // the keys of an object that is gone go too, or the animation stays as long as they were
                     let mut anim = std::mem::take(&mut self.model.anim);
@@ -1199,23 +1207,24 @@ impl Engine {
                     let within = count <= crate::model::MAX_ENTITIES && bytes <= crate::model::MAX_MODEL_BYTES && text <= crate::model::MAX_TEXT_BYTES && !self.model.attrs_over();
                     // components must not contain themselves, nest too deep or multiply past the limit (a model that did
                     // would take the program down when drawn); a model already over the limit may only get smaller
-                    let nest_err = self.nesting_error(is_open, saved.as_ref().map(|(m, ..)| m));
+                    let nest_err =
+                        self.nesting_error(replaces_model, saved.as_ref().map(|(m, ..)| m));
                     let checked = if let Some(e) = nest_err {
                         Err(e)
-                    } else if is_open && self.oversize {
+                    } else if replaces_model && self.oversize {
                         self.model.check_sane_with(false)
                     } else if self.oversize && within {
                         self.oversize = false;
                         self.model.check_sane_est(bytes)
                     } else if self.oversize {
                         self.model.check_sane_with(false).and_then(|_| if count > count_before || bytes > bytes_before || text > text_before { Err(anyhow::anyhow!("this model is over the size limits ({} points, edges and faces; about {} MB), so it is open for viewing and for deleting parts only; that would add more", count_before, bytes_before >> 20)) } else { Ok(()) })
-                    } else if !is_open && count > count_before.saturating_add(grow_cap) {
+                    } else if !replaces_model && count > count_before.saturating_add(grow_cap) {
                         Err(anyhow::anyhow!("that would add {} points, edges and faces at once (the limit is {}), so it was not done", count - count_before, grow_cap))
-                    } else if !is_open && self.untrusted && bytes > bytes_before.saturating_add(crate::model::MAX_GROWTH_BYTES_UNTRUSTED) {
+                    } else if !replaces_model && self.untrusted && bytes > bytes_before.saturating_add(crate::model::MAX_GROWTH_BYTES_UNTRUSTED) {
                         Err(anyhow::anyhow!("that would add {} MB of text, images, attributes or scan points at once (the limit for an agent or a plugin is {} MB), so it was not done", (bytes - bytes_before) >> 20, crate::model::MAX_GROWTH_BYTES_UNTRUSTED >> 20))
-                    } else if !is_open && self.untrusted && text > crate::model::MAX_TEXT_BYTES_UNTRUSTED && text > text_before {
+                    } else if !replaces_model && self.untrusted && text > crate::model::MAX_TEXT_BYTES_UNTRUSTED && text > text_before {
                         Err(anyhow::anyhow!("the model's names, notes and attributes are about {} MB; an agent or a plugin can't add more past {} MB (the person's own naming has the rest of the room), so it was not done ({})", text >> 20, crate::model::MAX_TEXT_BYTES_UNTRUSTED >> 20, self.model.text_use()))
-                    } else if !is_open && self.untrusted && bytes > crate::model::MAX_MODEL_BYTES_UNTRUSTED && bytes > bytes_before {
+                    } else if !replaces_model && self.untrusted && bytes > crate::model::MAX_MODEL_BYTES_UNTRUSTED && bytes > bytes_before {
                         Err(anyhow::anyhow!("the model is about {} MB; an agent or a plugin can't make it bigger past {} MB (the person can), so it was not done", bytes >> 20, crate::model::MAX_MODEL_BYTES_UNTRUSTED >> 20))
                     } else {
                         self.model.check_sane_est(bytes)
@@ -1229,7 +1238,7 @@ impl Engine {
                     if let Some((before, ..)) = &saved {
                         self.drawings_changed(before);
                     }
-                    if is_open {
+                    if replaces_model {
                         self.undo.clear();
                     } else if push_undo && self.batch.is_none() && v.get("unchanged") != Some(&json!(true)) {
                         // (a command that says it changed nothing, such as a `dimension_auto` with everything already
@@ -1411,7 +1420,7 @@ impl Engine {
         match cmd {
             c @ (
                 Command::New { .. } | Command::Rect { .. } | Command::Polygon { .. } | Command::Polygons { .. } | Command::Line { .. } |
-                Command::Circle { .. } | Command::Torus { .. } | Command::Arc { .. } | Command::Spline { .. } | Command::Bezier { .. } | Command::MakeFaces { .. } | Command::Flatten { .. } | Command::Offset { .. } | Command::FollowMe { .. } | Command::Loft(_) |
+                Command::Circle { .. } | Command::Torus { .. } | Command::Arc { .. } | Command::Spline { .. } | Command::Bezier { .. } | Command::CurvePoints { .. } | Command::CurveEdit { .. } | Command::MakeFaces { .. } | Command::Flatten { .. } | Command::Offset { .. } | Command::FollowMe { .. } | Command::Loft(_) |
                 Command::Pushpull { .. } | Command::Move { .. } | Command::Rotate { .. } | Command::Scale { .. } |
                 Command::Duplicate { .. } | Command::Array { .. } | Command::Delete { .. } | Command::Reverse { .. }
             ) => self.run_draw(c),
@@ -1480,13 +1489,13 @@ impl Engine {
                 Command::Save { .. } | Command::ModelText | Command::Open { .. } | Command::ExportGlb { .. } | Command::ExportWeb { .. } | Command::ExportFbx { .. } | Command::ExportStl { .. } | Command::Export3mf { .. } |
                 Command::ImportDxf { .. } | Command::ImportDwg { .. } | Command::ExportDwg { .. } |
                 Command::ExportIfc { .. } | Command::ExportDae { .. } | Command::ExportDxf { .. } | Command::ExportViewDxf { .. } |
-                Command::ExportPdf { .. } | Command::ImportObj { .. } | Command::ImportSkp { .. } | Command::ImportSketchcraft { .. } |
+                Command::ExportPdf { .. } | Command::ImportObj { .. } | Command::ImportSkp { .. } | Command::ImportLayout { .. } | Command::ImportSketchcraft { .. } |
                 Command::ImportCloud { .. } | Command::CloudData { .. } | Command::Cloud { .. } |
                 Command::ImportIfc { .. } | Command::ImportFbx { .. } | Command::ExportObj { .. }
             ) => self.run_files(c),
             c @ (
                 Command::Plugins { .. } | Command::PluginEnable { .. } | Command::PluginNetwork { .. } | Command::PluginFetch { .. } | Command::InstallPlugin { .. } |
-                Command::PluginSample { .. } | Command::RemovePlugin { .. } | Command::PluginLibrary | Command::PluginLibraryInstall { .. } |
+                Command::CommunityPreview { .. } | Command::CommunityPack { .. } | Command::PackPlugin { .. } | Command::PluginSample { .. } | Command::RemovePlugin { .. } | Command::PluginLibrary | Command::PluginLibraryInstall { .. } |
                 Command::PluginLibraryPicture { .. } | Command::Warehouse | Command::WarehouseGet { .. } | Command::WarehousePicture { .. } | Command::SaveText { .. } | Command::Library { .. } |
                 Command::InsertFile { .. } | Command::SaveToLibrary { .. } | Command::LibraryAdd { .. }
             ) => self.run_library(c),
@@ -1506,8 +1515,7 @@ impl Engine {
             c @ (Command::ViewportPoints { .. } | Command::DimensionAuto { .. } | Command::LayoutPreset { .. } | Command::SheetRender { .. } | Command::SheetIr { .. }) => self.run_autodraft(c),
             c @ (
                 Command::BeginBatch { .. } | Command::EndBatch { .. } | Command::Undo { .. } | Command::Redo { .. }
-            ) => self.run_session(c),
-            Command::DraftingStatus => Ok(self.drafting_status()),
+            ) => self.run_session(c),            Command::DraftingStatus => Ok(self.drafting_status()),
         }
     }
 }

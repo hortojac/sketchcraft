@@ -29,19 +29,21 @@ type Box = { min: V3; max: V3 };
 const AX = ["X", "Y", "Z"] as const;
 const centre = (b: Box): V3 => [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
 
-export type PanelTab = "channels" | "attributes" | "outliner";
+export type PanelTab = "channels" | "attributes" | "outliner" | "script";
 
-/** the three tabs; the Attributes and Outliner contents are the app's own panels, passed in */
-export function ChannelPanel({ attributes, outliner, children, tab, setTab }: { attributes: ReactNode; outliner: ReactNode; children: ReactNode; tab: PanelTab; setTab: (t: PanelTab) => void }) {
+/** the tabs; the Attributes and Outliner contents are the app's own panels, passed in. Script is there while the Scripts dock is open (#786) */
+export function ChannelPanel({ attributes, outliner, script, children, tab: wanted, setTab }: { script?: ReactNode; attributes: ReactNode; outliner: ReactNode; children: ReactNode; tab: PanelTab; setTab: (t: PanelTab) => void }) {
   const { t } = useLocale();
+  const tab = wanted === "script" && !script ? "channels" : wanted;
   const tabs: [PanelTab, string][] = [
     ["channels", "cb.tab.channels"],
     ["attributes", "cb.tab.attributes"],
     ["outliner", "menu.outliner"],
+    ...(script ? [["script", "scripts.tab"] as [PanelTab, string]] : []),
   ];
   return (
     <div className="channel-panel" data-testid="channel-panel">
-      <div className="cb-tabs" role="tablist" aria-label={t("cb.aria")}>
+      <div className={script ? "cb-tabs four" : "cb-tabs"} role="tablist" aria-label={t("cb.aria")}>
         {tabs.map(([id, label]) => (
           <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "on" : ""} data-testid={`cb-tab-${id}`} onClick={() => setTab(id)}>
             {t(label)}
@@ -52,6 +54,7 @@ export function ChannelPanel({ attributes, outliner, children, tab, setTab }: { 
         {tab === "channels" && children}
         {tab === "attributes" && attributes}
         {tab === "outliner" && outliner}
+        {tab === "script" && script}
       </div>
     </div>
   );

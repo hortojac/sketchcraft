@@ -66,6 +66,21 @@ impl Engine {
                 };
                 crate::plugins::install(&bytes, name.as_deref(), &crate::plugins::InstallOpts { preview, replace })?
             }
+            Command::CommunityPreview { ids } => crate::community::preview(m, &ids)?,
+            Command::CommunityPack { ids, title, description, by, consent } => crate::community::submission(m, &ids, &title, &description, &by, &consent)?,
+            Command::PackPlugin { files, path } => {
+                let zip = crate::plugins::pack(&files)?;
+                match path {
+                    Some(path) => {
+                        crate::safety::write_atomic(&path, &zip)?;
+                        json!({"path": path, "bytes": zip.len()})
+                    }
+                    None => {
+                        use base64::Engine as _;
+                        json!({"data": base64::engine::general_purpose::STANDARD.encode(&zip), "bytes": zip.len()})
+                    }
+                }
+            }
             Command::PluginSample { id, name } => crate::plugins::sample(&id, &name)?,
             Command::RemovePlugin { id } => crate::plugins::remove(&id)?,
             Command::PluginLibraryInstall { id, preview, replace } => crate::plugcatalog::install(&id, preview, replace)?,

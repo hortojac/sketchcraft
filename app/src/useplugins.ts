@@ -39,6 +39,20 @@ function keepDefaults(id: string, json: string) {
   }
 }
 
+/** How a script from the Scripts dock runs (scripts/run.ts): what goes around it inside its undo step, and where it reports. */
+export interface ScriptHooks {
+  /** before its first command */
+  before: () => Promise<void>;
+  /** after its last one, with the undo step still open */
+  settle: (failed: boolean) => Promise<void>;
+  failed: (text: string, line?: number) => void;
+  /** how many things changed, once the undo step has closed */
+  changed: (n: number) => void;
+  print: (text: string) => void;
+  /** it started, and this stops it */
+  running: (stop: () => void) => void;
+}
+
 export function usePlugins({ sel, setSel, scene, tool, setTool, say, sayAs, runForPlugin, refresh, appCommand }: {
   sel: Sel;
   /** a plugin's ctx.select: highlights what it names (the model is not touched) */
@@ -172,22 +186,29 @@ export function usePlugins({ sel, setSel, scene, tool, setTool, say, sayAs, runF
   const readForRuby = async (plugin: Plugin) => modelForRuby(await execPlugin({ cmd: "faces", outlines: true, edges: true }, plugin.id).catch(() => null), await execPlugin({ cmd: "info" }, plugin.id).catch(() => null));
 
   // what a script recorded, replayed as ONE undo step (and one save); then its messages. False: it stopped part way (and said so)
-  const applyRuby = async (plugin: Plugin, r: RubyRun): Promise<boolean> => {
+  const applyRuby = async (plugin: Plugin, r: RubyRun, hooks?: ScriptHooks, stopped: () => boolean = () => false): Promise<boolean> => {
     const journal = [...r.journal];
     if (r.attrs != null) journal.push({ cmd: "plugin_data", plugin: plugin.id, value: r.attrs === "{}" ? "" : r.attrs });
     if (r.defaults != null) keepDefaults(plugin.id, r.defaults);
     if (journal.length > MAX_COMMANDS) {
-      say(`${plugin.name} made ${journal.length} changes in one run; the most is ${MAX_COMMANDS}, so none were applied.`, true);
+      const why = `made ${journal.length} changes in one run; the most is ${MAX_COMMANDS}, so none were applied.`;
+      if (hooks) hooks.failed(why);
+      else say(`${plugin.name} ${why}`, true);
       return false;
     }
     let failed = "";
     if (journal.length) {
-      const batch = batcher((br) => announceChange(br, { toast: (t, bad, undo) => sayAs(plugin, t, bad, undo) }));
+      const batch = batcher((br) => (hooks ? hooks.changed(Number(br.changed) || 0) : announceChange(br, { toast: (t, bad, undo) => sayAs(plugin, t, bad, undo) })));
       try {
         await batch.begin();
+        await hooks?.before();
         // replaying has the same wall-clock limit as a JavaScript plugin run (one command can be slow, 10,000 can take hours)
         const started = Date.now();
         for (const [i, cmd] of journal.entries()) {
+          if (stopped()) {
+            failed = `step ${i + 1}`;
+            break;
+          }
           if (Date.now() - started > RUBY_REPLAY_MS) {
             failed = `step ${i + 1} (${cleanLabel(cmd.cmd, 40)}): it took over ${RUBY_REPLAY_MS / 1000} seconds, so the rest was skipped`;
             break;
@@ -200,9 +221,15 @@ export function usePlugins({ sel, setSel, scene, tool, setTool, say, sayAs, runF
           }
         }
       } finally {
+        await hooks?.settle(!!failed).catch(() => {});
         await batch.end();
       }
       await refresh();
+    }
+    if (hooks) {
+      if (failed) hooks.failed(failed);
+      hooks.print([r.out.trim(), ...r.toasts].filter(Boolean).join("\n"));
+      return !failed;
     }
     // every message a plugin shows is cleaned and counts against its rate limit
     for (const t of r.toasts.slice(0, 5)) if (displayAllowed(plugin.id)) sayAs(plugin, cleanLabel(t, 300));
@@ -211,17 +238,60 @@ export function usePlugins({ sel, setSel, scene, tool, setTool, say, sayAs, runF
     return !failed;
   };
 
+  // what is picked, as a Ruby script reads it
+  const pickedForRuby = () => [
+    ...sel.groups.map((id) => ({ id, name: scene?.groups.find((g) => g.id === id)?.name ?? "", kind: "group" })),
+    ...sel.instances.map((id) => ({ id, name: scene?.instances.find((i) => i.id === id)?.name ?? "", kind: "instance" })),
+    ...sel.faces.map((id) => ({ id, name: "", kind: "face" })),
+    ...sel.edges.map((id) => ({ id, name: "", kind: "edge" })),
+  ];
+
+  // a script from the Scripts dock, made into a plugin of one command (scripts/run.ts): run once, with what it says sent to `hooks`
+  const runScript = async (plugin: Plugin, hooks: ScriptHooks): Promise<void> => {
+    const ask = (form: PluginForm, pl: Plugin, stop?: () => void) => new Promise<Record<string, unknown> | null>((resolve) => setPluginForm({ form, plugin: pl, stop, done: (a) => (setPluginForm(null), resolve(a)) }));
+    if (!plugin.ruby) {
+      let begun: Promise<void> | null = null;
+      return runPlugin(plugin, "run", {
+        selection: { faces: sel.faces, edges: sel.edges, groups: sel.groups, instances: sel.instances },
+        units: scene?.units || "m",
+        // (its own wrapper throws when a command is refused, so nothing is said twice)
+        run: async (cmd) => (await (begun ??= hooks.before()), execPlugin(cmd, plugin.id)),
+        settle: async (failed) => void (begun && (await hooks.settle(failed))),
+        failed: hooks.failed,
+        show: (r) => hooks.print([r.title, r.text, ...(r.table ? [r.table.columns, ...r.table.rows].map((row) => row.join("\t")) : [])].filter(Boolean).join("\n")),
+        toast: (t, _bad, undo) => (undo ? hooks.changed(Number(/\d+/.exec(t)?.[0]) || 0) : hooks.print(t)),
+        select: (s) => setSel(s),
+        t: tr,
+        running: (r, on) => on && hooks.running(r.stop),
+        ask,
+      }).then(refresh);
+    }
+    const stop = new AbortController();
+    hooks.running(() => stop.abort());
+    const answers: string[][] = [];
+    const opts: RubyOpts = { item: 0, selection: pickedForRuby(), model: await readForRuby(plugin), runId: Date.now().toString(36) };
+    for (let round = 0; round < 12; round++) {
+      const r = await runRuby(plugin, { ...opts, answers: [...answers] }, stop.signal);
+      if (stop.signal.aborted) return hooks.failed("");
+      if (r.need) {
+        const got = await askRuby(plugin, r.need);
+        if (!got) return hooks.failed("");
+        answers.push(got);
+        continue;
+      }
+      if (r.error) return hooks.failed(cleanLabel(r.error, 300));
+      await applyRuby(plugin, { ...r, attrs: undefined, defaults: undefined }, hooks, () => stop.signal.aborted);
+      return;
+    }
+    hooks.failed("it kept asking for input, so it was stopped");
+  };
+
   // a SketchUp Ruby command: run it (asking for its input boxes), then replay what it recorded. If it picked a tool,
   // the tool stays in use, with the mouse and keys going to it
   const runRubyCommand = async (plugin: Plugin, item: number, label: string) => {
     toolSession.current?.stop();
     const answers: string[][] = [];
-    const selection = [
-      ...sel.groups.map((id) => ({ id, name: scene?.groups.find((g) => g.id === id)?.name ?? "", kind: "group" })),
-      ...sel.instances.map((id) => ({ id, name: scene?.instances.find((i) => i.id === id)?.name ?? "", kind: "instance" })),
-      ...sel.faces.map((id) => ({ id, name: "", kind: "face" })),
-      ...sel.edges.map((id) => ({ id, name: "", kind: "edge" })),
-    ];
+    const selection = pickedForRuby();
     const revision = modelRevision();
     // one read of the model serves every round
     const model = await readForRuby(plugin);
@@ -320,5 +390,5 @@ export function usePlugins({ sel, setSel, scene, tool, setTool, say, sayAs, runF
   };
 
   runPluginCommandRef.current = runPluginCommand;
-  return { plugins, setPlugins, pluginShown, setPluginShown, pluginRuns, setPluginRuns, toolSession, pluginTool, setPluginTool, pluginForm, setPluginForm, runningPlugins, reloadPlugins, rubyMenus, setRubyMenus, livePlugins, pluginButtons, runPluginCommandRef, startTool, runRubyCommand, runPluginCommand };
+  return { plugins, setPlugins, pluginShown, setPluginShown, pluginRuns, setPluginRuns, toolSession, pluginTool, setPluginTool, pluginForm, setPluginForm, runningPlugins, reloadPlugins, rubyMenus, setRubyMenus, livePlugins, pluginButtons, runPluginCommandRef, startTool, runRubyCommand, runPluginCommand, runScript };
 }

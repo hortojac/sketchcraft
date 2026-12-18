@@ -1,6 +1,6 @@
 [package]
 name = "sketchcraft-core"
-version = "0.3.21"
+version = "0.3.22"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/jasonsutter87/sketchcraft"
@@ -26,6 +26,7 @@ glam = { version = "0.30", features = ["serde"] }
 viewmath = { package = "sketchcraft-viewmath", path = "../viewmath" }
 pdf-writer = "=0.15.0"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff", "bmp", "gif"] }
+quick-xml = "=0.42.0"
 skrifa = "=0.42.1"
 subsetter = "=0.2.6"
 serde = { version = "1", features = ["derive", "rc"] }

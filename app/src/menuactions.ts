@@ -47,6 +47,10 @@ export interface MenuCtx {
   groupBuild: boolean;
   /** Blender can render here (not on a phone or in the browser build); its menu item is hidden otherwise */
   blender: boolean;
+  /** RenderCraft can be opened (or fetched) here: on a computer; hidden otherwise */
+  renderCraft: boolean;
+  /** a model can be offered to the Warehouse from here (#298) */
+  shareModel: boolean;
   /** TextureCraft is installed here (found by the desktop side); the Tools item is hidden otherwise */
   textureCraft: boolean;
   // files
@@ -107,6 +111,9 @@ export interface MenuCtx {
   /** View › Four Views: Top, Perspective, Front and Right side by side */
   fourViews: boolean;
   toggleFourViews: () => void;
+  /** Window › Scripts (#786): open or not; null where there are none (a phone) */
+  scripts: boolean | null;
+  toggleScripts: () => void;
   /** Window › Scratchpad (#686): the drawing panel beside the model */
   scratchpad: boolean;
   toggleScratchpad: () => void;
@@ -143,7 +150,7 @@ export interface MenuCtx {
     tangent: (i: "auto" | "linear" | "stepped" | "flat") => void;
   };
   // dialogs and links
-  open: Record<"graphEditor" | "dopeSheet" | "displaySettings" | "restore" | "render" | "renderBlender" | "sheets" | "layout" | "timeline" | "location" | "text3d" | "liveLink" | "groupBuild" | "projection" | "positionTexture" | "uvEditor" | "newPaintTexture" | "photocraft" | "textureCraft" | "fixModel" | "checkModel" | "printCheck" | "loft" | "deform" | "cutPlan" | "roundCorner" | "simplify" | "dado" | "rabbet" | "tenon" | "makeFaces" | "railing" | "profileSweep" | "flatten" | "thicken" | "plugins" | "pluginLibrary" | "warehouse" | "themes" | "settings" | "keys" | "keyEditor" | "spaceMouse" | "mouseSettings" | "palette" | "learn" | "about" | "customize" | "welcome", () => void>;
+  open: Record<"graphEditor" | "dopeSheet" | "displaySettings" | "restore" | "render" | "renderBlender" | "renderCraft" | "sheets" | "layout" | "timeline" | "location" | "text3d" | "liveLink" | "groupBuild" | "projection" | "positionTexture" | "uvEditor" | "newPaintTexture" | "photocraft" | "textureCraft" | "fixModel" | "checkModel" | "printCheck" | "loft" | "deform" | "cutPlan" | "roundCorner" | "simplify" | "dado" | "rabbet" | "tenon" | "makeFaces" | "railing" | "profileSweep" | "flatten" | "thicken" | "plugins" | "pluginLibrary" | "warehouse" | "shareModel" | "themes" | "settings" | "keys" | "keyEditor" | "spaceMouse" | "mouseSettings" | "palette" | "learn" | "about" | "customize" | "welcome", () => void>;
   checkForUpdates: () => void;
   openLink: (which: "issues") => void;
 }
@@ -179,6 +186,8 @@ export function buildMenuActions(c: MenuCtx): Record<string, MenuAction> {
   add("file.render", c.open.render);
   add("file.renderblender", c.open.renderBlender);
   out["file.renderblender"].hidden = !c.blender;
+  add("file.rendercraft", c.open.renderCraft, model);
+  out["file.rendercraft"].hidden = !c.renderCraft;
   add("file.blueprint", c.file.blueprint);
   add("file.layout", c.open.layout);
   add("file.sheets", c.open.sheets);
@@ -190,6 +199,8 @@ export function buildMenuActions(c: MenuCtx): Record<string, MenuAction> {
   add("file.groupbuild", c.open.groupBuild, !c.onPaper);
   out["file.groupbuild"].hidden = !c.groupBuild;
   add("file.warehouse", c.open.warehouse, !c.onPaper);
+  add("file.sharemodel", c.open.shareModel, model);
+  out["file.sharemodel"].hidden = !c.shareModel;
   add("file.report", c.file.report);
   add("win.plugins", c.open.plugins);
   add("file.getplugins", c.open.pluginLibrary);
@@ -312,6 +323,7 @@ export function buildMenuActions(c: MenuCtx): Record<string, MenuAction> {
   add("win.library", () => c.showTab("library"), c.leftTabs.includes("library"));
   add("win.views", () => c.showTab("views"), c.leftTabs.includes("views"));
   add("win.info", c.showRightPanel);
+  add("win.scripts", c.toggleScripts, c.scripts !== null, !!c.scripts);
   add("win.scratchpad", c.toggleScratchpad, true, c.scratchpad);
   add("win.lock", () => c.arrange?.lock(!c.arrange.locked), !!c.arrange, !!c.arrange?.locked);
   add("win.arrange", () => c.arrange?.reset(), !!c.arrange?.moved);

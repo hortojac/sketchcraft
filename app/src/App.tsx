@@ -21,7 +21,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { ClassicTray } from "./classictray";
 import { saveTrayOpen, toggleTrayPanel, trayShown, type TrayPanel } from "./tray";
 import { UpdateCard, checkForUpdatesNow } from "./updater";
-import { ask, AskHost } from "./ask";
+import { ask, AskHost, confirm as askYesNo } from "./ask";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -37,6 +37,10 @@ import { LiveLinkDialog, baseName, linkLine } from "./livelinkdialog";
 import { GroupDialog } from "./groupdialog";
 import { GroupBar } from "./groupbar";
 import { ScratchpadPanel } from "./scratchpad/panel";
+import { ScriptsDock, ScriptValues } from "./scripts/dock";
+import { clampHeight } from "./scripts/list";
+import { useScriptRunner } from "./scripts/runner";
+import { scriptsState, setDockOpen, useScripts } from "./scripts/store";
 import { clampWidth, pad, padNeedsSaving, padSaved, setPadOpen, usePadUi, writePadToModel } from "./scratchpad/store";
 import { enterRoom, leaveRoom, useRoom } from "./group/store";
 import type { RemoteView } from "./viewport/presence";
@@ -105,6 +109,8 @@ import { isMoved, MAIN, PLUGIN_SET, split, tracks, type Edge } from "./arrange";
 import { loadPlugins, PluginFormDialog, PluginResultDialog, PluginsDialog, type Plugin, type PluginsTab } from "./plugins";
 import { usePlugins } from "./useplugins";
 import { WarehouseDialog } from "./warehouseui";
+import { canShareModel } from "./sharemodel";
+import { ShareModelDialog } from "./sharemodelui";
 import { dailyCheck, FIRST_CHECK_MS as PLUGIN_CHECK_DELAY_MS } from "./pluginupdates";
 import { MenuBar, type PluginEntry } from "./menubar";
 import { menusFor } from "./menumodel";
@@ -114,8 +120,12 @@ import { MouseDialog } from "./mousedialog";
 import { buildMenuActions, type MenuCtx } from "./menuactions";
 import { AboutDialog } from "./about";
 import { openLink } from "./links";
+import { problem } from "./debug/log";
+import { listenForCode } from "./debug/code";
+import { DebugWindow } from "./debug/window";
 import { PluginsMovedNotice } from "./pluginsnotice";
 import { PLUGINS_UI } from "./pluginsui";
+import { useMatches } from "./menubar";
 import { makeSubdBox, subdivideEntity, SubdivideDialog, type SubdivideOptions } from "./subdivide";
 import { modelBase, readFigure, skippedText, useFileActions, type FigureChoice } from "./usefiles";
 import { ImportReportDialog } from "./importreportdialog";
@@ -133,6 +143,7 @@ import { DEFAULT_VPAINT, effectiveRadius, sceneDiagonal, type VPaintSettings } f
 import { DEFAULT_TPAINT, paintMaterialOf, type TPaintSettings } from "./texturepaint";
 import { exportTexture, TexturePaintPanel } from "./texturepaintpanel";
 import { editInPhotoCraft, photocraftHere } from "./photocraft";
+import { openInRenderCraft } from "./rendercraft";
 import { paintInTextureCraft, textureCraftFound } from "./texturecraft";
 import { targetIds } from "./projection";
 import { fixCommand, fixSummary, type FixReply } from "./fixmodel";
@@ -357,7 +368,7 @@ function ModelingApp() {
   /** Window > Display settings: Style, Paint and the Document counts, which were the right panel's (#412) */
   const [showDisplay, setShowDisplay] = useState(false);
   /** the right panel's tab in Model and Animate */
-  const [cbTab, setCbTab] = useState<PanelTab>("channels");
+  const [cbTab, setCbTab] = useState<PanelTab>(() => (scriptsState().open ? "script" : "channels"));
   const [showLearn, setShowLearn] = useState(false);
   /** the welcome screen: at launch (unless turned off), and from Help › Welcome… */
   const [showWelcome, setShowWelcome] = useState(() => welcomeAtStart());
@@ -399,6 +410,12 @@ function ModelingApp() {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [showPlugins, setShowPlugins] = useState(false);
   const [showWarehouse, setShowWarehouse] = useState(false);
+  // offering a model to the Warehouse (#298): only where it can be sent from
+  const [shareModelHere, setShareModelHere] = useState(false);
+  const [showShareModel, setShowShareModel] = useState(false);
+  useEffect(() => {
+    void canShareModel().then(setShareModelHere);
+  }, []);
   const [pluginsTab, setPluginsTab] = useState<PluginsTab>("installed");
   /** the Plugins window, on its Installed tab or (Get plugins…) the library */
   const openPlugins = (tab: PluginsTab) => {
@@ -525,6 +542,7 @@ function ModelingApp() {
     // every message passes here, a plugin's or an engine error's among them: no hidden or direction-changing
     // characters, and a sane length
     const text = cleanText(raw, 600);
+    if (bad) problem("warning", "app", text);
     setToast({ text, bad, undo });
     // an error stays long enough to read (and goes when clicked); a plain note goes quickly
     window.setTimeout(() => setToast((t) => (t?.text === text ? null : t)), undo ? 9000 : bad ? Math.min(30000, Math.max(8000, text.length * 80)) : 3600);
@@ -672,7 +690,17 @@ function ModelingApp() {
   const saveAsNow = () => void file.save(true);
   // what a plugin says is shown as the plugin's, never in the app's own voice
   const sayAs = useCallback((plugin: Plugin, t: string, bad?: boolean, undo?: boolean) => say(plugin.builtin ? t : trRef.current("app.pluginSays").replace("{name}", () => String(cleanLabel(plugin.name, 40))).replace("{text}", () => String(t)), bad, undo), [say]);
-  const { plugins, setPlugins, pluginShown, setPluginShown, pluginRuns, toolSession, pluginTool, pluginForm, runningPlugins, reloadPlugins, livePlugins, pluginButtons, runPluginCommand } = usePlugins({ sel, setSel, scene, tool, setTool, say, sayAs, runForPlugin, refresh, appCommand: (pid, cid) => (pid === PLAY_PLUGIN && cid === "play" ? (startPlayRef.current(), true) : false) });
+  const { plugins, setPlugins, pluginShown, setPluginShown, pluginRuns, toolSession, pluginTool, pluginForm, runningPlugins, reloadPlugins, livePlugins, pluginButtons, runPluginCommand, runScript } = usePlugins({ sel, setSel, scene, tool, setTool, say, sayAs, runForPlugin, refresh, appCommand: (pid, cid) => (pid === PLAY_PLUGIN && cid === "play" ? (startPlayRef.current(), true) : false) });
+  // Scripts (#786): write one, run it, change its values. Where plugins are put away (the phone app), so are these
+  const scripts = useScripts();
+  const scriptRunner = useScriptRunner({ scene, sel, runScript, refresh, fit: () => window.requestAnimationFrame(() => api.current?.fit()) });
+  const smallScreen = useMatches("(max-width: 639px), (pointer: coarse) and (max-height: 500px)");
+  const canScript = PLUGINS_UI && !smallScreen;
+  const toggleScripts = () => {
+    setDockOpen(!scripts.open);
+    if (!scripts.open) setCbTab("script");
+    else setCbTab((tab) => (tab === "script" ? "channels" : tab));
+  };
   // once a day, a quiet look at the plugin library for newer versions of the plugins that came from it (#590)
   const pluginReloadRef = useRef(reloadPlugins);
   pluginReloadRef.current = reloadPlugins;
@@ -736,7 +764,9 @@ function ModelingApp() {
     keymap.setExtra(pluginCommandDefs);
   });
   const [importReport, setImportReport] = useState<NamedReport | null>(null);
-  const { file, importFile, dropFiles, runTemplate, openExample, openPath } = useFileActions({ run, say, refresh, api, scene, figure, currentFile, setCurrentFile, setSel, onReport: setImportReport, onHeavy: (id) => { setSel({ ...EMPTY, instances: [id] }); setShowSimplify(true); } });
+  // a LayOut document opened: show its pages in the Layout workspace (the workspace switch itself is set up below)
+  const openLayoutRef = useRef<() => void>(() => {});
+  const { file, importFile, dropFiles, runTemplate, openExample, openPath } = useFileActions({ run, say, refresh, api, scene, figure, currentFile, setCurrentFile, setSel, onReport: setImportReport, onHeavy: (id) => { setSel({ ...EMPTY, instances: [id] }); setShowSimplify(true); }, onLayout: () => openLayoutRef.current() });
 
   // a .sketchcraft file double-clicked in Explorer or Finder (or "Open with", or a second launch): the backend queues
   // it and the page opens it like File > Open, so the title, currentFile and ⌘S all follow the loaded document (#377)
@@ -822,6 +852,17 @@ function ModelingApp() {
   const askNewPaintTexture = () => {
     if (sel.faces.length + sel.groups.length + sel.instances.length === 0) return say(tr("tp.none"), true);
     chooseTool("tpaint");
+  };
+  // Open in RenderCraft: the model as it is now, from this view; asks before getting RenderCraft when it isn't here
+  const askRenderCraft = () => {
+    const cam = api.current?.camera();
+    void openInRenderCraft({ view: cam ? { eye: [...cam.eye], target: [...cam.target], fov: cam.fov } : null, say, confirm: askYesNo, t: tr });
+  };
+  const askShareModel = () => {
+    // what is open is only a part, and its groups have their own numbers
+    if (scene?.editing != null) return say(tr("app.closeFirst"), true);
+    setShowWarehouse(false);
+    setShowShareModel(true);
   };
   const askPhotoCraft = () => {
     if (!photocraftHere) return say(tr("pc.desktop"), true);
@@ -1118,6 +1159,7 @@ function ModelingApp() {
     setShowSheets(false);
     switchWs("layout");
   };
+  openLayoutRef.current = openLayout;
 
   const setByTag = useCallback((on: boolean) => setStyles((was) => ({ ...was, byTag: on })), []);
 
@@ -1246,6 +1288,12 @@ function ModelingApp() {
   };
   const commandsRef = useRef<() => Command[]>(() => []);
 
+  // ↑↑↓↓←→←→BA: the debugger, and again to put it away
+  const [debugging, setDebugging] = useState(false);
+  useEffect(() => {
+    return listenForCode(() => setDebugging((on) => !on), isTypingTarget);
+  }, []);
+
   // keyboard: every key is looked up in your shortcuts (keymap.ts), then runs that command
   useEffect(() => {
     const onKey = async (e: KeyboardEvent) => {
@@ -1334,6 +1382,7 @@ function ModelingApp() {
       { id: "file.import", label: tr("palette.import"), hint: hn("menu.file", "palette.d.import"), run: file.import },
       ...(["glb", "fbx", "obj", "stl", "3mf", "dae", "dxf", "dwg", "pdf", "ifc"] as const).map((k) => ({ label: tr("palette.exportFmt").replace("{fmt}", () => String(k.toUpperCase())), hint: tr("menu.file"), run: () => file.export(k) })),
       { id: "file.render", label: tr("menu.render"), hint: tr("palette.d.render"), run: () => setShowRender("photo") },
+      ...(photocraftHere ? [{ id: "file.rendercraft", label: tr("menu.renderCraft"), hint: tr("palette.d.renderCraft"), run: askRenderCraft }] : []),
       { id: "file.timeline", label: tr("menu.timeline"), hint: tr("palette.d.timeline"), run: () => setShowTimeline(true) },
       { label: tr("menu.sheets"), hint: tr("menu.file"), run: () => setShowSheets(true) },
       { label: tr("menu.layout"), hint: tr("palette.d.layout"), run: openLayout },
@@ -1342,6 +1391,7 @@ function ModelingApp() {
       { label: tr("menu.text3d"), hint: tr("menu.file"), run: () => setShowText3d(true) },
       ...(linkAvailable ? [{ label: tr("menu.liveLink"), hint: tr("menu.file"), run: () => setShowLiveLink(true) }] : []),
       { label: tr("menu.report"), hint: tr("menu.file"), run: file.report },
+      ...(canScript ? [{ id: "win.scripts", label: tr("scripts.title"), hint: tr("menu.window"), run: toggleScripts }] : []),
       { id: "win.scratchpad", label: tr("pad.title"), hint: tr("menu.window"), run: () => setPadOpen(!padUi.open) },
       { id: "win.themes", label: tr("menu.themes"), hint: tr("palette.d.themes"), run: () => setShowSkins(true) },
       { id: "help.welcome", label: tr("menu.welcome"), hint: hn("menu.help", "palette.d.welcome"), run: () => setShowWelcome(true) },
@@ -1349,6 +1399,7 @@ function ModelingApp() {
       ...(PLUGINS_UI
         ? [
             { id: "file.warehouse", label: tr("menu.warehouse"), hint: tr("palette.d.warehouse"), run: () => setShowWarehouse(true) },
+            ...(shareModelHere ? [{ id: "file.sharemodel", label: tr("menu.shareModel"), hint: tr("palette.d.shareModel"), run: askShareModel }] : []),
             { id: "file.getplugins", label: tr("menu.getPlugins"), hint: tr("palette.d.getPlugins"), run: () => openPlugins("browse") },
             { id: "win.plugins", label: tr("menu.manage"), hint: tr("palette.d.plugins"), run: () => openPlugins("installed") },
           ]
@@ -1497,6 +1548,8 @@ function ModelingApp() {
     desktop: inTauri,
     groupBuild: groupAvailable,
     blender: blenderHere,
+    renderCraft: photocraftHere,
+    shareModel: shareModelHere,
     textureCraft,
     file: {
       new: file.new,
@@ -1550,6 +1603,8 @@ function ModelingApp() {
     toggleGlide: () => setGlide(!glide),
     fourViews,
     toggleFourViews: () => setFourViews(!fourViews),
+    scripts: canScript ? scripts.open : null,
+    toggleScripts,
     scratchpad: padUi.open,
     toggleScratchpad: () => setPadOpen(!padUi.open),
     arrange: movable ? { locked: arr.locked, moved: isMoved(arr.a), lock: arr.lock, reset: arr.reset } : undefined,
@@ -1598,6 +1653,7 @@ function ModelingApp() {
       restore: () => setShowRestore(true),
       render: () => setShowRender("photo"),
       renderBlender: () => setShowRender("blender"),
+      renderCraft: askRenderCraft,
       sheets: () => setShowSheets(true),
       layout: openLayout,
       timeline: () => setShowTimeline(true),
@@ -1630,6 +1686,7 @@ function ModelingApp() {
       plugins: () => openPlugins("installed"),
       pluginLibrary: () => openPlugins("browse"),
       warehouse: () => setShowWarehouse(true),
+      shareModel: askShareModel,
       themes: () => setShowSkins(true),
       settings: () => setShowSettings(true),
       keys: () => setShowKeys(true),
@@ -1962,6 +2019,7 @@ function ModelingApp() {
   );
   // Model and Animate: the right panel is the Channel Box (#412). The Classic tray and the Web layout keep the panels they had.
   const channelBoxOn = !!scene && !inLayout && layout !== "web" && layout !== "side" && (wsId === "animate" || (wsId === "model" && !trayOn));
+  const scriptsShown = canScript && scripts.open && !inLayout;
   const channelEl = scene && channelBoxOn && (
     <ChannelPanel
       tab={cbTab}
@@ -1982,6 +2040,7 @@ function ModelingApp() {
         )
       }
       outliner={outlinerEl}
+      script={scriptsShown ? <ScriptValues runner={scriptRunner} /> : undefined}
     >
       <ChannelBox scene={scene} sel={sel} run={run} refresh={refresh} api={api} animate={wsId === "animate"} onToast={say} onGraph={() => setAnim({ graph: true })} onDisplay={() => setShowDisplay(true)} />
     </ChannelPanel>
@@ -2251,7 +2310,7 @@ function ModelingApp() {
               <MenuBar menus={menusFor(wsId)} actions={menuActions} plugins={pluginEntries} onOpenPlugins={() => void loadPlugins().then(setPlugins, () => {})} />
             </div>
           )}
-          <input ref={fileRef} type="file" accept=".obj,.skp,.fbx,.dxf" hidden onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} />
+          <input ref={fileRef} type="file" accept=".obj,.skp,.layout,.fbx,.dxf" hidden onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} />
         </header>
       ) : (
         <header className="topbar" ref={topbar} data-tauri-drag-region>
@@ -2300,7 +2359,7 @@ function ModelingApp() {
             <button className="icon-btn" title={`${tr("app.redoTip")}${scene?.redo_origin && scene.redo_origin !== "you" ? tr("app.redoFrom").replace("{origin}", () => String(scene.redo_origin)) : ""}`} onClick={() => run({ cmd: "redo" })}>
               <Icons.redo />
             </button>
-            <input ref={fileRef} type="file" accept=".obj,.skp,.fbx,.dxf" hidden onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} />
+            <input ref={fileRef} type="file" accept=".obj,.skp,.layout,.fbx,.dxf" hidden onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} />
             <button className="btn primary" onClick={() => setShowRender("photo")} title={tr("app.renderTip")}>
               <Icons.camera /> <span className="btn-label">{tr("app.render")}</span>
             </button>
@@ -2317,7 +2376,10 @@ function ModelingApp() {
         sidePanel
       )}
 
-      <main className={`stage${padUi.open ? " pad-open" : ""}`} style={padUi.open ? ({ "--pad-w": `${clampWidth(padUi.width, window.innerWidth)}px` } as CSSProperties) : undefined}>
+      <main
+        className={`stage${padUi.open ? " pad-open" : ""}${scriptsShown ? " scripts-open" : ""}`}
+        style={{ ...(padUi.open ? { "--pad-w": `${clampWidth(padUi.width, window.innerWidth)}px` } : {}), ...(scriptsShown ? { "--scripts-h": `${clampHeight(scripts.height, window.innerHeight)}px` } : {}) } as CSSProperties}
+      >
         {/* phones held upright: show or hide the panels under the view, so the model can have the whole screen (CSS shows these only there) */}
         <div className="panel-toggles" role="group" aria-label={tr("tab.panel")}>
           {merged ? (
@@ -2387,6 +2449,7 @@ function ModelingApp() {
               : null
           }
         />
+        {scriptsShown && <ScriptsDock scene={scene} sel={sel} runner={scriptRunner} reloadPlugins={reloadPlugins} showValues={() => setCbTab("script")} values={!channelBoxOn || !rightShown} onToast={say} />}
         {!inLayout && <ScratchpadPanel name={modelBase(currentFile)} onToast={say} />}
         {styles.live && !inLayout && !liveDocked && livePanel(false)}
         {layout === "desktop" && (
@@ -2582,9 +2645,10 @@ function ModelingApp() {
           />
         )}
         <UpdateCard />
-        {PLUGINS_UI && <PluginsMovedNotice />}
+        {PLUGINS_UI && <PluginsMovedNotice onGet={() => openPlugins("browse")} />}
         {scene && showTimeline && <TimelinePanel scene={scene} run={run} api={api} setTool={chooseTool} onToast={say} onClose={() => setShowTimeline(false)} />}
         {scene && (animateWs || animWindows > 0) && <AnimDriver view={() => api.current} scene={scene} run={run} refresh={refresh} sel={sel} onToast={say} keys={animateWs} />}
+        {debugging && <DebugWindow scene={scene} onClose={() => setDebugging(false)} onReport={() => openLink("issues")} />}
         {scene && (animWindows & 1) !== 0 && <DopeSheetWindow scene={scene} run={run} refresh={refresh} sel={sel} onToast={say} onClose={() => setAnim({ sheet: false })} />}
         {scene && (animWindows & 2) !== 0 && <GraphEditorWindow scene={scene} run={run} refresh={refresh} sel={sel} onToast={say} onClose={() => setAnim({ graph: false })} />}
         {scene && showDisplay && (
@@ -2699,6 +2763,7 @@ function ModelingApp() {
           <WarehouseDialog
             units={scene.units || "m"}
             onClose={() => setShowWarehouse(false)}
+            onShare={shareModelHere ? askShareModel : undefined}
             onToast={say}
             // the model is placed like a Library file: click in the model where it goes
             onInsert={(path, name) => {
@@ -2710,6 +2775,7 @@ function ModelingApp() {
             }}
           />
         )}
+        {showShareModel && scene && <ShareModelDialog units={scene.units || "m"} picked={[...sel.groups, ...sel.instances]} onClose={() => setShowShareModel(false)} onToast={say} />}
         {showPlugins && <PluginsDialog start={pluginsTab} list={plugins} reload={reloadPlugins} onClose={() => setShowPlugins(false)} onToast={say} commandsOf={(p) => livePlugins.find((x) => x.id === p.id)?.commands ?? p.commands} />}
         {pluginShown && (
           <ErrorBoundary onError={() => setPluginShown(null)} fallback={() => null}>
@@ -2758,6 +2824,7 @@ function ModelingApp() {
             onClose={() => setShowRender(false)}
             onToast={say}
             startBlender={showRender === "blender"}
+            onRenderCraft={photocraftHere ? askRenderCraft : undefined}
           />
         )}
         {subdividing && (
@@ -2858,7 +2925,7 @@ function ModelingApp() {
           />
         )}
         {scene && animateWs && <TimeSlider scene={scene} sel={sel} run={run} onToast={say} />}
-        {menu && scene && <ContextMenu x={menu.x} y={menu.y} close={() => setMenu(null)} items={contextItems(scene, sel, run, setSel, () => api.current?.fit(), api.current?.sectionPlane(), (id) => api.current?.editCage(id), say, { subdivide: askSubdivide, subdBox: addSubdBox, projectTexture: askProjection, positionTexture: askPosition, simplify: askSimplify }, menuActions, tr)} />}
+        {menu && scene && <ContextMenu x={menu.x} y={menu.y} close={() => setMenu(null)} items={contextItems(scene, sel, run, setSel, () => api.current?.fit(), api.current?.sectionPlane(), (id) => api.current?.editCage(id), say, { subdivide: askSubdivide, subdBox: addSubdBox, projectTexture: askProjection, positionTexture: askPosition, simplify: askSimplify, editCurve: (edge) => void api.current?.editCurve(edge) }, menuActions, tr)} />}
       </main>
 
       {canDock && !inLayout && <ToolDocks sets={movedSets} arr={arr} look={setLook} />}

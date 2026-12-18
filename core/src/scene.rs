@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 /// that opens is drawn.
 pub const MAX_SCENE_TRIANGLES: usize = crate::nesting::MAX_EXPANDED;
 
-const DEFAULT_COLOR: [f32; 3] = [0.95, 0.94, 0.91];
+pub(crate) const DEFAULT_COLOR: [f32; 3] = [0.95, 0.94, 0.91];
 const BACK_COLOR: [f32; 3] = [0.65, 0.68, 0.82];
 
 /// One big flat list of numbers in the scene. `F32`'s second number is the rounding step (0: none): the JSON form
@@ -291,15 +291,18 @@ struct Tris {
     any_own_uv: bool,
     // roughness and metalness per triangle, for the physically based style
     pbr: Vec<f32>,
+    // how solid each triangle looks (`Material::solidity`), only when something is see-through
+    solid: Vec<f32>,
+    any_clear: bool,
     textures: Vec<Value>,
     tex_index: std::collections::HashMap<String, i32>,
     runs: Vec<(Key, usize)>,
 }
 
 impl Tris {
-    /// nothing a delta can't carry: no pictures, vertex colours or unwrapped faces
+    /// nothing a delta can't carry: no pictures, vertex colours, unwrapped or see-through faces
     fn plain(&self) -> bool {
-        self.textures.is_empty() && !self.any_vcol && !self.any_own_uv && !self.tri_tex.iter().any(|t| *t >= 0)
+        self.textures.is_empty() && !self.any_vcol && !self.any_own_uv && !self.any_clear && !self.tri_tex.iter().any(|t| *t >= 0)
     }
 }
 
@@ -361,6 +364,8 @@ fn faces_chunk(root: &Model, faces: &[crate::components::WFace], figs: &Figures)
         let map = tex.as_ref().map(|(_, t)| crate::texmap::FaceMap::of(t, f));
         let color = f.color.unwrap_or(DEFAULT_COLOR);
         let (rough, metal) = f.material.as_ref().and_then(|n| root.find_material(n).map(|m| m.pbr(n))).unwrap_or((0.7, 0.0));
+        let solid = f.material.as_ref().and_then(|n| root.find_material(n)).map_or(1.0, |m| m.solidity(f.material.as_deref().unwrap_or("")));
+        a.any_clear |= solid < 1.0;
         // painted faces show paint on both sides; bare backs are blue
         let back = f.color.map(|c| [c[0] * 0.85, c[1] * 0.85, c[2] * 0.85]).unwrap_or(BACK_COLOR);
         let vc = crate::vertex_paint::CornerColors::of(f);
@@ -372,6 +377,7 @@ fn faces_chunk(root: &Model, faces: &[crate::components::WFace], figs: &Figures)
             a.colors.extend(color);
             a.back_colors.extend(back);
             a.pbr.extend([rough, metal]);
+            a.solid.push(solid);
             for p in t {
                 a.positions.extend([p.x as f32, p.y as f32, p.z as f32]);
                 if own.any() && map.is_none() {
@@ -432,6 +438,8 @@ fn add_faces(root: &Model, faces: Vec<crate::components::WFace>, figs: &Figures,
         a.tri_uv.extend(t.tri_uv);
         a.any_own_uv |= t.any_own_uv;
         a.pbr.extend(t.pbr);
+        a.solid.extend(t.solid);
+        a.any_clear |= t.any_clear;
         for (key, n) in runs {
             match a.runs.last_mut() {
                 Some(r) if r.0 == key => r.1 += n,
@@ -635,7 +643,7 @@ pub fn build_parts_with(root: &Model, ctx: Option<u32>, instancing: bool) -> (Va
     // a scene a delta can follow (see `delta`): nothing that comes from the whole model rather than from its chunks
     let layout = (groups.is_empty() && too_heavy.is_none() && ctx.is_none() && fig_tris.is_empty() && tris.plain() && !tris.any_own_uv && segs.style_table.is_empty() && seams.is_empty() && ghost.is_empty() && delta_model_ok(root))
         .then(|| Layout { tris: std::mem::take(&mut tris.runs), edges: std::mem::take(&mut segs.runs) });
-    let Tris { positions, colors, back_colors, tri_face, uvs, vcolors, any_vcol, tri_tex, tri_uv, any_own_uv, pbr, .. } = tris;
+    let Tris { positions, colors, back_colors, tri_face, uvs, vcolors, any_vcol, tri_tex, tri_uv, any_own_uv, pbr, solid, any_clear, .. } = tris;
     let Segs { edges, edge_ids, soft_edges, edge_style, style_table, .. } = segs;
     let arrays = vec![
         ("positions", Arr::F32(positions, 1e-5)),
@@ -652,6 +660,7 @@ pub fn build_parts_with(root: &Model, ctx: Option<u32>, instancing: bool) -> (Va
         ("edgeStyle", Arr::U16(if style_table.is_empty() { Vec::new() } else { edge_style })),
         ("softEdges", Arr::F32(soft_edges, 0.0)),
         ("ghostEdges", Arr::F32(ghost, 1e-5)),
+        ("solid", Arr::F32(if any_clear { solid } else { Vec::new() }, 1e-2)),
         ("vcolors", Arr::F32(if any_vcol { vcolors } else { Vec::new() }, 1e-3)),
         ("editPositions", Arr::F32(edit_pos, 0.0)),
         ("editTriFace", Arr::U32(edit_tri)),
@@ -830,6 +839,7 @@ fn rest_of_scene(root: &Model, ctx: Option<u32>, m: &Model, t: glam::DMat4, text
             "color": m.color,
             "texture": m.texture.as_ref().map(|t| json!({"data": t.data, "width": t.width, "height": t.height, "project": t.project})),
             "opacity": m.opacity,
+            "solidity": m.solidity(name),
             "roughness": m.roughness,
             "metalness": m.metalness,
             "glass": m.glass,

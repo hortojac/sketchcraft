@@ -61,8 +61,11 @@ agents have it too:
   in plain JavaScript, for macOS 10.15) with it; CI checks they agree. It needs, once, `rustup target add
   wasm32-unknown-unknown` and `npm ci --ignore-scripts --prefix tools/viewmath`. Working on the interface alone needs no Rust.
 
-When you move something out of TypeScript, delete the old code in the same pull request. What is still to move is listed in
-[#729](https://github.com/jasonsutter87/sketchcraft/issues/729).
+When you move something out of TypeScript, delete the old code in the same pull request.
+
+Some code in `app/src` does sums and stays there, because it is about the screen and not the model: moving the camera, how far
+the pointer went since a click, drawing a tool's preview, which of two hits a click takes (`viewport/picktie.ts`), the
+Outliner's rows (`grouptree.ts`), and the UV editor's picking, pan and zoom (`uveditor.ts`).
 
 ## Running the tests
 

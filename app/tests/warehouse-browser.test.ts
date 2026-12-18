@@ -41,6 +41,14 @@ describe("cleaning the engine's index", () => {
     expect(m.description.length).toBeLessThanOrEqual(400);
     expect(m.tags.length).toBe(12);
   });
+  it("keeps a shared model's builder (#298), cleaned, and finds it by that name", () => {
+    const cats = cleanCategories([{ id: "community", name: "Community", packs: [{ id: "shared-by-builders", name: "Shared by builders", models: [model("table-die", { by: "Jason‮ Sutter" }), model("plain"), model("blank", { by: "  " })] }] }]);
+    const [die, plain, blank] = cats[0].packs[0].models;
+    expect(die.by).toBe("Jason Sutter");
+    expect("by" in plain).toBe(false);
+    expect("by" in blank).toBe(false);
+    expect(filterModels(cats[0].packs[0], "sutter").map((m) => m.id)).toEqual(["table-die"]);
+  });
 });
 
 describe("loading", () => {

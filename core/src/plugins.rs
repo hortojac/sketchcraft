@@ -456,6 +456,23 @@ pub fn install(bytes: &[u8], file_name: Option<&str>, opts: &InstallOpts) -> Res
     Ok(json!({"id": id, "name": name, "files": files.len(), "replaced": replaced, "ruby": is_ruby, "sha256": about["sha256"]}))
 }
 
+/// A plugin's .zip from its files. It is read back the way an install reads it, so a zip that comes out of here goes in.
+pub fn pack(files: &std::collections::BTreeMap<String, String>) -> Result<Vec<u8>> {
+    use std::io::Write;
+    if !files.contains_key("plugin.json") {
+        bail!("no plugin.json in it");
+    }
+    let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    for (name, text) in files {
+        z.start_file(name.as_str(), opts)?;
+        z.write_all(text.as_bytes())?;
+    }
+    let bytes = z.finish()?.into_inner();
+    install(&bytes, None, &InstallOpts { preview: true, replace: false })?;
+    Ok(bytes)
+}
+
 /// How many files a zip's own list names, counted from the list itself (it starts at `at`). None: the list breaks off.
 fn entries_listed(zip: &[u8], at: u64) -> Option<usize> {
     let mut rest = zip.get(usize::try_from(at).ok()?..)?;

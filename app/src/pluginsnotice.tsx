@@ -2,7 +2,6 @@
 // are free downloads now. Shown once to someone who has used SketchCraft before, then remembered as dismissed (in
 // the app's settings storage). A brand-new install never sees it: it never had them.
 import { useState } from "react";
-import { openLink } from "./links";
 import { useLocale } from "./locale";
 import { store } from "./skins";
 
@@ -33,7 +32,8 @@ export function showMovedNotice(
   return desktop && !automated && used && get(NOTICE_KEY) !== "seen";
 }
 
-export function PluginsMovedNotice({ show = showMovedNotice() }: { show?: boolean }) {
+/** `onGet`: show the library, in the app (the website in front of it looked as if SketchCraft had quit). */
+export function PluginsMovedNotice({ show = showMovedNotice(), onGet }: { show?: boolean; onGet: () => void }) {
   const { t } = useLocale();
   const [open, setOpen] = useState(show);
   if (!open) return null;
@@ -50,8 +50,8 @@ export function PluginsMovedNotice({ show = showMovedNotice() }: { show?: boolea
           className="btn small primary"
           data-testid="plugins-moved-get"
           onClick={() => {
-            openLink("plugins");
             close();
+            onGet();
           }}
         >
           {t("menu.getPlugins")}

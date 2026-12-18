@@ -69,7 +69,12 @@ pub struct Progress {
     pub error: Option<String>,
     /// the scan is whole
     pub made: bool,
+    /// the helper's output has been read to its end
+    pub read_all: bool,
 }
+
+/// How long, after the helper ends, its last lines may take to be read before the scan's outcome is decided.
+const LAST_LINES: std::time::Duration = std::time::Duration::from_secs(2);
 
 pub struct Job {
     child: Child,
@@ -78,6 +83,8 @@ pub struct Job {
     pub progress: Arc<Mutex<Progress>>,
     pub started: crate::clock::Instant,
     ended: Option<Result<PathBuf, String>>,
+    /// when the helper was seen to end, and how
+    exited: Option<(std::process::ExitStatus, crate::clock::Instant)>,
 }
 
 impl Drop for Job {
@@ -119,10 +126,13 @@ pub fn start(folder: &Path, detail: &str) -> Result<Job> {
         let p = progress.clone();
         std::thread::spawn(move || {
             crate::blender::for_each_line(BufReader::new(o), crate::blender::MAX_LINE, |line| read_line(&mut p.lock().unwrap_or_else(|e| e.into_inner()), line));
+            p.lock().unwrap_or_else(|e| e.into_inner()).read_all = true;
         });
+    } else {
+        progress.lock().unwrap_or_else(|e| e.into_inner()).read_all = true;
     }
     tmp.keep();
-    Ok(Job { child, dir, photos, progress, started: crate::clock::Instant::now(), ended: None })
+    Ok(Job { child, dir, photos, progress, started: crate::clock::Instant::now(), ended: None, exited: None })
 }
 
 /// Take what a line of the helper's says.
@@ -141,9 +151,22 @@ pub fn read_line(p: &mut Progress, line: &str) {
 impl Job {
     /// Once the scan has ended: its .obj, or why there is none.
     pub fn poll(&mut self) -> Option<Result<PathBuf, String>> {
-        if self.ended.is_none() {
+        if self.ended.is_none() && self.exited.is_none() {
             match self.child.try_wait() {
-                Ok(Some(status)) => {
+                Ok(Some(status)) => self.exited = Some((status, crate::clock::Instant::now())),
+                Ok(None) => {}
+                Err(e) => self.ended = Some(Err(format!("couldn't follow the scan: {e}"))),
+            }
+        }
+        if self.ended.is_none() {
+            if let Some((status, at)) = self.exited {
+                // its last lines (why it failed, the photos it skipped) may still be on their way: wait for them, a
+                // little
+                let read_all = self.progress.lock().map_or(true, |p| p.read_all);
+                if !read_all && at.elapsed() < LAST_LINES {
+                    return None;
+                }
+                {
                     let obj = std::fs::read_dir(self.dir.join("scan")).ok().and_then(|d| d.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "obj")));
                     let said = self.progress.lock().ok().and_then(|p| p.error.clone());
                     self.ended = Some(match obj {
@@ -151,8 +174,6 @@ impl Job {
                         _ => Err(said.unwrap_or_else(|| "the photos could not be put together into a scan".into())),
                     });
                 }
-                Ok(None) => {}
-                Err(e) => self.ended = Some(Err(format!("couldn't follow the scan: {e}"))),
             }
         }
         self.ended.clone()

@@ -29,7 +29,7 @@ export interface MenuItem {
   run: () => void;
 }
 
-export function contextItems(scene: Scene, sel: Sel, run: Run, setSel: (s: Sel) => void, fitSel: () => void, section?: { origin: number[]; normal: number[] } | null, onCage?: (id: number) => void, onToast?: (t: string) => void, subd?: { subdivide: () => void; subdBox: () => void; projectTexture?: () => void; positionTexture?: () => void; simplify?: () => void }, actions?: Record<string, MenuAction>, tr: (id: string) => string = (id) => translate("en", id)): MenuItem[] {
+export function contextItems(scene: Scene, sel: Sel, run: Run, setSel: (s: Sel) => void, fitSel: () => void, section?: { origin: number[]; normal: number[] } | null, onCage?: (id: number) => void, onToast?: (t: string) => void, subd?: { subdivide: () => void; subdBox: () => void; projectTexture?: () => void; positionTexture?: () => void; simplify?: () => void; editCurve?: (edge: number) => void }, actions?: Record<string, MenuAction>, tr: (id: string) => string = (id) => translate("en", id)): MenuItem[] {
   const ids = selIds(sel);
   const items: MenuItem[] = [];
   if (isEmpty(sel)) {
@@ -163,6 +163,7 @@ export function contextItems(scene: Scene, sel: Sel, run: Run, setSel: (s: Sel) 
     });
     // curves: weld a chain of edges into one, or explode one back to edges
     const curves = new Set(sel.edges.map((id) => scene.edgeList.find((e) => e.id === id)?.curve).filter((c) => c != null));
+    if (curves.size === 1 && subd?.editCurve) items.push({ label: "Edit curve", labelId: "context.editCurve", run: () => subd.editCurve?.(sel.edges.find((id) => scene.edgeList.find((e) => e.id === id)?.curve != null)!) });
     if (curves.size) items.push({ label: "Explode curve", labelId: "context.explodeCurve", run: () => run({ cmd: "explode_curve", edges: sel.edges }) });
     if (sel.edges.length >= 2 && !(curves.size === 1 && sel.edges.every((id) => scene.edgeList.find((e) => e.id === id)?.curve != null)))
       items.push({ label: "Weld edges", labelId: "context.weld", run: () => run({ cmd: "weld", edges: sel.edges }) });

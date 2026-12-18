@@ -32,15 +32,15 @@ check(pic.ok !== false, 'a small render (the clock and the work split)', JSON.st
 
 // saving and exporting write into /downloads, and come back with the reply
 const save = await e.exec({ cmd: 'save', path: '/downloads/Box.sketchcraft' });
-const saved = save.files?.find((f) => f.name === 'Box.sketchcraft');
+const saved = save.downloads?.find((f) => f.name === 'Box.sketchcraft');
 check(save.ok && saved && saved.data.length > 100, 'Save writes the model, handed back to download', `${save.error ?? ''} ${saved?.data.length} bytes`);
 for (const [cmd, name] of [['export_glb', 'Box.glb'], ['export_stl', 'Box.stl'], ['export_obj', 'Box.obj'], ['export_dxf', 'Box.dxf']]) {
   const x = await e.exec({ cmd, path: `/downloads/${name}` });
-  const got = x.files?.find((f) => f.name === name);
-  check(x.ok && got && got.data.length > 50, `${cmd} gives ${name}`, `${x.error ?? ''} ${got?.data.length} bytes, ${x.files?.length} file(s)`);
+  const got = x.downloads?.find((f) => f.name === name);
+  check(x.ok && got && got.data.length > 50, `${cmd} gives ${name}`, `${x.error ?? ''} ${got?.data.length} bytes, ${x.downloads?.length} file(s)`);
 }
 const pdf = await e.exec({ cmd: 'export_pdf', path: '/downloads/Box.pdf', width: 400, height: 300 });
-check(pdf.ok && pdf.files?.[0]?.data.length > 100, 'a PDF', `${pdf.error ?? ''}`);
+check(pdf.ok && pdf.downloads?.[0]?.data.length > 100, 'a PDF', `${pdf.error ?? ''}`);
 
 // open what was saved
 await e.exec({ cmd: 'new' });

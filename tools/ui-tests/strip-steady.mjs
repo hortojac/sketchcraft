@@ -34,6 +34,8 @@ for (const layout of ["classic", "desktop"]) {
     await p.waitForFunction(
       () => typeof window.__sketchcraftRun === "function",
     );
+  // (an empty model: the suite before this one may have left a group open)
+  await pageExec(p, { cmd: "new" });
   for (const [name, x] of [
     ["A", 0],
     ["B", 1.5],

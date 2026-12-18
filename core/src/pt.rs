@@ -97,6 +97,7 @@ pub(crate) fn looks(m: &crate::model::Model, name: &str) -> (bool, f32) {
     match m.find_material(name) {
         Some(x) if x.glass == Some(true) => (true, 0.0),
         Some(x) if x.emission.is_some_and(|e| e > 0.0) => (false, x.emission.unwrap_or(0.0)),
+        Some(x) if see_through(x) => (true, 0.0),
         Some(x) if x.metalness.is_some() || x.glass == Some(false) => (false, 0.0),
         _ => match kind_of(name) {
             Kind::Glass => (true, 0.0),
@@ -104,6 +105,11 @@ pub(crate) fn looks(m: &crate::model::Model, name: &str) -> (bool, f32) {
             _ => (false, 0.0),
         },
     }
+}
+
+/// A plain colour made see-through renders as glass of that colour.
+fn see_through(m: &crate::model::Material) -> bool {
+    m.texture.is_none() && m.opacity < 0.95 && m.glass != Some(false)
 }
 
 fn kind_of(name: &str) -> Kind {
@@ -471,6 +477,7 @@ fn build_scene(m: &Model, o: &PtOpts) -> Scene {
             let kind = match mm {
                 Some(x) if x.glass == Some(true) => Kind::Glass,
                 Some(x) if x.emission.is_some_and(|e| e > 0.0) => Kind::Light,
+                Some(x) if see_through(x) => Kind::Glass,
                 Some(x) if x.metalness.is_some() => {
                     if x.metalness.unwrap_or(0.0) >= 0.5 { Kind::Metal } else { Kind::Paint }
                 }

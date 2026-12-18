@@ -180,13 +180,16 @@ fn build(m: &mut Model, data: Out, name: &str) -> Result<IfcResult> {
             continue;
         }
         let label = if el.name.trim().is_empty() { plain(&el.kind) } else { format!("{} ({})", el.name.trim(), plain(&el.kind)) };
+        let before = m.faces.len();
         let Ok(g) = crate::csg::to_group(m, &polys, &label) else { continue };
         let parent = el.storey.and_then(|s| storey_group.get(&s).copied()).unwrap_or(outer);
         if let Some(gr) = m.groups.get_mut(&g) {
             gr.parent = Some(parent);
         }
         m.classes.insert(g, el.kind.clone());
-        faces += m.faces.values().filter(|f| f.group == Some(g)).count();
+        // this element's new group is the only one just added, so the growth in the face count is its faces: no
+        // per-element scan of the whole model
+        faces += m.faces.len().saturating_sub(before);
         elements += 1;
     }
     // empty storeys go

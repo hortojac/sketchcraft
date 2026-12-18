@@ -31,7 +31,7 @@ use serde_json::json;
 use std::io::{BufRead, Write};
 
 fn usage() -> ! {
-    eprintln!("usage:\n  sketchcraft run <script.jsonl> [--open FILE] [--save FILE] [--keep-going]\n  sketchcraft serve [--open FILE]\n  sketchcraft bridge [--port 5175]\n  sketchcraft fixture NAME [--seed N] --out FILE\n  sketchcraft check-plugin PLUGIN.zip [--entry ENTRY.json] [--taken id,id] [--main OUT.js]\n  sketchcraft mcp [--doc FILE] [--workspace DIR | --any-path]");
+    eprintln!("usage:\n  sketchcraft run <script.jsonl> [--open FILE] [--save FILE] [--keep-going]\n  sketchcraft serve [--open FILE]\n  sketchcraft bridge [--port 5175]\n  sketchcraft fixture NAME [--seed N] --out FILE\n  sketchcraft check-plugin PLUGIN.zip [--entry ENTRY.json] [--taken id,id] [--main OUT.js]\n  sketchcraft check-model FOLDER [--picture OUT.png]\n  sketchcraft mcp [--doc FILE] [--workspace DIR | --any-path]");
     std::process::exit(2)
 }
 
@@ -123,6 +123,25 @@ fn main() {
             }
             println!("{}", report.json());
             std::process::exit(if report.problems.is_empty() { 0 } else { 1 });
+        }
+        // a community model's folder, as its pull request has it: what is wrong with it, and what a reviewer should read
+        Some("check-model") => {
+            let Some(dir) = args.get(1).filter(|a| !a.starts_with("--")).map(std::path::Path::new) else { usage() };
+            let read = |name: &str| std::fs::read(dir.join(name)).unwrap_or_default();
+            let mut r = sketchcraft::community::check(&dir.file_name().unwrap_or_default().to_string_lossy(), &read("submission.json"), &read("model.sketchcraft"));
+            for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let name = f.file_name().to_string_lossy().into_owned();
+                if !f.file_type().is_ok_and(|t| t.is_file()) || !["model.sketchcraft", "submission.json"].contains(&name.as_str()) {
+                    r.problems.push(format!("{name:?} doesn't belong in a submission"));
+                }
+            }
+            if let (Some(out), Some(m)) = (flag(&args, "--picture"), &r.model) {
+                if let Err(e) = sketchcraft::community::picture(m, 800).and_then(|png| Ok(std::fs::write(&out, png)?)) {
+                    r.problems.push(format!("its picture couldn't be drawn: {e}"));
+                }
+            }
+            println!("{}", json!({"ok": r.problems.is_empty(), "problems": r.problems, "names": r.names}));
+            std::process::exit(if r.problems.is_empty() { 0 } else { 1 });
         }
         Some("bridge") => {
             std::thread::spawn(|| {

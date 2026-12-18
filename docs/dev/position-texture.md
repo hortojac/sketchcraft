@@ -2,8 +2,8 @@
 
 Move, rotate, scale and skew the picture on a face with four pins, as SketchUp's Fixed Pin mode does. Code:
 `core/src/texposition.rs` (the math and the Model methods), `core/src/commands/projection.rs` (the commands),
-`app/src/positiontexture.ts` (pin math), `app/src/positionpanel.tsx` (the overlay). Tests: `core/tests/texposition.rs`,
-the unit tests in `texposition.rs`, `app/tests/positiontexture.test.ts`, `tools/ui-tests/position-texture.mjs`.
+`viewmath/src/lay.rs` (the affine maps and the pin math: the overlay calls the same code through `app/src/viewmath.ts`), `app/src/positionpanel.tsx` (the overlay). Tests: `core/tests/texposition.rs`,
+the unit tests in `lay.rs` and `texposition.rs`, `app/tests/positiontexture.test.ts`, `tools/ui-tests/position-texture.mjs`.
 
 ## Representation
 
