@@ -15,6 +15,9 @@ export function thumbnailCamera({ min, max }) {
   return { eye: target.map((t, i) => t + (THUMBNAIL.direction[i] / length) * distance), target, fov: THUMBNAIL.fov };
 }
 
+/** the files a command wrote (the web engine hands them back as `downloads`; older builds said `files`), as bytes */
+const written = (reply) => (reply.downloads ?? reply.files ?? []).map((f) => ({ ...f, data: f.data instanceof Uint8Array ? f.data : Uint8Array.from(Object.values(f.data ?? {})) }));
+
 /** where the engine writes an export before it is read back (the wasm engine's downloads folder) */
 const VIEW_PATH = "/downloads/view.json";
 
@@ -24,10 +27,14 @@ const VIEW_PATH = "/downloads/view.json";
  * file only) when `view` is set; both only when the run worked.
  */
 export async function runCommands(commands, { thumbnail = false, view = false } = {}) {
+  return inSession((session) => session.run(commands), { thumbnail, view });
+}
+
+async function inSession(make, { thumbnail, view }) {
   if (!process.env.MINIMODEL_WASM) throw new Error("set MINIMODEL_WASM to the path of sketchcraft_web.wasm (see warehouse/README.md)");
   const session = await new WasmSession().init();
   try {
-    const run = await session.run(commands);
+    const run = await make(session);
     const { info } = await session.inspect();
     // the saved document, exactly the text the app writes for Save
     const text = run.ok ? readFileSync(session.docPath, "utf8") : "";
@@ -35,14 +42,16 @@ export async function runCommands(commands, { thumbnail = false, view = false } 
     if (thumbnail && run.ok) {
       const { width, height, samples, background } = THUMBNAIL;
       const reply = await session.e.exec({ cmd: "photoreal", out: "/downloads/thumbnail.png", samples, width, height, background, camera: thumbnailCamera(info.bounds) }, "ui");
-      if (reply.ok !== true || !reply.files?.length) throw new Error(`thumbnail render failed: ${reply.error ?? "no picture"}`);
-      png = reply.files[0].data;
+      const [file] = written(reply);
+      if (reply.ok !== true || !file) throw new Error(`thumbnail render failed: ${reply.error ?? "no picture"}`);
+      png = file.data;
     }
     let viewJson = null;
     if (view && run.ok) {
       const reply = await session.e.exec({ cmd: "export_web", path: VIEW_PATH, file_only: true }, "ui");
-      if (reply.ok !== true || !reply.files?.length) throw new Error(`viewer file export failed: ${reply.error ?? "no file"}`);
-      viewJson = reply.files[0].data;
+      const [file] = written(reply);
+      if (reply.ok !== true || !file) throw new Error(`viewer file export failed: ${reply.error ?? "no file"}`);
+      viewJson = file.data;
     }
     return { run, info, text, doc: text ? JSON.parse(text) : null, thumbnail: png, view: viewJson };
   } finally {

@@ -314,8 +314,14 @@ impl Engine {
                 v["squared"] = json!(squared);
                 v
             }
-            Command::Finish { ids, label, roughness, metalness, glass, emission } => {
+            Command::Finish { ids, label, roughness, metalness, glass, emission, opacity } => {
                 let faces = m.faces_of(&ids)?;
+                if let Some(to) = opacity {
+                    if !to.is_finite() {
+                        bail!("opacity is a number from 0.05 to 1");
+                    }
+                    return Ok(json!({"faces": faces.len(), "materials": m.set_opacity(&faces, to)}));
+                }
                 let label: String = label.trim().chars().take(40).collect();
                 if label.is_empty() {
                     bail!("name the finish");

@@ -87,6 +87,8 @@ await story('the Render window takes an HDRI with a rotation and a strength', as
   check(!!s.hdri && s.hdri.strength === 1 && s.hdri.rotation === 0, `the HDRI is in the model (${JSON.stringify(s.hdri)})`);
   const rot = p.locator('[data-testid="render-hdri"] label.field', { hasText: 'Rotation' }).locator('input');
   const str = p.locator('[data-testid="render-hdri"] label.field', { hasText: 'Strength' }).locator('input');
+  // the panel shows them once it has drawn the HDRI the model now has
+  await Promise.all([rot.first().waitFor({ timeout: 5000 }), str.first().waitFor({ timeout: 5000 })]).catch(() => {});
   check((await rot.count()) === 1 && (await str.count()) === 1, 'Rotation and Strength appear');
   await rot.fill('200');
   await str.fill('1.5');

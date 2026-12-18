@@ -1,6 +1,6 @@
 [package]
 name = "sketchcraft-app"
-version = "0.3.21"
+version = "0.3.22"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/jasonsutter87/sketchcraft"
@@ -28,6 +28,8 @@ base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 # a fixed, standard content hash for the PhotoCraft bridge (already in the engine's dependency tree)
 sha2 = "0.10"
+# RenderCraft's downloads are signed (src/rendercraft.rs); the updater brings the same version along
+minisign-verify = "0.3"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"

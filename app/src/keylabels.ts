@@ -8,7 +8,7 @@ type T = (id: string) => string;
 /** menu commands whose English is already in the catalogs; the rest are "keys.cmd.<id>" */
 const EXISTING: Record<string, string> = {
   "file.new": "app.newModel", "file.open": "menu.open", "file.save": "menu.save", "file.saveas": "menu.saveAs", "file.import": "palette.import",
-  "file.render": "menu.render", "file.renderblender": "menu.renderBlender", "file.timeline": "menu.timeline", "edit.undo": "menu.undo", "edit.redo": "menu.redo", "edit.cut": "menu.cut",
+  "file.render": "menu.render", "file.renderblender": "menu.renderBlender", "file.rendercraft": "menu.renderCraft", "file.timeline": "menu.timeline", "edit.undo": "menu.undo", "edit.redo": "menu.redo", "edit.cut": "menu.cut",
   "edit.copy": "menu.copy", "edit.paste": "menu.paste", "edit.pasteinplace": "menu.pasteInPlace", "edit.selectall": "palette.selectAll",
   "edit.selectnone": "palette.selectNone", "edit.growsel": "menu.growSel", "edit.shrinksel": "menu.shrinkSel", "edit.delete": "menu.delete", "edit.makecomponent": "palette.makeComponent", "edit.unhide": "menu.unhide",
   "edit.clearguides": "menu.clearGuides", "view.iso": "dialog.view.iso", "view.top": "paper.insp.topView", "view.hidden": "palette.hidden",

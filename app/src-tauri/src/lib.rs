@@ -9,9 +9,13 @@
 //! The app saves there after every change and reloads when someone else
 //! writes it, so you and an AI agent can work on the same model at once.
 
+#[cfg(desktop)]
+use sketchcraft::community_send;
 use sketchcraft::live::Live;
 
 mod photocraft;
+#[cfg(desktop)]
+mod rendercraft;
 mod texturecraft;
 use serde_json::Value;
 use std::sync::Mutex;
@@ -50,19 +54,19 @@ fn handoff_close(app: tauri::AppHandle) {
     let _ = app;
 }
 
-/// .sketchcraft files the system asked this app to open (a double-click in Explorer or Finder, "Open with", a second
+/// .sketchcraft and .layout files the system asked this app to open (a double-click in Explorer or Finder, "Open with", a second
 /// launch) that the page has not taken yet. The page opens them with File > Open's own path (#377).
 #[derive(Default)]
 struct OpenQueue(Mutex<Vec<String>>);
 
-/// The first argument that names an existing .sketchcraft file; the program name (the first argument), flags and
-/// anything else are skipped.
-fn model_arg<I: IntoIterator<Item = String>>(args: I) -> Option<std::path::PathBuf> {
-    args.into_iter().skip(1).filter(|a| !a.starts_with('-')).map(std::path::PathBuf::from).find(|p| is_model_file(p))
+/// The first argument that names an existing file SketchCraft can open; the program name (the first argument), flags
+/// and anything else are skipped.
+fn open_arg<I: IntoIterator<Item = String>>(args: I) -> Option<std::path::PathBuf> {
+    args.into_iter().skip(1).filter(|a| !a.starts_with('-')).map(std::path::PathBuf::from).find(|p| is_openable_file(p))
 }
 
-fn is_model_file(p: &std::path::Path) -> bool {
-    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("sketchcraft")) && p.is_file()
+fn is_openable_file(p: &std::path::Path) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("sketchcraft") || e.eq_ignore_ascii_case("layout")) && p.is_file()
 }
 
 /// Queue a file for the page and tell it to look (it also looks once when it starts, so an early file isn't lost).
@@ -370,6 +374,89 @@ fn photocraft_poll(state: tauri::State<App>, material: String, since: u64) -> Re
     Ok(serde_json::json!({"modified": m, "data": data}))
 }
 
+/// Show the model in RenderCraft (src/rendercraft.rs): a copy of it as it is now, seen from `view` ({name, eye, target,
+/// fov}) first. "opened", or "updated" when its window was open already. Errors with `rendercraft-missing` when it isn't
+/// here and `rendercraft-old` when it can't follow a model.
+#[cfg(desktop)]
+#[tauri::command(async)]
+fn rendercraft_open(app: tauri::AppHandle, state: tauri::State<App>, open: tauri::State<rendercraft::Open>, view: Option<sketchcraft::model::View>) -> Result<&'static str, String> {
+    let found = rendercraft::find().ok_or(rendercraft::MISSING)?;
+    let data = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    let (bytes, copy) = {
+        let mut live = engine(&state);
+        let copy = rendercraft::copy_path(&data, &live.doc);
+        // (put back before anything can go wrong: the view is for the copy only)
+        let views = live.engine.model.views.clone();
+        live.engine.model.views.splice(0..0, view);
+        let bytes = sketchcraft::format::to_vec(&live.engine.model);
+        live.engine.model.views = views;
+        (bytes.map_err(|e| e.to_string())?, copy)
+    };
+    rendercraft::write_copy(&copy, &bytes)?;
+    Ok(match open.show(&found, &copy)? {
+        rendercraft::Did::Opened => "opened",
+        rendercraft::Did::Updated => "updated",
+    })
+}
+
+/// Download RenderCraft's latest release, check it and put it in place. The page asks the person first.
+#[cfg(desktop)]
+#[tauri::command(async)]
+fn rendercraft_install() -> Result<(), String> {
+    rendercraft::install().map(|_| ())
+}
+
+/// Sharing a model (#298, core `community_send`): may this version do it, and who is signed in to GitHub.
+#[cfg(desktop)]
+#[tauri::command]
+fn community_status(hub: tauri::State<community_send::Hub>) -> Value {
+    serde_json::json!({"ready": hub.ready(), "login": hub.login()})
+}
+
+/// Start signing in: the code to type on GitHub.
+#[cfg(desktop)]
+#[tauri::command(async)]
+fn community_signin(hub: tauri::State<community_send::Hub>) -> Result<Value, String> {
+    hub.begin().map(|c| serde_json::json!({"code": c.code, "every": c.every, "lasts": c.lasts}))
+}
+
+/// Has the code been typed? `{login}`, or `{slower}` (seconds more between looks).
+#[cfg(desktop)]
+#[tauri::command(async)]
+fn community_signin_check(hub: tauri::State<community_send::Hub>) -> Result<Value, String> {
+    hub.check().map(|c| match c {
+        community_send::SignIn::In(login) => serde_json::json!({"login": login}),
+        community_send::SignIn::Waiting(slower) => serde_json::json!({"slower": slower}),
+    })
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+fn community_signout(hub: tauri::State<community_send::Hub>) {
+    hub.sign_out();
+}
+
+/// GitHub's page for the code, or the pull request that was just opened. Neither address comes from the page.
+#[cfg(desktop)]
+#[tauri::command]
+fn community_open(hub: tauri::State<community_send::Hub>, sent: bool) -> bool {
+    if sent { hub.sent().is_some_and(|u| open_url(&u)) } else { open_url(community_send::DEVICE_PAGE) }
+}
+
+/// Pack the model here and open the pull request. `seen`: the fingerprint of what the person looked at; when the model
+/// has changed since, nothing is sent (`changed`).
+#[cfg(desktop)]
+#[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
+fn community_submit(state: tauri::State<App>, hub: tauri::State<community_send::Hub>, ids: Vec<u32>, title: String, description: String, by: String, consent: String, seen: String) -> Result<(), String> {
+    // (the engine is let go before the sending, which takes a while)
+    let packed = guarded(|| sketchcraft::community::submission(&engine(&state).engine.model, &ids, &title, &description, &by, &consent).map_err(|e| e.to_string()), |_| Err("it couldn't be packed".into()))?;
+    if packed["sha256"] != seen {
+        return Err("changed".into());
+    }
+    hub.send(&packed).map(|_| ())
+}
+
 /// Is TextureCraft installed (or named by `SKETCHCRAFT_TEXTURECRAFT`)? The menu item is enabled only when it is.
 #[tauri::command]
 fn texturecraft_status() -> bool {
@@ -461,21 +548,22 @@ mod tests {
     }
 
     #[test]
-    fn the_first_existing_model_argument_is_the_one_to_open() {
+    fn the_first_existing_open_argument_is_the_one_to_open() {
         let dir = std::env::temp_dir().join(format!("sc377-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (a, b, other) = (dir.join("a.sketchcraft"), dir.join("B.SKETCHCRAFT"), dir.join("c.txt"));
-        for f in [&a, &b, &other] {
+        let (a, b, layout, other) = (dir.join("a.sketchcraft"), dir.join("B.SKETCHCRAFT"), dir.join("drawing.layout"), dir.join("c.txt"));
+        for f in [&a, &b, &layout, &other] {
             std::fs::write(f, "x").unwrap();
         }
         let s = |p: &std::path::Path| p.to_string_lossy().into_owned();
         let argv = |rest: Vec<String>| std::iter::once("sketchcraft.exe".to_string()).chain(rest);
-        assert_eq!(model_arg(argv(vec![])), None);
-        assert_eq!(model_arg(argv(vec!["--flag".into(), s(&other), s(&dir.join("missing.sketchcraft"))])), None);
-        assert_eq!(model_arg(argv(vec!["--x".into(), s(&other), s(&b), s(&a)])), Some(b.clone()));
-        assert_eq!(model_arg(argv(vec![s(&a), s(&b)])), Some(a.clone()));
+        assert_eq!(open_arg(argv(vec![])), None);
+        assert_eq!(open_arg(argv(vec!["--flag".into(), s(&other), s(&dir.join("missing.sketchcraft"))])), None);
+        assert_eq!(open_arg(argv(vec!["--x".into(), s(&other), s(&b), s(&a)])), Some(b.clone()));
+        assert_eq!(open_arg(argv(vec![s(&a), s(&b)])), Some(a.clone()));
+        assert_eq!(open_arg(argv(vec![s(&layout)])), Some(layout.clone()));
         // the program's own name is never taken, even if it looks like a model
-        assert_eq!(model_arg(vec![s(&a)]), None);
+        assert_eq!(open_arg(vec![s(&a)]), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -519,7 +607,7 @@ pub fn run() {
     #[cfg(desktop)]
     if let Some(dir) = &endpoint {
         let cwd = std::env::current_dir().unwrap_or_default();
-        let file = model_arg(std::env::args().enumerate().map(|(i, a)| if i == 0 { a } else { handoff::resolve(&a, &cwd).to_string_lossy().into_owned() }));
+        let file = open_arg(std::env::args().enumerate().map(|(i, a)| if i == 0 { a } else { handoff::resolve(&a, &cwd).to_string_lossy().into_owned() }));
         if handoff::forward(dir, file.as_deref()) {
             return;
         }
@@ -536,6 +624,8 @@ pub fn run() {
     // (and only newer than this copy, from the matching release: see release_files_ok)
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().default_version_comparator(|current, release| release.version > current && release_files_ok(&release)).build());
+    #[cfg(desktop)]
+    let builder = builder.manage(rendercraft::Open::default()).manage(community_send::Hub::default());
     builder
         .manage(OpenQueue::default())
         .setup(move |app| {
@@ -549,7 +639,7 @@ pub fn run() {
             }
             // Windows and Linux hand the double-clicked file over as an argument (macOS sends an Opened event, below)
             #[cfg(desktop)]
-            if let Some(p) = model_arg(std::env::args()) {
+            if let Some(p) = open_arg(std::env::args()) {
                 queue_open(app.handle(), &p);
             }
             // later launches hand their file to this one (the Drop removes the endpoint file on a normal exit)
@@ -587,14 +677,14 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![exec, take_open_file, handoff_close, scene, scene_bin, sync, open_releases, portable, open_guide, open_link, photocraft_open, photocraft_poll, texturecraft_status, texturecraft_prepare, texturecraft_open, texturecraft_poll, spacemouse_enable, spacemouse_status, #[cfg(feature = "ai-box")] ai_state, #[cfg(feature = "ai-box")] ai_chat, #[cfg(feature = "ai-box")] ai_apply, #[cfg(feature = "ai-box")] ai_log, #[cfg(mobile)] export_uri::export_stage, #[cfg(mobile)] export_uri::export_discard, #[cfg(mobile)] export_uri::export_deliver])
+        .invoke_handler(tauri::generate_handler![exec, take_open_file, handoff_close, scene, scene_bin, sync, open_releases, portable, open_guide, open_link, photocraft_open, photocraft_poll, #[cfg(desktop)] rendercraft_open, #[cfg(desktop)] rendercraft_install, #[cfg(desktop)] community_status, #[cfg(desktop)] community_signin, #[cfg(desktop)] community_signin_check, #[cfg(desktop)] community_signout, #[cfg(desktop)] community_open, #[cfg(desktop)] community_submit, texturecraft_status, texturecraft_prepare, texturecraft_open, texturecraft_poll, spacemouse_enable, spacemouse_status, #[cfg(feature = "ai-box")] ai_state, #[cfg(feature = "ai-box")] ai_chat, #[cfg(feature = "ai-box")] ai_apply, #[cfg(feature = "ai-box")] ai_log, #[cfg(mobile)] export_uri::export_stage, #[cfg(mobile)] export_uri::export_discard, #[cfg(mobile)] export_uri::export_deliver])
         .build(tauri::generate_context!())
         .expect("error while building SketchCraft")
         .run(|app, event| {
             // macOS: Finder sends the file as an event, at launch and while running
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Opened { urls } = &event {
-                for p in urls.iter().filter_map(|u| u.to_file_path().ok()).filter(|p| is_model_file(p)) {
+                for p in urls.iter().filter_map(|u| u.to_file_path().ok()).filter(|p| is_openable_file(p)) {
                     queue_open(app, &p);
                 }
             }

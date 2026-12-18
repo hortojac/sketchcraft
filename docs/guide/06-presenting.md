@@ -40,6 +40,16 @@ seam where the sheet meets itself again can still step. Plain colors just fill.
 Each click is one undo step. Agents reach the same thing with
 `paint {ids, material, scope: "connected" | "all" | "object", through}`.
 
+## See-through materials and glass
+
+Pick faces or groups and drag **See-through** in **Attributes › Paint and textures** (in the other workspaces it sits with
+the textures). 0% is solid, 95% is nearly gone. Only what you picked changes: it gets a material of its own, named
+after the one it had, like `Oak (50%)`. The **Glass** finish next to it is clear to begin with, and so is the glass in the
+windows of the Library. To change the glass of one window, double-click into it and pick the pane.
+
+What is behind shows in every colour style, and renders show it as tinted glass. A closed box has a near and a far side, so
+it looks more solid than a single sheet. Agents: `finish {ids, opacity}`, from 0.05 to 1.
+
 ## Vertex painting
 
 **Tools > Vertex Paint** (or press `Shift+S` and search for it) paints colour onto the *corners* of faces, the way a game
@@ -158,6 +168,20 @@ location…** (or **Add location…** here) and from the date and time in the re
 In **Previz**, the left panel's **Views** tab has **Cameras**: **Position camera** (click where to stand), **Look around**
 (drag to turn your head) and **Walk** (drag, or the arrow keys or WASD; Shift runs). Frame the shot, name it and **Save** it as
 a scene. **Match photo…**, **Model from photos…** and **Reference image…** sit below, under **From photos**.
+
+### Open in RenderCraft
+
+**RenderCraft** is this project's own free app for realistic pictures and films: it has its own lights, a timeline for
+camera moves and a day going by, and it works offline without an account. **File › Open in RenderCraft**, or the button
+in the Render window, shows your model there from the view you are in, unsaved changes included.
+
+- **Not installed yet?** SketchCraft asks once, then downloads the latest version from
+  [its releases page](https://github.com/jasonsutter87/rendercraft/releases), checks that it is the file that was
+  released, puts it with your own apps and opens it. Nothing asks for an administrator password.
+- **Changed the model?** Choose **Open in RenderCraft** again. The window that is open takes the new version in, and
+  keeps the lights and the film you made there.
+- **It's somewhere else?** Set `SKETCHCRAFT_RENDERCRAFT` to the full path of the program.
+- It works on a Mac, Windows or Linux computer, not on a phone or in the browser.
 
 ### Render with Blender
 

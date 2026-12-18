@@ -23,6 +23,15 @@ const SIZES: &[(&[&str], f64, f64)] = &[
 
 pub const SIZE_NAMES: &str = "a4, a3, a2, a1, a0, letter, tabloid, arch a to e, ansi c to e";
 
+/// The name of a standard size that is this big (in millimetres), if one is: a sheet of a size the names cover
+/// keeps its name, one they don't is drawn as big as it is.
+pub fn name_of_size(w_mm: f64, h_mm: f64) -> Option<&'static str> {
+    SIZES
+        .iter()
+        .find(|(_, w, h)| (w - w_mm).abs() < 0.5 && (h - h_mm).abs() < 0.5)
+        .map(|(names, ..)| names[0])
+}
+
 /// Sheet sizes, landscape, in millimeters. "ARCH D", "arch-d" and "archd" all work.
 pub fn sheet_mm(name: &str) -> Result<(f64, f64)> {
     let key: String = name.to_ascii_lowercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect();

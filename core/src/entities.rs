@@ -61,7 +61,9 @@ impl Model {
     pub fn explode_curve(&mut self, ids: &[Id]) -> usize {
         let all = self.curve_edges(ids);
         for e in &all {
-            self.edges.get_mut(e).unwrap().curve = None;
+            let e = self.edges.get_mut(e).unwrap();
+            e.curve = None;
+            e.knots = 0;
         }
         all.len()
     }

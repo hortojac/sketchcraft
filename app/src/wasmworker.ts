@@ -26,7 +26,7 @@ self.onmessage = async (ev: MessageEvent<{ id: number; op: "exec" | "scene" | "s
     const e = await load();
     if (op === "exec") {
       const r = await e.exec(ev.data.cmd ?? {}, ev.data.as ?? "ui", ev.data.plugin ?? null);
-      self.postMessage({ id, result: r }, (r.files ?? []).map((f) => f.data.buffer as ArrayBuffer));
+      self.postMessage({ id, result: r }, (r.downloads ?? []).map((f) => f.data.buffer as ArrayBuffer));
     } else if (op === "scene_bin") {
       // handed over, not copied
       const bytes = e.sceneBytes(ev.data.since ?? 0);

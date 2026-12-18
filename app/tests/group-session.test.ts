@@ -1116,6 +1116,9 @@ describe("the scratchpad in a room (#686)", () => {
     const { host, ana } = await startTwo();
     await draw(ana, [400, 10], [400, 500]);
     await draw(host, [10, 10], [300, 300]);
+    // the host's stroke reaches Ana a step or two later (it is signed on the way)
+    for (let i = 0; i < 20 && ana.s.pad.store.strokes().length < 2; i++) await time.step(PAD_FLUSH_MS);
+    expect(ana.s.pad.store.strokes()).toHaveLength(2);
     expect(ana.s.pad.erase(ana.s.pad.store.strokes()[1])).toBe(false);
     host.s.pad.erase(host.s.pad.store.strokes()[0]);
     await time.step(PAD_FLUSH_MS * 3);

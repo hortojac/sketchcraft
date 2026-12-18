@@ -92,6 +92,18 @@ pub enum Command {
         #[serde(default = "bezier_segments")]
         segments: usize,
     },
+    /// The points a curve goes through, and how many edges it has from one to the next. `edge`: any edge of it. `drawn` is
+    /// false for an arc, a circle or welded lines: those points are worked out, and draw the same shape.
+    CurvePoints { edge: Id },
+    /// Draw the curve `edge` belongs to through these points instead (all of them, in order): move, add or leave out some
+    /// of what `curve_points` gave. What is joined to the curve follows, and the faces it bounds stay. `segments`: edges
+    /// from one point to the next (as it was).
+    CurveEdit {
+        edge: Id,
+        points: Vec<[f64; 3]>,
+        #[serde(default)]
+        segments: Option<usize>,
+    },
     /// Close every closed loop of loose lines with a face (lines that cross or meet are cut there first). A loop inside
     /// another becomes a hole in it. `ids`: lines, or groups to take loose lines from (none: all loose lines).
     /// `open_holes`: leave the region inside a hole empty too. Skips loops that are not flat. One undo step.
@@ -379,6 +391,27 @@ pub enum Command {
         /// allow replacing a plugin that's already installed (the person has been asked)
         #[serde(default)]
         replace: bool,
+    },
+    /// What would be sent if the model (or the groups and placements `ids`) were given to the warehouse (#298): its picture,
+    /// its numbers, and what stays behind. Sends nothing.
+    CommunityPreview { #[serde(default)] ids: Vec<Id> },
+    /// The submission itself: the packed model and its record, as two files in `folder`. `consent`: the words
+    /// `community_preview` gave, when the person has agreed to them. Sends nothing.
+    CommunityPack {
+        #[serde(default)]
+        ids: Vec<Id>,
+        title: String,
+        #[serde(default)]
+        description: String,
+        by: String,
+        consent: String,
+    },
+    /// Make a plugin's .zip out of its files (name: text), checked the way installing it would be. With a `path` the zip is
+    /// written there; without one it comes back as base64, for install_plugin.
+    PackPlugin {
+        files: std::collections::BTreeMap<String, String>,
+        #[serde(default)]
+        path: Option<String>,
     },
     /// The sample file an installed plugin ships beside its main.js (a plain name, up to 4 MB), as base64.
     PluginSample { id: String, name: String },
@@ -1106,6 +1139,28 @@ pub enum Command {
         #[serde(default)]
         top_level: bool,
     },
+    /// Import a SketchUp LayOut document (.layout): its pages become editable linework, text, dimensions and pictures.
+    ImportLayout {
+        #[serde(default)]
+        path: Option<String>,
+        /// the package's bytes as base64, instead of a path (the browser and phone send this)
+        #[serde(default)]
+        data: Option<String>,
+        #[serde(default)]
+        at: [f64; 3],
+        #[serde(default)]
+        name: Option<String>,
+        /// one page only, counted from 1; all pages by default
+        #[serde(default)]
+        page: Option<usize>,
+        /// the person opened the document as the model: its pages land at the top level.
+        #[serde(default)]
+        top_level: bool,
+        /// replace the current model with the document, but only after the whole document has been read
+        /// successfully. The app uses this for File > Open and for a document opened by the desktop.
+        #[serde(default)]
+        replace: bool,
+    },
     /// Solid tools on closed groups / components: union, subtract,
     /// intersect, trim, split, outer_shell. Subtract and trim: the first
     /// cuts the second.
@@ -1424,6 +1479,7 @@ pub enum Command {
     /// image, as a material "<its material> (<label>)" with these values.
     Finish {
         ids: Vec<Id>,
+        #[serde(default)]
         label: String,
         #[serde(default)]
         roughness: Option<f32>,
@@ -1433,6 +1489,8 @@ pub enum Command {
         glass: Option<bool>,
         #[serde(default)]
         emission: Option<f32>,
+        #[serde(default)]
+        opacity: Option<f32>,
     },
     /// Component Options: the attributes a placement offers its user (those
     /// with an `_name_access` of textbox, list or view).

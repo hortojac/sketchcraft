@@ -41,7 +41,7 @@ impl Model {
         ids.dedup();
         let (inst, geo): (Vec<Id>, Vec<Id>) = ids.iter().partition(|id| self.instances.contains_key(id));
         let vs = if geo.is_empty() { BTreeSet::new() } else { self.vertices_of(&geo)? };
-        let opening_folds = self.plan_opening_folds(&vs, t)?;
+        let opening_folds = self.plan_opening_folds(&vs, |v| t.transform_point3(self.p(v)))?;
         // subdivision cages follow their groups (and find their mirror plane again)
         let moved_cages: BTreeSet<Id> = self.cages.keys().copied().filter(|x| in_moved_groups.contains(x)).collect();
         for g in moved_cages {
@@ -115,11 +115,8 @@ impl Model {
 
     // Plan on the original plane before touching a vertex. A projection
     // of a bent ring can bridge an opening or change its boundary.
-    fn plan_opening_folds(&self, moved: &BTreeSet<Id>, transform: DMat4) -> Result<Vec<(Id, Vec<[Id; 3]>)>> {
-        let point = |id| {
-            let p = self.p(id);
-            if moved.contains(&id) { transform.transform_point3(p) } else { p }
-        };
+    pub(crate) fn plan_opening_folds(&self, moved: &BTreeSet<Id>, to: impl Fn(Id) -> DVec3) -> Result<Vec<(Id, Vec<[Id; 3]>)>> {
+        let point = |id| if moved.contains(&id) { to(id) } else { self.p(id) };
         let mut folds = Vec::new();
         for (&id, face) in &self.faces {
             if face.holes.is_empty() || !face.loops().flatten().any(|v| moved.contains(v)) {
@@ -192,7 +189,7 @@ impl Model {
         Ok(triangles)
     }
 
-    fn replace_folded_face(&mut self, fid: Id, triangles: impl IntoIterator<Item = [Id; 3]>, look: &mut crate::model::Lookup) {
+    pub(crate) fn replace_folded_face(&mut self, fid: Id, triangles: impl IntoIterator<Item = [Id; 3]>, look: &mut crate::model::Lookup) {
         let f = self.faces.remove(&fid).unwrap();
         let boundary: BTreeSet<_> = f.loops().flat_map(|l| pairs(l)).map(|(a, b)| (a.min(b), a.max(b))).collect();
         for tri in triangles {

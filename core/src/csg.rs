@@ -821,11 +821,29 @@ pub fn to_group(m: &mut Model, polys: &[Poly], name: &str) -> Result<Id> {
             pieces.push((l, g));
         }
     }
-    // 2. T-junctions, against points sorted by x
+    // 2. T-junctions, against points sorted along whichever axis they spread over most: a plane square to an axis
+    // (every point sharing one coordinate) would never prune on a fixed x axis, which made this pass quadratic
+    let axis = {
+        let (mut lo, mut hi) = (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN));
+        for p in &pts {
+            lo = lo.min(*p);
+            hi = hi.max(*p);
+        }
+        let d = hi - lo;
+        if d.x >= d.y && d.x >= d.z {
+            0
+        } else if d.y >= d.z {
+            1
+        } else {
+            2
+        }
+    };
+    let co = |p: DVec3| [p.x, p.y, p.z][axis];
     let mut by_x: Vec<usize> = (0..pts.len()).collect();
-    by_x.sort_by(|a, b| pts[*a].x.total_cmp(&pts[*b].x));
-    let xs: Vec<f64> = by_x.iter().map(|i| pts[*i].x).collect();
+    by_x.sort_by(|a, b| co(pts[*a]).total_cmp(&co(pts[*b])));
+    let xs: Vec<f64> = by_x.iter().map(|i| co(pts[*i])).collect();
     for (l, _) in pieces.iter_mut() {
+        m.check_deadline()?;
         let mut out = Vec::with_capacity(l.len());
         for i in 0..l.len() {
             let (ia, ib) = (l[i], l[(i + 1) % l.len()]);
@@ -834,9 +852,9 @@ pub fn to_group(m: &mut Model, polys: &[Poly], name: &str) -> Result<Id> {
             let d = b - a;
             let len2 = d.length_squared();
             let (lo, hi) = (a.min(b) - DVec3::splat(1e-5), a.max(b) + DVec3::splat(1e-5));
-            let start = xs.partition_point(|x| *x < lo.x);
+            let start = xs.partition_point(|x| *x < co(lo));
             let mut on: Vec<(f64, usize)> = Vec::new();
-            for &pi in by_x[start..].iter().take_while(|pi| pts[**pi].x <= hi.x) {
+            for &pi in by_x[start..].iter().take_while(|pi| co(pts[**pi]) <= co(hi)) {
                 if pi == ia || pi == ib {
                     continue;
                 }

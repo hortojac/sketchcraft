@@ -122,6 +122,10 @@ impl Workspace {
         let made = self.made.lock().unwrap_or_else(|e| e.into_inner());
         made.get(path).is_some_and(|id| FileId::of(path).as_ref() == Some(id))
     }
+    /// How many bytes the files this agent has made take up now (a point-in-time total: re-writing one file doesn't add).
+    fn made_bytes(&self) -> u64 {
+        self.made.lock().unwrap_or_else(|e| e.into_inner()).values().map(|id| id.len).fold(0u64, u64::saturating_add)
+    }
     /// The command finished: what it planned to write and really wrote becomes "made by this agent"
     /// (with its identity); a command that failed made nothing.
     pub fn settle(&self, ok: bool) {
@@ -150,6 +154,10 @@ impl Workspace {
 /// What an agent may write, command by command: the key that names the file and the
 /// extensions it must have. An agent never creates `build.sh`, `.command` or a
 /// `package.json` this way, and never replaces a file it didn't make itself.
+/// The most an agent's own exported/saved files may take up in its workspace at once. A runaway loop writing a new
+/// name each time is refused past this, so it can't fill the disk; overwriting the same file again is unaffected.
+const MAX_WORKSPACE_BYTES: u64 = 4 << 30;
+
 const WRITES: &[(&str, &str, &[&str])] = &[
     ("save", "path", &["sketchcraft"]),
     ("export_obj", "path", &["obj"]),
@@ -187,7 +195,7 @@ const LIBRARY: [&str; 3] = ["library", "save_to_library", "library_add"];
 
 /// Commands that only change or inspect the model: safe for plugins.
 const MODEL: &[&str] = &[
-    "rect", "polygon", "polygons", "line", "circle", "torus", "arc", "spline", "bezier", "make_faces", "flatten", "offset", "follow_me", "loft", "pushpull", "push_pull", "move", "rotate", "scale", "duplicate", "array", "delete", "reverse", "paint", "texture", "vertex_paint", "vertex_paint_clear", "vertex_colors", "begin_group", "end_group", "group", "faces", "triangles", "pick", "copy", "info", "parts", "quantities", "plugin_data", "parts_layout", "lay_out_parts", "cut_stock", "cut_part", "cut_plan", "dado", "rabbet", "tenon", "make_component", "place", "place_many", "path_points", "component_cuts", "component_face_me", "edit", "close", "explode", "components", "hide", "unhide", "tag", "tag_visible", "tag_lock", "tag_color", "tag_style", "edge_style", "hatch_pattern", "hatch_patterns", "rename_tag", "set_parent", "ungroup", "lock", "soften", "rename", "guide", "clear_guides", "units", "dimension", "dimension_edit", "text", "save_view", "show_view", "delete_view", "sheets", "sheet_add", "sheet_edit", "sheet_delete", "viewport_add", "viewport_edit", "viewport_look", "sheet_item_delete", "sheet_dim", "sheet_reattach", "sheet_line", "sheet_text", "sheet_table", "sheet_table_paste", "sheet_trim", "sheet_extend", "sheet_offset", "sheets_info", "drafting_status", "sheet_ir", "sheet_duplicate", "sheet_order", "viewport_points", "dimension_auto", "layout_preset", "render", "door_swing", "levels", "solid", "intersect", "flip", "section", "terrain_from_contours", "terrain_grid", "smoove", "stamp", "drape", "flip_edge", "match_photo", "set_attrs", "cloud_data", "cloud", "connected", "same_as", "entities", "select_loop", "select_ring", "select_grow", "insert_loop", "inset", "extrude_faces", "thicken", "joint_pushpull", "merge_vertices", "merge_by_distance", "collapse_edge", "dissolve", "knife", "resize", "section_plane", "section_edit", "section_off", "set_axes", "align_axes", "finish", "options", "report", "classify", "bevel", "round_corner", "divide", "slice", "material", "hdri", "hdri_info", "subd", "cage_edit", "subdivide", "timeline", "timeline_frames", "anim_key", "anim_clear", "anim_show", "anim_curve", "anim_range", "anim_info", "anim_eval", "weld", "explode_curve", "make_unique", "deform", "orient_faces", "fix_model", "decimate", "check_solid", "print_check", "text_3d", "text3d", "gif_frames", "trace_plan", "image_heights", "opacity", "environment", "sun", "volume", "wall", "wall_pull", "wall_info", "part_info", "rebuild", "profile_sweep", "railing", "opening", "opening_info", "opening_edit", "room_rect", "room_preview", "rooms", "stairs", "roof", "column", "insert", "assets", "raise_walls", "project_photo", "photo_solve", "purge", "texture_project", "texture_uv", "texture_paint_new", "texture_paint_stroke", "texture_paint_status", "texture_pixels", "floorplan_build", "room_info", "check",
+    "rect", "polygon", "polygons", "line", "circle", "torus", "arc", "spline", "bezier", "curve_points", "curve_edit", "make_faces", "flatten", "offset", "follow_me", "loft", "pushpull", "push_pull", "move", "rotate", "scale", "duplicate", "array", "delete", "reverse", "paint", "texture", "vertex_paint", "vertex_paint_clear", "vertex_colors", "begin_group", "end_group", "group", "faces", "triangles", "pick", "copy", "info", "parts", "quantities", "plugin_data", "parts_layout", "lay_out_parts", "cut_stock", "cut_part", "cut_plan", "dado", "rabbet", "tenon", "make_component", "place", "place_many", "path_points", "component_cuts", "component_face_me", "edit", "close", "explode", "components", "hide", "unhide", "tag", "tag_visible", "tag_lock", "tag_color", "tag_style", "edge_style", "hatch_pattern", "hatch_patterns", "rename_tag", "set_parent", "ungroup", "lock", "soften", "rename", "guide", "clear_guides", "units", "dimension", "dimension_edit", "text", "save_view", "show_view", "delete_view", "sheets", "sheet_add", "sheet_edit", "sheet_delete", "viewport_add", "viewport_edit", "viewport_look", "sheet_item_delete", "sheet_dim", "sheet_reattach", "sheet_line", "sheet_text", "sheet_table", "sheet_table_paste", "sheet_trim", "sheet_extend", "sheet_offset", "sheets_info", "drafting_status", "sheet_ir", "sheet_duplicate", "sheet_order", "viewport_points", "dimension_auto", "layout_preset", "render", "door_swing", "levels", "solid", "intersect", "flip", "section", "terrain_from_contours", "terrain_grid", "smoove", "stamp", "drape", "flip_edge", "match_photo", "set_attrs", "cloud_data", "cloud", "connected", "same_as", "entities", "select_loop", "select_ring", "select_grow", "insert_loop", "inset", "extrude_faces", "thicken", "joint_pushpull", "merge_vertices", "merge_by_distance", "collapse_edge", "dissolve", "knife", "resize", "section_plane", "section_edit", "section_off", "set_axes", "align_axes", "finish", "options", "report", "classify", "bevel", "round_corner", "divide", "slice", "material", "hdri", "hdri_info", "subd", "cage_edit", "subdivide", "timeline", "timeline_frames", "anim_key", "anim_clear", "anim_show", "anim_curve", "anim_range", "anim_info", "anim_eval", "weld", "explode_curve", "make_unique", "deform", "orient_faces", "fix_model", "decimate", "check_solid", "print_check", "text_3d", "text3d", "gif_frames", "trace_plan", "image_heights", "opacity", "environment", "sun", "volume", "wall", "wall_pull", "wall_info", "part_info", "rebuild", "profile_sweep", "railing", "opening", "opening_info", "opening_edit", "room_rect", "room_preview", "rooms", "stairs", "roof", "column", "insert", "assets", "raise_walls", "project_photo", "photo_solve", "purge", "texture_project", "texture_uv", "texture_paint_new", "texture_paint_stroke", "texture_paint_status", "texture_pixels", "floorplan_build", "room_info", "check",
     "texture_position", "texture_frame", "uv_seam", "uv_unwrap", "uv_pack", "uv_lightmap", "uv_set", "uv_transform", "uv_info",
 ];
 
@@ -198,7 +206,7 @@ const MODEL: &[&str] = &[
 /// other network-reaching commands are the person's alone. An agent that wants a real site asks the person to add the
 /// location (Model > Add location), or imports terrain it already has as a file (`import_obj`, `terrain_from_contours`).
 const FILES: &[&str] = &[
-    "save", "open", "new", "export_obj", "export_glb", "export_fbx", "export_stl", "export_3mf", "export_cut_diagrams", "export_cut_labels", "export_cut_list", "export_cnc", "export_dae", "export_dxf", "export_view_dxf", "export_pdf", "export_ifc", "import_obj", "import_skp", "import_cloud", "import_dxf", "import_fbx", "export_sheets", "sheet_render", "blueprint", "photoreal", "thumbnail", "insert_file", "save_to_library", "library_add", "library", "save_image",
+    "save", "open", "new", "export_obj", "export_glb", "export_fbx", "export_stl", "export_3mf", "export_cut_diagrams", "export_cut_labels", "export_cut_list", "export_cnc", "export_dae", "export_dxf", "export_view_dxf", "export_pdf", "export_ifc", "import_obj", "import_skp", "import_layout", "import_cloud", "import_dxf", "import_fbx", "export_sheets", "sheet_render", "blueprint", "photoreal", "thumbnail", "insert_file", "save_to_library", "library_add", "library", "save_image",
 ];
 
 /// Commands only an agent may add to `MODEL`. `undo`/`redo` are not a plugin's: a plugin run is already one undo step
@@ -211,7 +219,7 @@ const FILES: &[&str] = &[
 const AGENT_EXTRA: &[&str] = &["undo", "redo", "begin_batch", "end_batch"];
 
 // Everything else (plugins, plugin_enable, plugin_network, plugin_fetch, map_tile,
-// install_plugin, remove_plugin, save_text, reveal, skins, save_skin,
+// install_plugin, pack_plugin, remove_plugin, save_text, reveal, skins, save_skin,
 // video_frame, video_finish) is for the person at the keyboard only.
 // plugin_fetch is how the app carries out a plugin's ctx.fetch, after the
 // engine checks the plugin's own listed hosts (plugnet.rs); a plugin that
@@ -576,6 +584,12 @@ pub fn vet(caller: &Caller, cmd: &mut Value) -> Result<(), String> {
     if let Caller::Mcp(ws) = caller {
         // what the previous command planned is settled or dropped; this one starts clean
         ws.pending.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        // a command that writes a file is refused once the agent's own files already fill the workspace, so a loop
+        // writing a fresh name each time can't fill the disk (the person's own saves and overwrites are not capped)
+        let writes_a_file = WRITES.iter().any(|(c, ..)| *c == name) || matches!(name.as_str(), "save" | "save_image" | "library_add" | "save_to_library");
+        if writes_a_file && ws.made_bytes() > MAX_WORKSPACE_BYTES {
+            return Err(format!("this agent's files already take up over {} GB of the workspace: remove some before writing more", MAX_WORKSPACE_BYTES >> 30));
+        }
         // the library an agent works in is the workspace's own, not the person's
         if LIBRARY.contains(&name.as_str()) && cmd.get("dir").is_none_or(Value::is_null) {
             if let (Some(root), Some(o)) = (&ws.root, cmd.as_object_mut()) {
@@ -660,6 +674,29 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn an_agents_exports_are_capped_so_a_loop_cant_fill_the_disk() {
+        let dir = std::env::temp_dir().join(format!("sc-budget-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ws = Workspace::at(&dir);
+        let agent = Caller::Mcp(ws.clone());
+        let out = dir.join("a.obj");
+        // under the cap: an export is allowed
+        assert!(vet(&agent, &mut json!({"cmd": "export_obj", "path": out.to_str().unwrap()})).is_ok());
+        // pretend the agent's own files already fill the workspace (no need to write gigabytes to disk)
+        ws.made.lock().unwrap().insert(out.clone(), FileId { dev_ino: (0, 0), len: MAX_WORKSPACE_BYTES + 1, mtime: None, dir: false });
+        assert_eq!(ws.made_bytes(), MAX_WORKSPACE_BYTES + 1);
+        // now any file-writing command is refused, but reading/modeling still works
+        let err = vet(&agent, &mut json!({"cmd": "export_obj", "path": dir.join("b.obj").to_str().unwrap()})).unwrap_err();
+        assert!(err.contains("take up over"), "{err}");
+        assert!(vet(&agent, &mut json!({"cmd": "export_stl", "path": dir.join("c.stl").to_str().unwrap()})).is_err());
+        assert!(vet(&agent, &mut json!({"cmd": "rect", "from": [0, 0, 0], "to": [1, 1, 0]})).is_ok());
+        assert!(vet(&agent, &mut json!({"cmd": "info"})).is_ok());
+        // the person is never capped
+        assert!(vet(&Caller::Ui, &mut json!({"cmd": "export_obj", "path": dir.join("d.obj").to_str().unwrap()})).is_ok());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn remote_paths() {
         for s in ["http://x/y.ts", "pipe:1", "concat:a|b", "file:///etc/passwd", "|cat", "tcp://1.2.3.4:5", "rtmp://a/b"] {
             assert!(looks_remote(s), "{s}");
@@ -675,7 +712,7 @@ mod tests {
         for ok in ["rect", "pushpull", "move", "info", "render"] {
             assert!(permits(&c, ok), "{ok}");
         }
-        for no in ["undo", "redo", "model_text", "save_text", "install_plugin", "plugin_enable", "remove_plugin", "plugin_library", "plugin_library_install", "plugin_library_picture", "warehouse", "warehouse_get", "warehouse_picture", "reveal", "skins", "save_skin", "add_location", "photoreal", "video_finish", "save", "open", "import_obj", "import_sketchcraft", "export_obj", "new", "animate", "flipbook_export", "anim_export", "anim_render", "anim_render_status", "anim_render_stop", "anim_render_frames", "plugins", "made_up"] {
+        for no in ["undo", "redo", "model_text", "save_text", "install_plugin", "pack_plugin", "community_preview", "community_pack", "plugin_enable", "remove_plugin", "plugin_library", "plugin_library_install", "plugin_library_picture", "warehouse", "warehouse_get", "warehouse_picture", "reveal", "skins", "save_skin", "add_location", "photoreal", "video_finish", "save", "open", "import_obj", "import_sketchcraft", "export_obj", "new", "animate", "flipbook_export", "anim_export", "anim_render", "anim_render_status", "anim_render_stop", "anim_render_frames", "plugins", "made_up"] {
             assert!(!permits(&c, no), "{no}");
         }
         assert!(vet(&c, &mut json!({"cmd": "render", "out": "/tmp/x.png"})).is_err());
@@ -685,7 +722,7 @@ mod tests {
         // neither may make the machine fetch from the web
         assert!(!permits(&agent, "add_location") && permits(&Caller::Ui, "add_location"));
         // a plugin's downloads go through the app (which names the plugin), never its own ctx.run; nor an agent's
-        for no in ["plugin_fetch", "plugin_network", "map_tile"] {
+        for no in ["plugin_fetch", "plugin_network", "map_tile", "pack_plugin"] {
             assert!(!permits(&c, no) && !permits(&agent, no) && permits(&Caller::Ui, no), "{no}");
         }
         assert!(vet(&c, &mut json!({"cmd": "rect", "from": [0, 0, 0], "to": [1, 1, 0]})).is_ok());
@@ -789,7 +826,7 @@ mod tests {
             assert!(seen.insert(*c), "{c} is in MODEL twice");
         }
         let expected = "align_axes anim_clear anim_curve anim_show anim_eval anim_info anim_key anim_range arc array assets begin_group bevel bezier cage_edit check check_solid circle classify clear_guides close cloud cloud_data column component_cuts \
-            component_face_me components connected copy cut_part cut_plan cut_stock dado decimate delete delete_view dimension deform dimension_auto dimension_edit divide door_swing drafting_status drape \
+            component_face_me components connected copy curve_edit curve_points cut_part cut_plan cut_stock dado decimate delete delete_view dimension deform dimension_auto dimension_edit divide door_swing drafting_status drape \
             duplicate edge_style edit end_group entities environment explode explode_curve faces finish fix_model flatten flip flip_edge floorplan_build follow_me gif_frames group guide image_heights \
             hatch_pattern hatch_patterns hide info insert intersect layout_preset levels line lock loft make_component make_unique match_photo \
             material hdri hdri_info lay_out_parts make_faces move offset opacity options orient_faces paint part_info parts parts_layout photo_solve pick place place_many polygon polygons plugin_data print_check path_points profile_sweep project_photo purge \

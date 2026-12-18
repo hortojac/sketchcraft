@@ -528,7 +528,17 @@ impl Model {
         if faces.is_empty() {
             bail!("nothing to make a component from");
         }
-        let verts: BTreeSet<Id> = faces.iter().flat_map(|f| self.faces[f].loops().flatten().copied().collect::<Vec<_>>()).collect();
+        let mut verts: BTreeSet<Id> = faces.iter().flat_map(|f| self.faces[f].loops().flatten().copied().collect::<Vec<_>>()).collect();
+        // a group goes in with its loose lines: those no face of it has as a side
+        let roots: Vec<Id> = ids.iter().copied().filter(|id| self.groups.contains_key(id)).collect();
+        let tree = self.subtrees(&roots);
+        let lines: Vec<Id> = {
+            let sides: std::collections::HashSet<(Id, Id)> = faces.iter().flat_map(|f| self.faces[f].loops().flat_map(|l| crate::model::pairs(l).map(|(a, b)| (a.min(b), a.max(b))))).collect();
+            self.edges.iter().filter(|(_, e)| e.group.is_some_and(|g| tree.contains(&g)) && !sides.contains(&(e.a.min(e.b), e.a.max(e.b)))).map(|(&k, _)| k).collect()
+        };
+        for e in &lines {
+            verts.extend([self.edges[e].a, self.edges[e].b]);
+        }
         let lo = verts.iter().map(|v| self.p(*v)).fold(DVec3::splat(f64::MAX), |a, p| a.min(p));
         let mut def = Model::default();
         let mut map: HashMap<Id, Id> = HashMap::new();
@@ -547,15 +557,34 @@ impl Model {
             }
             def.insert_face_with(Face { outer, holes, material: face.material.clone(), ..Default::default() }, &mut look);
         }
-        // carry soft edges over
+        for e in &lines {
+            let e = &self.edges[e];
+            if map[&e.a] != map[&e.b] {
+                let id = def.edge_with(map[&e.a], map[&e.b], &mut look);
+                let to = def.edges.get_mut(&id).unwrap();
+                to.hidden = e.hidden;
+                to.draft = e.draft.clone();
+            }
+        }
+        // carry soft edges over, and curves with the points they are edited by (#770)
+        let mut curves: HashMap<Id, Id> = HashMap::new();
         for e in self.edges.values() {
-            if e.soft {
+            if e.soft || e.curve.is_some() {
                 if let (Some(&a), Some(&b)) = (map.get(&e.a), map.get(&e.b)) {
                     if let Some(id) = def.find_edge_with(a, b, &mut look) {
-                        def.edges.get_mut(&id).unwrap().soft = true;
+                        let curve = e.curve.map(|c| *curves.entry(c).or_insert_with(|| def.new_id()));
+                        let to = def.edges.get_mut(&id).unwrap();
+                        to.soft |= e.soft;
+                        to.curve = curve;
+                        to.knots = if to.a == a { e.knots } else { (e.knots & 1) << 1 | e.knots >> 1 };
                     }
                 }
             }
+        }
+        // and the components placed in those groups: placements in the new one now
+        for i in self.instances.values().filter(|i| i.parent.is_some_and(|g| tree.contains(&g))) {
+            let id = def.new_id();
+            def.instances.insert(id, Instance { parent: None, transform: DMat4::from_translation(-lo) * i.transform, ..i.clone() });
         }
         // remove the originals (and the group, if a whole group was converted)
         for f in &faces {

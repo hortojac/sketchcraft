@@ -49,6 +49,18 @@ front faces -Y (a vehicle's nose points to -Y, its length runs along Y and its w
 Wall-mounted things (mirror, towel bar, medicine cabinet, wall toilet paper holder, upper cabinet, range hood, picture, clock, curtains, wall shelf, pegboard, lumber rack, wall cabinet box, handrail section, ladder, barn door's rail, pilaster, baseboard, crown molding, door casing, wainscot panel, corbel, mantel, pediment) have their back on the plane y = 0.
 Doors and windows are wall-ready units: centred on x = 0 and y = 0 (the wall's thickness), standing on z = 0 (raise a window to its sill height), the front facing -Y; a door unit's size is its frame with casing, a window's is its frame with the inside stool projecting at the front. Stairs climb toward +Y from the first riser at y = 0. Joinery samples show each joint exploded: the two boards are pulled apart along the direction the joint assembles.
 
+## Community models
+
+Models people share with **File › Share a model** (#298) arrive as pull requests that add one folder,
+`community/<id>/` with `model.sketchcraft` and `submission.json` (title, description, the builder's name, CC0 consent and
+the file's SHA-256). The pull request's check (`tools/community/check-pr.mjs`) opens the file and draws it, and a person
+looks before merging. They are not part of this build: on every merge into develop, `.github/workflows/community-feed.yml`
+runs `tools/community/feed.mjs`, which reads each folder again (`lib/community.mjs`: plain names, no links or other files,
+the file matching its fingerprint, CC0), draws it and publishes a small index of its own (**Community › Shared by
+builders**, with `by` on each model) to the repository's `community-feed` branch. The app (core/src/warehouse.rs) and the
+website's Warehouse page read that feed live, so a merged model shows within minutes, without a site build. Shared files
+are never rebuilt or changed.
+
 ## What a recipe is
 
 `packs/<category>/<pack>/<model>.recipe.mjs` exports:

@@ -1,0 +1,16 @@
+{
+  "by": "Jason Sutter",
+  "bytes": 283895,
+  "consent": "I made this model myself, or I have the right to share it. I put it in the public domain (CC0 1.0): anyone may use, change and sell it, without asking or naming me. This can't be taken back.",
+  "description": "A standard 16 mm table die with rounded edges and 21 sunken black pips, laid out so opposite sides add to 7. A single solid group, ready to drop into a game table or a board-game scene.",
+  "faces": 891,
+  "license": "CC0-1.0",
+  "sha256": "7dd14a5537426fb512aa7b3ecde7cf1218b5762942973d42fb47e669d20285fe",
+  "size": [
+    0.01600000000000001,
+    0.01600000000000001,
+    0.01600000000000001
+  ],
+  "title": "Table die",
+  "version": 1
+}

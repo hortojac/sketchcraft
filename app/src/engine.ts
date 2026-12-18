@@ -3,6 +3,7 @@
 //
 // Inside the desktop app this calls Tauri; in a plain browser it talks to
 // `sketchcraft bridge` on 127.0.0.1:5175.
+import { followCommand } from "./debug/log";
 import type { AnimData } from "./anim";
 import type { InstancedGroup, SceneLists } from "./instanced";
 import { decodeScene } from "./scenecodec";
@@ -140,6 +141,8 @@ export interface MaterialInfo {
   texture: { data: string; width: number; height: number; project: Vec3 | null } | null;
   /** see-through in the view (reference images): 1 solid */
   opacity?: number;
+  /** how solid it looks in the view, 0 to 1 (glass is clear without an opacity of its own) */
+  solidity?: number;
   roughness?: number | null;
   metalness?: number | null;
   glass?: boolean | null;
@@ -239,6 +242,8 @@ export interface Scene {
   seams?: Float32Array;
   /** vertex colours: an rgb tint per vertex (3 numbers each, like `positions`); empty when nothing is painted */
   vcolors?: Float32Array;
+  /** how solid each triangle looks, 0 to 1 (see seethrough.ts); empty when everything is */
+  solid?: Float32Array;
   /** per triangle: index into `textures`, or -1 */
   triTex: Int32Array;
   /** material names of the images in use */
@@ -378,10 +383,10 @@ function handOver(r: Reply): Reply {
     if (lastRev !== -1) unsaved = true;
     lastRev = r.rev;
   }
-  const files = r.files as { name: string; data: Uint8Array }[] | undefined;
+  const files = r.downloads as { name: string; data: Uint8Array }[] | undefined;
   if (!files) return r;
   if (files.some((f) => /\.sketchcraft$/i.test(f.name))) unsaved = false;
-  delete r.files;
+  delete r.downloads;
   files.forEach((f, i) => {
     const url = URL.createObjectURL(new Blob([f.data as BlobPart]));
     const a = document.createElement("a");
@@ -405,9 +410,11 @@ const wasmExec = (cmd: Record<string, unknown>, as: "ui" | "plugin", plugin: str
   ask<Reply>({ op: "exec", cmd, as, plugin }).then(handOver, (e: Error) => ({ ok: false, error: `SketchCraft's engine stopped: ${e.message}` }) as Reply);
 
 /** Run a command on this machine's engine as the person using the app, whatever a room says (what a room itself uses). */
-export const execHere = (cmd: Record<string, unknown>) => (inTauri ? inOrder(() => invoke<Reply>("exec", { cmd })).then((r) => (onMobileApp ? settleSaves(cmd, r) : r)) : inWasm ? wasmExec(cmd, "ui") : http<Reply>("/exec", cmd)).then(noteRev);
+export const execHere = (cmd: Record<string, unknown>) => followCommand(cmd, answerHere(cmd));
+const answerHere = (cmd: Record<string, unknown>) => (inTauri ? inOrder(() => invoke<Reply>("exec", { cmd })).then((r) => (onMobileApp ? settleSaves(cmd, r) : r)) : inWasm ? wasmExec(cmd, "ui") : http<Reply>("/exec", cmd)).then(noteRev);
 /** The same as a plugin would run it: only modeling, through the engine's allowlist and checks (core/src/policy.rs). */
-export const execPluginHere = (cmd: Record<string, unknown>, plugin?: string) =>
+export const execPluginHere = (cmd: Record<string, unknown>, plugin?: string) => followCommand(cmd, answerPlugin(cmd, plugin), plugin ?? "");
+const answerPlugin = (cmd: Record<string, unknown>, plugin?: string) =>
   (inTauri ? inOrder(() => invoke<Reply>("exec", { cmd, source: "plugin", plugin: plugin ?? null })) : inWasm ? wasmExec(cmd, "plugin", plugin?.slice(0, 80) ?? null) : http<Reply>(`/exec?as=plugin${plugin ? `&plugin=${encodeURIComponent(plugin.slice(0, 80))}` : ""}`, cmd)).then(noteRev);
 
 /**

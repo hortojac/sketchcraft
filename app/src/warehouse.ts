@@ -18,6 +18,8 @@ export interface WarehouseModel {
   id: string;
   name: string;
   description: string;
+  /** who made it, for a model someone shared (#298) */
+  by?: string;
   tags: string[];
   variants: Variant[];
 }
@@ -61,7 +63,8 @@ function cleanModel(v: Record<string, unknown>): WarehouseModel | null {
   const tags = Array.isArray(v.tags) ? v.tags.map((t) => cleanLabel(t, 30)).filter(Boolean).slice(0, MAX_TAGS) : [];
   // the default size comes first
   variants.sort((a, b) => Number(b.id === DEFAULT_VARIANT) - Number(a.id === DEFAULT_VARIANT));
-  return { id, name, description: cleanText(v.description, 400), tags, variants };
+  const by = cleanLabel(v.by, 80);
+  return { id, name, description: cleanText(v.description, 400), ...(by ? { by } : {}), tags, variants };
 }
 
 /** The engine's index, cleaned: only whole models, packs and categories are kept. */
@@ -89,11 +92,11 @@ export async function loadWarehouse(): Promise<Warehouse> {
   return { categories: cleanCategories(r.categories), offline: r.offline === true, error: r.error == null ? null : cleanLabel(r.error, 300) };
 }
 
-/** The models that match: every word of the query in a model's name or tags (or its pack's name). */
+/** The models that match: every word of the query in a model's name, tags or builder's name (or its pack's name). */
 export function filterModels(pack: Pack, query: string): WarehouseModel[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   return pack.models.filter((m) => {
-    const hay = [m.name, pack.name, ...m.tags].join(" ").toLowerCase();
+    const hay = [m.name, pack.name, m.by ?? "", ...m.tags].join(" ").toLowerCase();
     return words.every((w) => hay.includes(w));
   });
 }

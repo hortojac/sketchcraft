@@ -30,6 +30,8 @@ export interface SceneLists {
   colors: Float32Array;
   backColors: Float32Array;
   pbr?: Float32Array;
+  /** how solid each triangle looks, 0 to 1; empty when everything is solid (a group has nothing see-through in it) */
+  solid?: Float32Array;
   triFace: Uint32Array;
   triTex: Int32Array;
   uvs: Float32Array;
@@ -41,7 +43,7 @@ export interface SceneLists {
   softEdges: Float32Array;
 }
 
-const NAMES = ["positions", "colors", "backColors", "pbr", "triFace", "triTex", "uvs", "vcolors", "triUv", "edges", "edgeIds", "edgeStyle", "softEdges"] as const;
+const NAMES = ["positions", "colors", "backColors", "pbr", "solid", "triFace", "triTex", "uvs", "vcolors", "triUv", "edges", "edgeIds", "edgeStyle", "softEdges"] as const;
 const PARTS = ["positions", "colors", "backColors", "pbr", "edges", "softEdges", "ids", "mats"] as const;
 
 /** The most triangles and line segments the placements may expand to (the engine draws no model past 2 million triangles). */
@@ -105,6 +107,7 @@ export function expandInstanced(rest: SceneLists, groups: InstancedGroup[]): Sce
     colors: new Float32Array(rest.colors.length + tris * 3),
     backColors: new Float32Array(rest.backColors.length + tris * 3),
     pbr: rest.pbr ? new Float32Array(rest.pbr.length + tris * 2) : undefined,
+    solid: rest.solid?.length ? new Float32Array(r0 + tris).fill(1) : rest.solid,
     triFace: new Uint32Array(r0 + tris),
     triTex: new Int32Array(r0 + tris).fill(-1),
     uvs: new Float32Array(rest.uvs.length ? rest.uvs.length + tris * 6 : 0),
@@ -119,6 +122,7 @@ export function expandInstanced(rest: SceneLists, groups: InstancedGroup[]): Sce
   out.colors.set(rest.colors);
   out.backColors.set(rest.backColors);
   if (out.pbr && rest.pbr) out.pbr.set(rest.pbr);
+  if (out.solid && rest.solid?.length) out.solid.set(rest.solid);
   out.triFace.set(rest.triFace);
   out.triTex.set(rest.triTex);
   out.uvs.set(rest.uvs);

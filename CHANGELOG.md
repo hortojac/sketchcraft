@@ -6,6 +6,81 @@ What changed in each SketchCraft release, newest first. The format follows
 
 ## [Unreleased]
 
+## [0.3.22] - 2026-12-17
+
+The RenderCraft version: RenderCraft in one click, Scripts, Share a model, and SketchUp LayOut files.
+
+### Added
+- **Open in RenderCraft.** One click (**File › Open in RenderCraft**, or the button in the Render window) shows the
+  model in RenderCraft, this project's free app for realistic pictures and films, from the view you are in. Unsaved
+  changes come along. Choose it again after a change and the same window updates, with the lights and film you made
+  there kept. If RenderCraft isn't on your computer, SketchCraft asks once, then downloads it from its releases page,
+  checks that it is signed by its maker and opens it. On Mac, Windows and Linux.
+- **Scripts.** **Window › Scripts** opens a workbench under the model: your scripts, the code, and what the last run
+  said. Write one in JavaScript (the same commands plugins use) or SketchUp Ruby, or open a `.js` or `.rb` file, and
+  press Run (or ⌘/Ctrl+Enter). Values named at the top of a script, like `const steps = 14; // [10:18]`, become fields
+  and sliders, and changing one rebuilds what the script made, where it stands, with its copies following. One Undo takes
+  a run back; a script that fails says which line and changes nothing. What a script builds carries the script along, so
+  picking it in a file from someone else offers to open it (it never runs by itself). Scripts run in the same sandbox as
+  plugins: no files, no network. On desktop and in the browser. (Refs #786)
+- **Save a script as a plugin.** **Save as plugin…** in Scripts makes a script a command in File › Plugins, with its values
+  as a form. Add it to your own plugins, or save a .zip to give to someone. (Refs #786)
+- **Share a model.** **File › Share a model** offers a model you made to the Warehouse, whole or just what is selected.
+  You see a picture of what will be sent and a list of what stays behind, put it in the public domain, sign in with
+  GitHub, and it arrives as a pull request in your name. We look at each one before it is listed. Desktop app only. Once
+  merged it appears in the Warehouse within minutes, in the app and on the website, under **Community › Shared by builders**
+  with your name on its card (search finds it by your name too). The first one is a table die. (#298)
+- **SketchUp LayOut files open.** A `.layout` file opens straight into SketchCraft: its linework, filled shapes, text,
+  dimensions and pictures become parts of the model you can edit, its layers become tags, and every page becomes a sheet
+  in the Layout workspace at its own size. From File › Open or Import, or a double-click on the file. Thanks to
+  zevrochon-hash, who built it. (#784)
+- **Edit curves by their points.** Double-click a curve made with the Curve tool and its points come back: drag one, press
+  on the line to add one, or press Delete to remove it. The face it bounds follows, points snap to other corners, the
+  arrow keys keep a move to one axis, and each change is one Undo. Arcs, circles, welded lines and curves from older files
+  can be edited too: right-click, **Edit curve**. Curves also stay curves when you make a component. (Refs #770)
+- **Master debugger.** Type ↑ ↑ ↓ ↓ ← → ← → B A in the model and a debugger opens: every error and warning since SketchCraft
+  started, the commands that ran before each one and how long they took, and how fast the window draws. **Copy bug report**
+  puts it on the clipboard for a GitHub issue. It is kept in a small, fixed amount of memory, nothing is sent, and file
+  paths are taken out. The code again closes it.
+
+- **See-through materials and glass.** Pick faces or groups and drag **See-through** (in Paint and textures): 0% is solid, 95%
+  is nearly gone. Only what is picked changes. The Glass finish and the glass in SketchCraft's own windows are clear now in
+  every colour style, new windows open right through so the room shows behind them, and materials that were see-through in
+  a SketchUp file look it here. Rendering shows them as tinted glass. (Refs #797)
+
+### Fixed
+- **Making a component keeps everything in the group.** Loose lines, and components placed inside the group, were deleted
+  when the group became a component. The same happened to lines drawn by a script. They go into the component now.
+- **Plugins install in the browser version again.** Installing one from a file on the /try page ended in "engine stopped".
+- **Get plugins opens the library in the app.** The button on the note about plugins that moved opened the website in front
+  of SketchCraft, which looked as if the app had quit.
+- **A photo scan that fails says why.** When the scanning program stopped, its last words (why it failed, which
+  photos it skipped) could be missed, leaving a vague "could not be put together" message. SketchCraft now waits a
+  moment for them.
+- **A huge FBX or OBJ file is refused sooner.** A file over the size limits was read and built whole before it was refused,
+  which could take a lot of memory. It stops at the limit now. Everything that could be opened still can.
+
+### Security
+- **Hardening for 0.3.22.**
+  - LayOut files: a document is read within limits on its size, its text, its pictures, what it repeats and the time it
+    takes, however its parts are put inside each other or cross and touch each other, and the model that was open is kept
+    as a backup first. Large drawings open faster too.
+  - See-through: a model with many look-alike material names no longer makes the slider slow.
+  - Drawing over faces that overlap each other (which a file can hold) is refused when they cross too often to cut apart, instead
+    of using up the computer's memory.
+  - Section cuts: parts of one tag that cross each other very often no longer freeze the app when a cut priority is set;
+    they are drawn unmerged instead.
+  - Community feed: a stray or broken submission is left out and the last good feed stays up.
+  - Agents and plugins: once an agent's own exported files fill its workspace, further writes are refused, so a runaway export loop can't fill the disk; the person's saves are unaffected.
+  - RenderCraft: a release older than the one you already have is refused even if it's put up as the newest.
+  - The bug report masks more kinds of secret (bearer tokens, JWTs, and token values in a web address) if one ever appears in a captured message.
+  - Scripts: one that came with an object never runs before you press Run, whatever it calls itself; Stop ends a Ruby
+    script at once, and a script that floods the window with messages is stopped.
+  - Share a model: every name that will be public is listed before you agree, lines nobody can see stay behind, and a file that
+    says one thing twice is refused.
+  - Master debugger: the bug report leaves out more kinds of file names and paths.
+  - RenderCraft: an older version than the one SketchCraft needs is never installed.
+
 ## [0.3.21] - 2026-12-15
 
 ### Fixed
@@ -21,10 +96,17 @@ What changed in each SketchCraft release, newest first. The format follows
 
 ### Security
 - **Hardening for 0.3.21.**
+  - Layout: a viewport that follows a scene never shows something already deleted, or a model from another file —
+    the copies of the model it is drawn from are dropped with every change and whenever a file is opened or started.
+  - Layout: a sheet with many scenes keeps its memory in check — its viewports are drawn one scene at a time, only a
+    couple of copies are kept, and a drawing past its time limit stops making them.
+  - Selection: Delete takes only the dimensions picked together with the current selection, never one picked earlier
+    or in another file.
 
 ## [0.3.20] - 2026-12-15
 
 ### Added
+- **SketchUp LayOut documents open directly.** File > Open and File > Import now read `.layout` packages natively: each page becomes editable linework, labels, dimensions and picture faces, with LayOut layers kept as tags. Every page also becomes a sheet in the Layout workspace, showing the page at its own size with its text and dimensions as editable paper items, so opening a `.layout` lands you on its pages. Double-clicking a `.layout` file opens it in the desktop app, and browser and phone imports use the same reader.
 - **Photo scan (Refs #591).** Views > Photo scan…: photos taken all the way round a piece of furniture become a model at its
   real size, from one side you measured. On a Mac (macOS 13 or later) the photos are turned into a scan by Apple's Object
   Capture, on your own computer, with nothing uploaded. On any desktop, **Open a scan (.obj)…** takes a scan made elsewhere.

@@ -153,6 +153,8 @@ export interface ViewportApi {
   /** SubD mode on a subdivision object (false when it isn't one) */
   editCage: (id: number) => boolean;
   exitCage: () => void;
+  /** show the points of the curve this edge is part of, to drag (#770) */
+  editCurve: (edge: number) => Promise<boolean>;
   inCage: () => boolean;
   /** a floor-plan cut: everything above `height` (m) taken away */
   planCut: (height: number) => void;
