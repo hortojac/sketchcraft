@@ -8,6 +8,15 @@ impl Engine {
         let untrusted = self.untrusted;
         let m: &mut Model = active_model!(self);
         Ok(match cmd {
+            Command::Scad { source, overrides } => {
+                let run = crate::scad::run(&source, &overrides)?;
+                let gid = crate::csg::to_group(m, &run.polys, "OpenSCAD")?;
+                let mut out = json!({ "group": gid });
+                if !run.echoes.is_empty() {
+                    out["echo"] = json!(run.echoes);
+                }
+                out
+            }
             Command::New { figure } => {
                 // a new model is the whole file's, even when a component is open for editing (that one goes with the old model)
                 self.ctx = None;

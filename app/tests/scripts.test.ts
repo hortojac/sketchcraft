@@ -190,12 +190,27 @@ describe.skipIf(!fs.existsSync(ENGINE))("a script's object, in the engine", () =
   });
 
   it("runs the samples and what a new script starts as", async () => {
-    for (const s of [...samples().filter((x) => x.lang === "javascript"), script(BLANK)]) {
+    for (const s of [...samples().filter((x) => x.lang === "javascript" || x.lang === "openscad"), script(BLANK)]) {
       const { go, scene } = await setup();
       const r = await go(s);
       expect(r.error.text, s.name).toBe("");
       if (s.object) expect((await scene()).instances.length, s.name).toBe(1);
     }
+  });
+
+  it("runs an OpenSCAD script through the engine, building its solid where the script draws it", async () => {
+    const { scene, go } = await setup();
+    const r = await go(script("cube([2, 3, 4]);", { lang: "openscad" }));
+    expect(r.error.text).toBe("");
+    const now = await scene();
+    expect(now.instances.length).toBe(1);
+    expect(now.bounds).toMatchObject({ min: [0, 0, 0], max: [2, 3, 4] });
+  });
+
+  it("reports an OpenSCAD syntax error on its own line", async () => {
+    const { go } = await setup();
+    const r = await go(script("cube(1);\ntranslate([0, 0, 0) cube(1);", { lang: "openscad" }));
+    expect(r.error.line).toBe(2);
   });
 });
 
