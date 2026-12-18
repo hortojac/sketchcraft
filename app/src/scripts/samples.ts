@@ -69,9 +69,31 @@ if (!names.length) print("Nothing here yet: no groups or components.");
 for (const name of names) print(count[name] + " × " + name);
 `;
 
+const SCAD = `// A bolted plate in OpenSCAD. Move the sliders to resize it.
+width = 60;      // [20:120]
+depth = 40;      // [20:120]
+thick = 6;       // [2:20]
+hole = 3;        // [2:8]
+$fn = 48;
+
+module bolt_holes(t) {
+  for (x = [8, width - 8], y = [8, depth - 8])
+    translate([x, y, -1]) cylinder(h = t + 2, r = hole);
+}
+
+difference() {
+  cube([width, depth, thick]);
+  bolt_holes(thick);
+  // a shallow pocket in the middle
+  translate([width / 4, depth / 4, thick - 2])
+    cube([width / 2, depth / 2, 3]);
+}
+`;
+
 export const samples = (): Script[] => [
   { id: "sample-stair", name: "Spiral stair", lang: "javascript", code: STAIR, object: true },
   { id: "sample-louvre", name: "Louvre panel", lang: "ruby", code: LOUVRE, object: true },
+  { id: "sample-plate", name: "Bolted plate", lang: "openscad", code: SCAD, object: true },
   { id: "sample-count", name: "Count parts", lang: "javascript", code: COUNT, object: false },
 ];
 /** What a new script starts as. */

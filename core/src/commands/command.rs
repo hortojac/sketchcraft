@@ -38,6 +38,15 @@ pub enum Command {
     },
     /// Connected lines; if the last point closes the loop, a face is made.
     Line { points: Vec<[f64; 3]> },
+    /// Run an OpenSCAD script (the Scripts pane's third language, #815): parse and evaluate `source`, then build the
+    /// solid it makes in the active group. `overrides` sets top-level parameters (what the Scripts sliders/fields, or a
+    /// saved plugin's form, choose). Answers `group` (the new group's id) and any `echo` lines. Same sandbox as the other
+    /// script languages: no files, no network, bounded work.
+    Scad {
+        source: String,
+        #[serde(default)]
+        overrides: serde_json::Map<String, Value>,
+    },
     /// Circle (or regular polygon with few `segments`) as a face.
     Circle {
         center: [f64; 3],
