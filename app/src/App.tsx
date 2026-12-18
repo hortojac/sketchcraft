@@ -28,7 +28,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { drainOpenRequests } from "./openrequest";
 import { oneAtATime } from "./callqueue";
 import { blenderHere, browserSnapshot, exec, execPlugin, inTauri, inWasm, loadScene, modelRevision, onMobileApp, sync, type Reply, type Scene, type Vec3 } from "./engine";
-import { forgetBrowserCopy, loadAutosaveMinutes, readBrowserCopy, saveAutosaveMinutes, worthKeeping, writeBrowserCopy, type BrowserCopy } from "./autosave";
+import { browserCopyHistory, forgetBrowserCopy, loadAutosaveMinutes, readBrowserCopy, saveAutosaveMinutes, worthKeeping, writeBrowserCopy, type BrowserCopy } from "./autosave";
 import { isModelPath } from "./files";
 import { SettingsDialog } from "./settingsdialog";
 import { plainScene } from "./instanced";
@@ -1054,12 +1054,21 @@ function ModelingApp() {
   const restoreBrowserCopy = async (c: BrowserCopy) => {
     setShowWelcome(false);
     setBrowserCopy(null);
-    const r = await run({ cmd: "open", data: c.text });
-    if (!r.ok) return;
-    autosavedRev.current = modelRevision();
-    api.current?.fitSoon();
-    await refresh();
-    say(tr("autosave.restored"));
+    // open the offered copy; if it won't open, fall back through the older kept copies so one bad autosave
+    // can't strand the only copy (#817)
+    const seen = new Set<string>();
+    for (const t of [c, ...(await browserCopyHistory())]) {
+      if (seen.has(t.text)) continue;
+      seen.add(t.text);
+      const r = await run({ cmd: "open", data: t.text });
+      if (r.ok) {
+        autosavedRev.current = modelRevision();
+        api.current?.fitSoon();
+        await refresh();
+        say(tr("autosave.restored"));
+        return;
+      }
+    }
   };
 
   // drop selections that no longer exist

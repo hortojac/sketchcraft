@@ -203,25 +203,21 @@ export interface FetchOptions {
   maxBytes?: number;
 }
 
-/** Where an answer came from after redirects: the same check as the link, but a refusal reads as any failed load. */
-function afterRedirect(address: string): URL {
-  try {
-    return checkSourceUrl(address);
-  } catch {
-    throw new ModelSourceError("load", "redirected away");
-  }
-}
-
 /** Fetch the model at `link` and read it. Refuses with a `ModelSourceError`; the person sees only its `kind`. */
 export async function loadModelFromUrl(link: string, { fetch: fetcher = fetch, timeoutMs = FETCH_TIMEOUT_MS, maxBytes = MAX_MODEL_BYTES }: FetchOptions = {}): Promise<LoadedModel> {
   const url = checkSourceUrl(link);
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), timeoutMs);
   try {
+    // `redirect: "error"` so the one GET goes to the link we have already checked and nowhere else: a 3xx
+    // rejects here instead of being followed. The browser cannot show a cross-origin redirect's target before
+    // it follows it, so checking after the fact (as this once did) means the request to an unchecked host has
+    // already left — exactly what a redirect to a private service would want. Refusing redirects outright keeps
+    // the only request on the checked host; a host that answers with one reads as any other failed load. (#817)
     const response = await fetcher(url.href, {
       method: "GET",
       credentials: "omit",
-      redirect: "follow",
+      redirect: "error",
       referrerPolicy: "no-referrer",
       cache: "no-store",
       mode: "cors",
@@ -229,16 +225,13 @@ export async function loadModelFromUrl(link: string, { fetch: fetcher = fetch, t
     }).catch(() => {
       throw new ModelSourceError("load", abort.signal.aborted ? "timed out" : "request failed");
     });
-    // a redirect may lead anywhere: the address the answer came from has to pass the same check
-    // (it says "could not be loaded", as a failed load does: whether the target answered is not the link owner's to learn)
-    const final = response.redirected || (response.url && response.url !== url.href) ? afterRedirect(response.url) : url;
     if (!response.ok) throw new ModelSourceError("load", `status ${response.status}`);
     if (NOT_DATA.test(response.headers.get("content-type") ?? "")) throw new ModelSourceError("load", "not data");
     const bytes = await readCapped(response.body, maxBytes).catch((e: unknown) => {
       if (e instanceof ModelSourceError) throw e;
       throw new ModelSourceError("load", abort.signal.aborted ? "timed out" : "read failed");
     });
-    return { page: readModelBytes(bytes), source: { kind: "url", host: final.hostname, warehouse: isWarehouseUrl(final) } };
+    return { page: readModelBytes(bytes), source: { kind: "url", host: url.hostname, warehouse: isWarehouseUrl(url) } };
   } finally {
     clearTimeout(timer);
   }
