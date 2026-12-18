@@ -122,6 +122,10 @@ impl Workspace {
         let made = self.made.lock().unwrap_or_else(|e| e.into_inner());
         made.get(path).is_some_and(|id| FileId::of(path).as_ref() == Some(id))
     }
+    /// How many bytes the files this agent has made take up now (a point-in-time total: re-writing one file doesn't add).
+    fn made_bytes(&self) -> u64 {
+        self.made.lock().unwrap_or_else(|e| e.into_inner()).values().map(|id| id.len).fold(0u64, u64::saturating_add)
+    }
     /// The command finished: what it planned to write and really wrote becomes "made by this agent"
     /// (with its identity); a command that failed made nothing.
     pub fn settle(&self, ok: bool) {
@@ -150,6 +154,10 @@ impl Workspace {
 /// What an agent may write, command by command: the key that names the file and the
 /// extensions it must have. An agent never creates `build.sh`, `.command` or a
 /// `package.json` this way, and never replaces a file it didn't make itself.
+/// The most an agent's own exported/saved files may take up in its workspace at once. A runaway loop writing a new
+/// name each time is refused past this, so it can't fill the disk; overwriting the same file again is unaffected.
+const MAX_WORKSPACE_BYTES: u64 = 4 << 30;
+
 const WRITES: &[(&str, &str, &[&str])] = &[
     ("save", "path", &["sketchcraft"]),
     ("export_obj", "path", &["obj"]),
@@ -576,6 +584,12 @@ pub fn vet(caller: &Caller, cmd: &mut Value) -> Result<(), String> {
     if let Caller::Mcp(ws) = caller {
         // what the previous command planned is settled or dropped; this one starts clean
         ws.pending.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        // a command that writes a file is refused once the agent's own files already fill the workspace, so a loop
+        // writing a fresh name each time can't fill the disk (the person's own saves and overwrites are not capped)
+        let writes_a_file = WRITES.iter().any(|(c, ..)| *c == name) || matches!(name.as_str(), "save" | "save_image" | "library_add" | "save_to_library");
+        if writes_a_file && ws.made_bytes() > MAX_WORKSPACE_BYTES {
+            return Err(format!("this agent's files already take up over {} GB of the workspace: remove some before writing more", MAX_WORKSPACE_BYTES >> 30));
+        }
         // the library an agent works in is the workspace's own, not the person's
         if LIBRARY.contains(&name.as_str()) && cmd.get("dir").is_none_or(Value::is_null) {
             if let (Some(root), Some(o)) = (&ws.root, cmd.as_object_mut()) {
@@ -658,6 +672,29 @@ pub fn vet(caller: &Caller, cmd: &mut Value) -> Result<(), String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_agents_exports_are_capped_so_a_loop_cant_fill_the_disk() {
+        let dir = std::env::temp_dir().join(format!("sc-budget-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ws = Workspace::at(&dir);
+        let agent = Caller::Mcp(ws.clone());
+        let out = dir.join("a.obj");
+        // under the cap: an export is allowed
+        assert!(vet(&agent, &mut json!({"cmd": "export_obj", "path": out.to_str().unwrap()})).is_ok());
+        // pretend the agent's own files already fill the workspace (no need to write gigabytes to disk)
+        ws.made.lock().unwrap().insert(out.clone(), FileId { dev_ino: (0, 0), len: MAX_WORKSPACE_BYTES + 1, mtime: None, dir: false });
+        assert_eq!(ws.made_bytes(), MAX_WORKSPACE_BYTES + 1);
+        // now any file-writing command is refused, but reading/modeling still works
+        let err = vet(&agent, &mut json!({"cmd": "export_obj", "path": dir.join("b.obj").to_str().unwrap()})).unwrap_err();
+        assert!(err.contains("take up over"), "{err}");
+        assert!(vet(&agent, &mut json!({"cmd": "export_stl", "path": dir.join("c.stl").to_str().unwrap()})).is_err());
+        assert!(vet(&agent, &mut json!({"cmd": "rect", "from": [0, 0, 0], "to": [1, 1, 0]})).is_ok());
+        assert!(vet(&agent, &mut json!({"cmd": "info"})).is_ok());
+        // the person is never capped
+        assert!(vet(&Caller::Ui, &mut json!({"cmd": "export_obj", "path": dir.join("d.obj").to_str().unwrap()})).is_ok());
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn remote_paths() {

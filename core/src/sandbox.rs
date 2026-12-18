@@ -101,11 +101,13 @@ impl Model {
         for (a, b) in &segs {
             crate::deadline::poll();
             let n = ((a.distance(*b) / spacing).ceil() as usize).max(1);
+            // refuse before laying out a single long contour's points (one edge at the coordinate limit asks for
+            // billions), not after
+            if pts.len().saturating_add(n).saturating_add(1) > MAX_POINTS {
+                bail!("too many points: use a bigger spacing");
+            }
             for k in 0..=n {
                 add(a.lerp(*b, k as f64 / n as f64), &mut pts);
-            }
-            if pts.len() > MAX_POINTS {
-                bail!("too many points: use a bigger spacing");
             }
         }
         if pts.len() < 3 {

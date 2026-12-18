@@ -164,13 +164,23 @@ fn version(v: &str) -> Option<[u64; 3]> {
     n.try_into().ok()
 }
 
+/// The version we last put at `app`, remembered in a marker beside it, so a later run won't install an older one. A
+/// RenderCraft installed before this marker existed falls back to OLDEST.
+fn mark(app: &Path) -> PathBuf {
+    app.with_extension("version")
+}
+fn installed_floor(app: &Path) -> [u64; 3] {
+    std::fs::read_to_string(mark(app)).ok().and_then(|s| version(s.trim())).unwrap_or(OLDEST)
+}
+
 /// The file for this computer in GitHub's answer: its address and its SHA-256.
-fn pick(answer: &serde_json::Value) -> Option<(String, String)> {
+fn pick(answer: &serde_json::Value, floor: [u64; 3]) -> Option<(String, String)> {
     let file = answer["assets"].as_array()?.iter().find(|a| a["name"].as_str().is_some_and(|n| n.ends_with(MINE)))?;
     let (url, digest) = (file["browser_download_url"].as_str()?, file["digest"].as_str()?.strip_prefix("sha256:")?);
-    // (the signature says which version the file is; the release has to be of that version too)
+    // (the signature says which version the file is; the release has to be of that version too, and never older than
+    // OLDEST or than the one already installed: a real old release put back up as "latest" is still refused)
     let tag = answer["tag_name"].as_str()?.strip_prefix('v')?;
-    if version(tag)? < OLDEST || url.rsplit('/').next() != Some(&format!("RenderCraft-{tag}{MINE}")) {
+    if version(tag)? < floor.max(OLDEST) || url.rsplit('/').next() != Some(&format!("RenderCraft-{tag}{MINE}")) {
         return None;
     }
     (url.starts_with(FROM) && !url.contains("..") && digest.len() == 64).then(|| (url.into(), digest.to_lowercase()))
@@ -293,9 +303,14 @@ pub fn install() -> Result<PathBuf, String> {
         let about = work.join("latest.json");
         download(LATEST, &about, 30)?;
         let about = std::fs::read(&about).map_err(|e| e.to_string())?;
-        let (url, digest) = serde_json::from_slice(&about).ok().as_ref().and_then(pick).ok_or("there is no RenderCraft for this computer yet")?;
+        let value: serde_json::Value = serde_json::from_slice(&about).map_err(|e| e.to_string())?;
+        let (url, digest) = pick(&value, installed_floor(&app)).ok_or("there is no RenderCraft for this computer yet, or only one older than what you have")?;
         let file = fetch(&url, &digest, &work)?;
-        put(&file, &work, &app)
+        put(&file, &work, &app)?;
+        if let Some(tag) = value["tag_name"].as_str().and_then(|t| t.strip_prefix('v')) {
+            let _ = std::fs::write(mark(&app), tag);
+        }
+        Ok(())
     })();
     remove(&work);
     done.map(|()| app)
@@ -329,18 +344,36 @@ mod tests {
     fn only_its_own_release_will_do() {
         let answer = |url: &str, digest: &str| serde_json::json!({"tag_name": "v9.0.0", "assets": [{"name": "SHA256SUMS", "browser_download_url": "x"}, {"name": format!("RenderCraft-9.0.0{MINE}"), "browser_download_url": url, "digest": digest}]});
         let (ours, sum) = (format!("{FROM}v9.0.0/RenderCraft-9.0.0{MINE}"), format!("sha256:{}", "AB".repeat(32)));
-        assert_eq!(pick(&answer(&ours, &sum)), Some((ours.clone(), "ab".repeat(32))));
-        assert!(pick(&answer("https://example.com/RenderCraft.dmg", &sum)).is_none());
-        assert!(pick(&answer(&format!("{FROM}../../../../someone/else.dmg"), &sum)).is_none());
-        assert!(pick(&answer(&ours, "sha256:12")).is_none() && pick(&answer(&ours, "")).is_none());
-        assert!(pick(&serde_json::json!({"message": "rate limit"})).is_none());
-        // an older one, signed as it once was, put up as the newest
+        assert_eq!(pick(&answer(&ours, &sum), OLDEST), Some((ours.clone(), "ab".repeat(32))));
+        assert!(pick(&answer("https://example.com/RenderCraft.dmg", &sum), OLDEST).is_none());
+        assert!(pick(&answer(&format!("{FROM}../../../../someone/else.dmg"), &sum), OLDEST).is_none());
+        assert!(pick(&answer(&ours, "sha256:12"), OLDEST).is_none() && pick(&answer(&ours, ""), OLDEST).is_none());
+        assert!(pick(&serde_json::json!({"message": "rate limit"}), OLDEST).is_none());
+        // the tag and the file name have to be the same version
         let mut old = answer(&format!("{FROM}v9.9.9/RenderCraft-9.0.0{MINE}"), &sum);
         old["tag_name"] = "v9.9.9".into();
-        assert!(pick(&old).is_none());
+        assert!(pick(&old, OLDEST).is_none());
+        // below the hard floor
         let mut old = answer(&format!("{FROM}v0.1.0/RenderCraft-0.1.0{MINE}"), &sum);
         old["tag_name"] = "v0.1.0".into();
-        assert!(pick(&old).is_none());
+        assert!(pick(&old, OLDEST).is_none());
+    }
+
+    #[test]
+    fn a_release_older_than_the_one_installed_is_refused() {
+        let good = |v: &str| serde_json::json!({"tag_name": format!("v{v}"), "assets": [{"name": format!("RenderCraft-{v}{MINE}"), "browser_download_url": format!("{FROM}v{v}/RenderCraft-{v}{MINE}"), "digest": format!("sha256:{}", "ab".repeat(32))}]});
+        // 0.3.0 is installed: a newer release installs, an older (but still signed) one does not, whatever the floor
+        let floor = [0, 3, 0];
+        assert!(pick(&good("0.4.0"), floor).is_some());
+        assert!(pick(&good("0.3.0"), floor).is_some());
+        assert!(pick(&good("0.2.5"), floor).is_none());
+        // the floor remembered beside the app is read back
+        let d = temp("floor");
+        let app = d.join("RenderCraft.app");
+        std::fs::write(mark(&app), "0.3.0").unwrap();
+        assert_eq!(installed_floor(&app), [0, 3, 0]);
+        assert_eq!(installed_floor(&d.join("none.app")), OLDEST);
+        remove(&d);
     }
 
     #[test]
@@ -435,7 +468,7 @@ mod tests {
         let work = temp("real");
         let about = work.join("a.json");
         download(LATEST, &about, 30).unwrap();
-        let (url, digest) = pick(&serde_json::from_slice(&std::fs::read(&about).unwrap()).unwrap()).unwrap();
+        let (url, digest) = pick(&serde_json::from_slice(&std::fs::read(&about).unwrap()).unwrap(), OLDEST).unwrap();
         assert!(fetch(&url, &"0".repeat(64), &work).unwrap_err().contains("isn't what was released"));
         let file = fetch(&url, &digest, &work).unwrap();
         for _ in 0..2 {

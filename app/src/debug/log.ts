@@ -87,6 +87,11 @@ export function clean(raw: string): string {
   s = s.replace(NAMED, (_, before: string, did: string | undefined, _name: string, kind: string) => `${before}${did ?? ""}‹file.${kind}›`);
   s = s.replace(/[^\s@"'<>()]+@[^\s@"'<>()]+\.[A-Za-z]{2,}/g, "‹email›");
   s = s.replace(/\b(?:gh[a-z]_|github_pat_)[A-Za-z0-9_]{10,}/g, "‹key›");
+  // other secrets a third party might echo into a message we capture: bearer tokens, JWTs, and key/token/password
+  // values in a query string (the app stores none of these itself, but an error from a service can)
+  s = s.replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}/g, "‹jwt›");
+  s = s.replace(/\b(?:bearer|token)\s+[A-Za-z0-9._~+/-]{8,}=*/gi, (m) => `${m.slice(0, m.indexOf(" ") + 1)}‹key›`);
+  s = s.replace(/([?&](?:[\w-]*(?:api[_-]?key|apikey|access[_-]?token|token|secret|password|pwd|sig|signature)))=[^&\s"'<>]+/gi, "$1=‹key›");
   return s.length > MAX_TEXT ? `${s.slice(0, MAX_TEXT)}…` : s;
 }
 

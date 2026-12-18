@@ -51,6 +51,13 @@ describe("shared models for the warehouse", () => {
     expect(loadCommunity(root)[1].problems).toContain("other files in it: run.sh");
     expect(readSubmission(root, "../etc").problems).toEqual(["the folder's name isn't a plain id"]);
   });
+  it("a stray file where a folder belongs is left out, and the rest stand", () => {
+    const root = folder("a");
+    fs.writeFileSync(path.join(root, "abc"), "x");
+    const [a, abc] = loadCommunity(root);
+    expect(a.problems).toBeUndefined();
+    expect(abc.problems[0]).toMatch(/couldn't be read/);
+  });
   it("the real folder's submissions are all whole", () => {
     for (const s of loadCommunity()) expect(s.problems, s.id).toBeUndefined();
   });

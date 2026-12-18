@@ -356,10 +356,15 @@ impl Model {
             }
         }
         let edges: Vec<(Id, Id, Id)> = self.edges.iter().filter(|(_, e)| wanted.contains(&key(e.a, e.b))).map(|(&k, e)| (k, e.a, e.b)).collect();
+        // each face's normal costs a walk of its corners, and a face can touch many of these edges (the top of a
+        // pushed many-sided face touches all of them): work it out once per face, not once per edge
+        let mut norm: HashMap<Id, DVec3> = HashMap::new();
         for (k, a, b) in edges {
+            crate::deadline::poll();
             let Some(fs) = users.get(&key(a, b)) else { continue };
             if fs.len() == 2 {
-                let (n1, n2) = (self.normal(fs[0]), self.normal(fs[1]));
+                let n1 = *norm.entry(fs[0]).or_insert_with(|| self.normal(fs[0]));
+                let n2 = *norm.entry(fs[1]).or_insert_with(|| self.normal(fs[1]));
                 if n1.dot(n2) > 0.0f64.max((35.0f64).to_radians().cos()) && n1.dot(n2) < 1.0 - 1e-9 {
                     self.edges.get_mut(&k).unwrap().soft = true;
                 }

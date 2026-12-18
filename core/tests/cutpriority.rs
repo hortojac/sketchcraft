@@ -407,3 +407,42 @@ fn tagged_open(e: &mut Engine, name: &str, tag: &str, lo: [f64; 2], hi: [f64; 2]
     ok(e, json!({"cmd": "tag", "ids": [g], "tag": tag}));
     g
 }
+
+/// A comb of `teeth` teeth across x (or y), as long as it is wide, pushed up into a tagged group (round 5 of the 0.3.22
+/// review: two of one tag at right angles cross each other teeth × teeth times, and merging them makes a grid).
+fn comb(e: &mut Engine, tag: &str, teeth: usize, across_y: bool) {
+    let w = 4.0 / teeth as f64;
+    let mut pts = vec![[0.0, -0.2]];
+    for i in 0..teeth {
+        let x = i as f64 * w;
+        pts.extend([[x + w * 0.5, -0.2], [x + w * 0.5, 4.0], [x + w, 4.0], [x + w, -0.2]]);
+    }
+    pts.extend([[4.0, -0.4], [0.0, -0.4]]);
+    let pts: Vec<[f64; 3]> = pts.into_iter().map(|[x, y]| if across_y { [y, x, 0.0] } else { [x, y, 0.0] }).collect();
+    let g = ok(e, json!({"cmd": "begin_group", "name": tag}))["group"].as_u64().unwrap();
+    let f = ok(e, json!({"cmd": "polygon", "points": pts}))["face"].as_u64().unwrap();
+    let up = e.model.normal(f as _).z > 0.0;
+    ok(e, json!({"cmd": "pushpull", "face": f, "distance": if up { 2.5 } else { -2.5 }}));
+    ok(e, json!({"cmd": "end_group"}));
+    ok(e, json!({"cmd": "tag", "ids": [g], "tag": tag}));
+}
+
+#[test]
+fn regions_that_cross_without_end_are_drawn_unresolved_in_time() {
+    for teeth in [150, 300] {
+        let mut e = Engine::new();
+        comb(&mut e, "Walls", teeth, false);
+        comb(&mut e, "Walls", teeth, true);
+        prio(&mut e, "Walls", 1);
+        for agent in [false, true] {
+            let start = std::time::Instant::now();
+            let cmd = json!({"cmd": "section", "origin": [0, 0, 1.2], "normal": [0, 0, -1]}).to_string();
+            let r = if agent { e.exec_json_as(&Caller::Mcp(Workspace::anywhere()), &cmd) } else { e.exec_json(&cmd) };
+            let took = start.elapsed().as_secs_f64();
+            assert!(took < 8.0, "{teeth} teeth (agent {agent}): {took:.1} s");
+            assert_eq!(r["ok"], true, "{r}");
+        }
+        // the fills stand, unmerged (as with no priority)
+        assert!(tag_area(&plan(&e), "Walls") > 0.0);
+    }
+}

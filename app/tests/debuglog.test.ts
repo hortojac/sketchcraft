@@ -92,7 +92,12 @@ describe("what it leaves out", () => {
       ["can't write /home/pat/Smith house: no room", "can't write ‹file›"],
       ["copy /Users/pat/Smith House.skp to /Users/pat/ClientJones/notes", "copy ‹file.skp› to ‹file›"],
       ["/Users/pat/a.ts then /Users/pat/Secret Client/b", "‹file.ts› then ‹file›"],
-      ["token gho_abcdefghijklmnop1234", "token ‹key›"], // made up for this test: mycelium:allow-key
+      // made-up keys only: an obvious fake value, and the pattern-shaped ones built from fragments, so nothing in the
+      // source looks like a real secret to a scanner
+      [`token ${["gho_", "abcdefghijklmnop1234"].join("")}`, "token ‹key›"],
+      ["server said: Authorization: Bearer AWSFAKEKEY_as9hdfhas9df89asd7f98", "server said: Authorization: Bearer ‹key›"],
+      [`bad token ${["eyJhbGciOi", "eyJzdWIiOiJ", "Qssw5c-x7p"].join(".")}`, "bad token ‹jwt›"],
+      ["GET https://api.example.com/v1?api_key=AWSFAKEKEY_as9hdfhas9df89asd7f98&page=2 failed", "GET https://api.example.com/v1?api_key=‹key›&page=2 failed"],
     ])
       expect(clean(raw)).toBe(want);
     expect(clean("    at run (http://127.0.0.1:8098/@fs/Users/pat/app/src/x.ts:3:4)")).not.toContain("pat");

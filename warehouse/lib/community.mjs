@@ -62,5 +62,12 @@ export function readSubmission(root, id) {
 /** Every submission, in name order. */
 export function loadCommunity(root = COMMUNITY) {
   if (!existsSync(root)) return [];
-  return readdirSync(root).filter((f) => !f.startsWith(".")).sort().map((id) => readSubmission(root, id));
+  return readdirSync(root).filter((f) => !f.startsWith(".")).sort().map((id) => {
+    try {
+      return readSubmission(root, id);
+    } catch (e) {
+      // (a plain file where a folder belongs, or one that can't be read: left out, the rest stand)
+      return { id, problems: [`couldn't be read (${e.code ?? e.message})`] };
+    }
+  });
 }
