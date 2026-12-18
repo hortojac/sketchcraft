@@ -72,7 +72,7 @@ fn get(url: &str, max: usize) -> Result<Vec<u8>> {
     let Some(name) = library_file(url) else { bail!("not an address in the plugin library: {}", short(url)) };
     let bytes = match local_library() {
         Some(dir) => std::fs::read(dir.join(name)).with_context(|| format!("the plugin library has no {name}"))?,
-        None => crate::plugnet::download("library", url)?,
+        None => crate::plugnet::download_official("library", url)?,
     };
     if bytes.len() > max {
         bail!("{name} is bigger than the plugin library allows");
