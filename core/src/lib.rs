@@ -32,6 +32,7 @@ pub mod deadline;
 mod denoise;
 pub mod deform;
 pub mod csg;
+pub mod scad;
 pub mod drafting;
 pub mod draft;
 pub mod dynamic;
