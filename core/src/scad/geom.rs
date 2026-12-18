@@ -193,7 +193,7 @@ pub fn polygon(points: &[DVec2], paths: Option<&[Vec<usize>]>) -> Result<Flat> {
     };
     match paths {
         None => Ok(vec![Poly2 { outer: points.to_vec(), holes: vec![] }]),
-        Some(paths) if paths.is_empty() => Ok(vec![Poly2 { outer: points.to_vec(), holes: vec![] }]),
+        Some([]) => Ok(vec![Poly2 { outer: points.to_vec(), holes: vec![] }]),
         Some(paths) => {
             let outer = loop_of(&paths[0])?;
             let holes = paths[1..].iter().map(|p| loop_of(p)).collect::<Result<Vec<_>>>()?;
@@ -363,4 +363,211 @@ pub fn linear_extrude(flat: &Flat, height: f64, center: bool, twist: f64, slices
         }
     }
     Ok(out)
+}
+
+/// Revolve a 2D region `angle` degrees about the Z axis (OpenSCAD's `rotate_extrude`), with `seg` sides for a full turn.
+/// The region's x becomes the radius and its y becomes the height; x below zero is clamped to the axis. A full turn is a
+/// closed surface; a partial turn is capped at both ends.
+pub fn rotate_extrude(flat: &Flat, angle: f64, seg: usize) -> Result<Vec<Poly>> {
+    if flat.is_empty() {
+        bail!("rotate_extrude needs a 2D shape");
+    }
+    let full = angle.abs() >= 360.0 - 1e-9;
+    let a = if full { 360.0 } else { angle.clamp(-360.0, 360.0) };
+    let steps = (((seg.max(3)) as f64) * (a.abs() / 360.0)).ceil().max(2.0) as usize;
+    let at = |p: DVec2, i: usize| -> DVec3 {
+        let t = (a * i as f64 / steps as f64).to_radians();
+        let r = p.x.max(0.0);
+        DVec3::new(r * t.cos(), r * t.sin(), p.y)
+    };
+    let mut out = Vec::new();
+    for poly in flat {
+        for ring in std::iter::once(&poly.outer).chain(poly.holes.iter()) {
+            let n = ring.len();
+            if n < 2 {
+                continue;
+            }
+            for s in 0..steps {
+                for i in 0..n {
+                    let (p, q) = (ring[i], ring[(i + 1) % n]);
+                    let face = vec![at(q, s), at(p, s), at(p, s + 1), at(q, s + 1)];
+                    out.extend(Poly::new(face, None));
+                }
+            }
+        }
+        if !full {
+            // end caps: the profile triangulated, at the start (facing back) and end (facing forward) of the sweep
+            let outer3: Vec<DVec3> = poly.outer.iter().map(|&p| DVec3::new(p.x.max(0.0), p.y, 0.0)).collect();
+            let holes3: Vec<Vec<DVec3>> = poly.holes.iter().map(|h| h.iter().map(|&p| DVec3::new(p.x.max(0.0), p.y, 0.0)).collect()).collect();
+            for tri in triangulate(&outer3, &holes3, DVec3::Z) {
+                let start: Vec<DVec3> = tri.iter().map(|p| at(DVec2::new(p.x, p.y), 0)).collect();
+                out.extend(Poly::new(start.iter().rev().copied().collect(), None));
+                let end: Vec<DVec3> = tri.iter().map(|p| at(DVec2::new(p.x, p.y), steps)).collect();
+                out.extend(Poly::new(end, None));
+            }
+        }
+    }
+    Ok(out)
+}
+
+// ---- projection ----
+
+/// The flat shadow of a solid on the XY plane (OpenSCAD's `projection(cut = false)`): every face dropped to z = 0 and
+/// unioned.
+pub fn project(polys: &[Poly]) -> Flat {
+    let faces: Flat = polys
+        .iter()
+        .filter_map(|p| {
+            let outer: Vec<DVec2> = p.pts.iter().map(|q| DVec2::new(q.x, q.y)).collect();
+            (crate::geom::signed_area(&outer).abs() > 1e-9).then_some(Poly2 { outer, holes: vec![] })
+        })
+        .collect();
+    if faces.is_empty() {
+        return Vec::new();
+    }
+    // union them all
+    let mut acc = vec![faces[0].clone()];
+    for f in &faces[1..] {
+        acc = flat_boolean(acc, vec![f.clone()], Op::Union);
+    }
+    acc
+}
+
+// ---- convex hull ----
+
+/// The convex hull of points in the plane (Andrew's monotone chain), counter-clockwise.
+pub fn hull_2d(pts: &[DVec2]) -> Vec<DVec2> {
+    let mut p: Vec<DVec2> = pts.to_vec();
+    p.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+    p.dedup_by(|a, b| a.distance(*b) < 1e-9);
+    if p.len() < 3 {
+        return p;
+    }
+    let cross = |o: DVec2, a: DVec2, b: DVec2| (a - o).perp_dot(b - o);
+    let mut lower: Vec<DVec2> = Vec::new();
+    for &pt in &p {
+        while lower.len() >= 2 && cross(lower[lower.len() - 2], lower[lower.len() - 1], pt) <= 0.0 {
+            lower.pop();
+        }
+        lower.push(pt);
+    }
+    let mut upper: Vec<DVec2> = Vec::new();
+    for &pt in p.iter().rev() {
+        while upper.len() >= 2 && cross(upper[upper.len() - 2], upper[upper.len() - 1], pt) <= 0.0 {
+            upper.pop();
+        }
+        upper.push(pt);
+    }
+    lower.pop();
+    upper.pop();
+    lower.extend(upper);
+    lower
+}
+
+/// The convex hull of points in space (incremental), as outward-facing triangles. Returns an error when the points are
+/// all on one plane (no volume): `hull` of flat input belongs in 2D.
+pub fn hull_3d(points: &[DVec3]) -> Result<Vec<Poly>> {
+    let mut pts: Vec<DVec3> = Vec::new();
+    for &p in points {
+        if !pts.iter().any(|q| q.distance(p) < 1e-9) {
+            pts.push(p);
+        }
+    }
+    if pts.len() < 4 {
+        bail!("hull needs points that aren't all on one line or plane");
+    }
+    // a starting tetrahedron: two far-apart points, then the farthest from that line, then the farthest from that plane
+    let i0 = 0;
+    let i1 = (1..pts.len()).max_by(|&a, &b| pts[i0].distance(pts[a]).total_cmp(&pts[i0].distance(pts[b]))).unwrap();
+    let line = pts[i1] - pts[i0];
+    let i2 = (0..pts.len()).max_by(|&a, &b| line.cross(pts[a] - pts[i0]).length().total_cmp(&line.cross(pts[b] - pts[i0]).length())).unwrap();
+    let normal = (pts[i1] - pts[i0]).cross(pts[i2] - pts[i0]);
+    if normal.length() < 1e-9 {
+        bail!("hull needs points that aren't all on one line or plane");
+    }
+    let i3 = (0..pts.len()).max_by(|&a, &b| normal.dot(pts[a] - pts[i0]).abs().total_cmp(&normal.dot(pts[b] - pts[i0]).abs())).unwrap();
+    if normal.dot(pts[i3] - pts[i0]).abs() < 1e-9 {
+        bail!("hull needs points that aren't all on one plane");
+    }
+    // faces as index triples, wound so their normal points away from the hull's inside
+    let center = (pts[i0] + pts[i1] + pts[i2] + pts[i3]) / 4.0;
+    let mut faces: Vec<[usize; 3]> = Vec::new();
+    let add_face = |faces: &mut Vec<[usize; 3]>, a: usize, b: usize, c: usize| {
+        let n = (pts[b] - pts[a]).cross(pts[c] - pts[a]);
+        if n.dot(center - pts[a]) > 0.0 {
+            faces.push([a, c, b]);
+        } else {
+            faces.push([a, b, c]);
+        }
+    };
+    add_face(&mut faces, i0, i1, i2);
+    add_face(&mut faces, i0, i1, i3);
+    add_face(&mut faces, i0, i2, i3);
+    add_face(&mut faces, i1, i2, i3);
+
+    for (pi, &p) in pts.iter().enumerate() {
+        if [i0, i1, i2, i3].contains(&pi) {
+            continue;
+        }
+        // faces this point can "see" (it is in front of their outward plane)
+        let visible: Vec<usize> = faces
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| {
+                let n = (pts[f[1]] - pts[f[0]]).cross(pts[f[2]] - pts[f[0]]);
+                n.dot(p - pts[f[0]]) > 1e-9
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if visible.is_empty() {
+            continue; // inside the hull so far
+        }
+        // the horizon: edges on the border between visible and hidden faces
+        let mut edge_count: std::collections::HashMap<(usize, usize), i32> = std::collections::HashMap::new();
+        for &fi in &visible {
+            let f = faces[fi];
+            for (a, b) in [(f[0], f[1]), (f[1], f[2]), (f[2], f[0])] {
+                let key = if a < b { (a, b) } else { (b, a) };
+                *edge_count.entry(key).or_insert(0) += 1;
+            }
+        }
+        let mut horizon: Vec<(usize, usize)> = Vec::new();
+        for &fi in &visible {
+            let f = faces[fi];
+            for (a, b) in [(f[0], f[1]), (f[1], f[2]), (f[2], f[0])] {
+                let key = if a < b { (a, b) } else { (b, a) };
+                if edge_count[&key] == 1 {
+                    horizon.push((a, b)); // keep the directed edge from the visible face
+                }
+            }
+        }
+        let vis: std::collections::HashSet<usize> = visible.into_iter().collect();
+        faces = faces.iter().enumerate().filter(|(i, _)| !vis.contains(i)).map(|(_, f)| *f).collect();
+        for (a, b) in horizon {
+            add_face(&mut faces, a, b, pi);
+        }
+    }
+
+    let mut out = Vec::new();
+    for f in faces {
+        out.extend(Poly::new(vec![pts[f[0]], pts[f[1]], pts[f[2]]], None));
+    }
+    if out.is_empty() {
+        bail!("hull made no solid");
+    }
+    Ok(out)
+}
+
+/// The points of a shape, for hulling: a solid's vertices, or a 2D region's points lifted to z = 0.
+pub fn points_of(shape: &Shape) -> Vec<DVec3> {
+    match shape {
+        Shape::Empty => Vec::new(),
+        Shape::Solid(polys) => polys.iter().flat_map(|p| p.pts.iter().copied()).collect(),
+        Shape::Flat(flat) => flat
+            .iter()
+            .flat_map(|p| std::iter::once(&p.outer).chain(p.holes.iter()))
+            .flatten()
+            .map(|p| DVec3::new(p.x, p.y, 0.0))
+            .collect(),
+    }
 }

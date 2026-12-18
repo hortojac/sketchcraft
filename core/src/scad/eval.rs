@@ -911,7 +911,27 @@ fn eval_module(ctx: &Ctx, scope: &Rc<Scope>, name: &str, args: &[Arg], kids: &Rc
         "mirror" => Ok(geom::transform(geom::combine(Op::Union, kid(ctx)?)?, mirror_matrix(a.vec3("v", 0, DVec3::X)))),
         "multmatrix" => Ok(geom::transform(geom::combine(Op::Union, kid(ctx)?)?, a.matrix())),
         "color" => geom::combine(Op::Union, kid(ctx)?), // colour doesn't change the geometry
-        "offset" | "resize" | "hull" | "minkowski" | "rotate_extrude" | "projection" | "surface" | "text" => {
+        "hull" => scad_hull(kid(ctx)?),
+        "rotate_extrude" => {
+            let flat = match geom::combine(Op::Union, kid(ctx)?)? {
+                Shape::Flat(f) => f,
+                Shape::Empty => return Ok(Shape::Empty),
+                Shape::Solid(_) => bail!("rotate_extrude needs a 2D shape as its child"),
+            };
+            let radius = flat.iter().flat_map(|p| p.outer.iter()).fold(0.0_f64, |m, p| m.max(p.x));
+            Ok(Shape::Solid(geom::rotate_extrude(&flat, a.num("angle", 0, 360.0), specials.fragments(radius))?))
+        }
+        "projection" => {
+            if a.bool("cut", false) {
+                bail!("projection(cut = true) isn't supported yet (coming in a later update)");
+            }
+            match geom::combine(Op::Union, kid(ctx)?)? {
+                Shape::Solid(p) => Ok(Shape::Flat(geom::project(&p))),
+                Shape::Flat(f) => Ok(Shape::Flat(f)),
+                Shape::Empty => Ok(Shape::Empty),
+            }
+        }
+        "offset" | "resize" | "minkowski" | "surface" | "text" => {
             bail!("{name} isn't supported yet (coming in a later update)")
         }
 
@@ -982,6 +1002,36 @@ fn pick_children(a: &Args, children: &[Shape]) -> Result<Shape> {
             geom::combine(Op::Union, picks)
         }
         _ => geom::combine(Op::Union, children.to_vec()),
+    }
+}
+
+/// OpenSCAD `hull`: the convex hull of every child's points. All-2D children give a 2D hull; any solid among them makes
+/// it 3D (2D children lie on z = 0).
+fn scad_hull(kids: Vec<Shape>) -> Result<Shape> {
+    let kids: Vec<Shape> = kids.into_iter().filter(|s| !matches!(s, Shape::Empty)).collect();
+    if kids.is_empty() {
+        return Ok(Shape::Empty);
+    }
+    if kids.iter().all(|s| matches!(s, Shape::Flat(_))) {
+        let mut pts: Vec<DVec2> = Vec::new();
+        for s in &kids {
+            if let Shape::Flat(f) = s {
+                for poly in f {
+                    pts.extend(&poly.outer);
+                    for h in &poly.holes {
+                        pts.extend(h);
+                    }
+                }
+            }
+        }
+        let h = geom::hull_2d(&pts);
+        if h.len() < 3 {
+            return Ok(Shape::Empty);
+        }
+        Ok(Shape::Flat(vec![geom::Poly2 { outer: h, holes: vec![] }]))
+    } else {
+        let pts: Vec<DVec3> = kids.iter().flat_map(geom::points_of).collect();
+        Ok(Shape::Solid(geom::hull_3d(&pts)?))
     }
 }
 

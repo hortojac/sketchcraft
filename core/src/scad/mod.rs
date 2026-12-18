@@ -66,9 +66,34 @@ mod tests {
     }
 
     #[test]
+    fn rotate_extrude_revolves_a_profile() {
+        use std::f64::consts::PI;
+        // a rectangle flush to the axis sweeps a solid cylinder: pi*r^2*h
+        near(vol("rotate_extrude($fn = 128) square([3, 10]);"), PI * 9.0 * 10.0, "revolved cylinder");
+        // a rectangle held off the axis sweeps a ring (Pappus): 2*pi*R_centroid*area
+        near(vol("rotate_extrude($fn = 128) translate([5, 0, 0]) square([2, 3]);"), 2.0 * PI * 6.0 * 6.0, "revolved ring");
+        // a half turn is half the solid, and its end caps close it
+        near(vol("rotate_extrude(angle = 180, $fn = 128) square([3, 10]);"), PI * 9.0 * 10.0 / 2.0, "half revolve");
+    }
+
+    #[test]
+    fn hull_wraps_its_children() {
+        // the hull of two 10-cubes 20 apart fills the gap: a 30x10x10 box
+        near(vol("hull() { cube(10); translate([20, 0, 0]) cube(10); }"), 3000.0, "3D hull");
+        // the 2D hull of two squares 10 apart is a 12x2 rectangle; extruded 5 -> 120
+        near(vol("linear_extrude(5) hull() { square(2); translate([10, 0]) square(2); }"), 120.0, "2D hull");
+    }
+
+    #[test]
+    fn projection_flattens_to_the_outline() {
+        // the shadow of a 2x4x6 box is its 2x4 base; extruded 3 -> 24
+        near(vol("linear_extrude(3) projection() cube([2, 4, 6]);"), 24.0, "projection outline");
+    }
+
+    #[test]
     fn deferred_ops_say_so() {
-        let e = super::run("hull() { circle(1); translate([5,0,0]) circle(1); }", &serde_json::Map::new()).err().unwrap();
-        assert!(e.to_string().contains("hull") && e.to_string().contains("later"), "{e}");
+        let e = super::run("minkowski() { cube(1); sphere(1); }", &serde_json::Map::new()).err().unwrap();
+        assert!(e.to_string().contains("minkowski") && e.to_string().contains("later"), "{e}");
     }
 
     #[test]
