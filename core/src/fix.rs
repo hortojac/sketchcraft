@@ -217,14 +217,26 @@ impl Model {
         self.center(f).to_array()
     }
 
-    /// Faces that share a corner list: groups of ids whose sorted outer loops are the same.
+    /// Faces that share a corner list: groups of ids in the same group whose outer loops and holes use the
+    /// same corners. Keyed on the actual hole loops, not just how many there are (#846/#14) — two faces with
+    /// the same outer ring but different holes are not the same face and must not be merged away.
     fn duplicate_groups(&self, faces: &BTreeSet<Id>) -> Vec<Vec<Id>> {
-        let mut by: BTreeMap<(Option<Id>, Vec<Id>, usize), Vec<Id>> = BTreeMap::new();
+        let mut by: BTreeMap<(Option<Id>, Vec<Id>, Vec<Vec<Id>>), Vec<Id>> = BTreeMap::new();
         for &f in faces {
             let face = &self.faces[&f];
-            let mut s = face.outer.clone();
-            s.sort_unstable();
-            by.entry((face.group, s, face.holes.len())).or_default().push(f);
+            let mut outer = face.outer.clone();
+            outer.sort_unstable();
+            let mut holes: Vec<Vec<Id>> = face
+                .holes
+                .iter()
+                .map(|h| {
+                    let mut h = h.clone();
+                    h.sort_unstable();
+                    h
+                })
+                .collect();
+            holes.sort_unstable();
+            by.entry((face.group, outer, holes)).or_default().push(f);
         }
         by.into_values().filter(|v| v.len() > 1).collect()
     }
@@ -995,4 +1007,28 @@ fn components(_faces: &BTreeMap<Id, Face>, uses: &BTreeMap<Key, Vec<Use>>, set: 
         of.insert(f, r as usize);
     }
     Components { of }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn same_outer_different_holes_are_not_duplicate_faces() {
+        // #846/#14: two coincident faces that share an outer ring but have different holes are different
+        // faces. Keying only on how many holes there were grouped them, and the extra one was deleted as a
+        // "duplicate" — losing geometry. They must not group; a genuinely identical face still must.
+        let mut m = Model::default();
+        let outer = vec![1, 2, 3, 4];
+        m.faces.insert(10, Face { outer: outer.clone(), holes: vec![vec![51, 61, 71]], ..Default::default() });
+        m.faces.insert(11, Face { outer: outer.clone(), holes: vec![vec![81, 91, 101]], ..Default::default() });
+        m.faces.insert(12, Face { outer: outer.clone(), holes: vec![vec![71, 51, 61]], ..Default::default() }); // same hole as 10, different order
+        let set: BTreeSet<Id> = [10, 11, 12].into_iter().collect();
+        let groups = m.duplicate_groups(&set);
+        assert_eq!(groups.len(), 1, "only the genuinely identical faces group: {groups:?}");
+        let mut g = groups[0].clone();
+        g.sort_unstable();
+        assert_eq!(g, vec![10, 12], "10 and 12 are the same face; 11 (different hole) stands alone");
+    }
 }
