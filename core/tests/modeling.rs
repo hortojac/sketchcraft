@@ -1832,6 +1832,21 @@ fn an_environment_leaves_a_users_own_environment_named_group_alone() {
 }
 
 #[test]
+fn deleting_an_entity_clears_its_class_and_scene_lists() {
+    // #846/#25: a deleted id must not linger in `classes` or a scene's isolate list, where a later id could reuse it.
+    let mut e = Engine::new();
+    let f = run(&mut e, json!({"cmd":"rect","from":[0,0,0],"to":[2,2,0]}))["face"].as_u64().unwrap();
+    let grp = run(&mut e, json!({"cmd":"group","ids":[f],"name":"Thing"}))["group"].as_u64().unwrap() as u32;
+    run(&mut e, json!({"cmd":"classify","ids":[grp],"class":"IfcWall"}));
+    run(&mut e, json!({"cmd":"save_view","name":"Scene","eye":[5,-9,3],"target":[0,0,0],"only":[grp]}));
+    assert!(e.model.classes.contains_key(&grp), "classified before delete");
+    assert!(e.model.views.iter().any(|v| v.only.as_ref().is_some_and(|o| o.contains(&grp))), "isolated before delete");
+    run(&mut e, json!({"cmd":"delete","ids":[grp]}));
+    assert!(!e.model.classes.contains_key(&grp), "the class entry is gone");
+    assert!(e.model.views.iter().all(|v| v.only.as_ref().map_or(true, |o| !o.contains(&grp))), "the scene's isolate list no longer names it");
+}
+
+#[test]
 fn environments_build_around_the_model_as_one_undo_step() {
     let mut e = Engine::new();
     box_group(&mut e, [0.0, 0.0, 0.0], [8.0, 10.0, 6.0], "House");
