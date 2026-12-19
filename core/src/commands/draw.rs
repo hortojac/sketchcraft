@@ -199,14 +199,25 @@ impl Engine {
                 let left = m.recut_after(&cuts)?;
                 Ok(holes_left(json!({"moved": moved}), left))
             })?,
-            Command::Rotate { ids, center, axis, angle, copies: 0 } => json!({"moved": m.rotate(&ids, v3(center), v3(axis), angle)?}),
+            // like Move (#608): a door or window that cuts carries its hole when it is turned or scaled (#846/#22)
+            Command::Rotate { ids, center, axis, angle, copies: 0 } => m.keep_closed(|m| {
+                let cuts = m.cuts_before(&ids);
+                let moved = m.rotate(&ids, v3(center), v3(axis), angle)?;
+                let left = m.recut_after(&cuts)?;
+                Ok(holes_left(json!({"moved": moved}), left))
+            })?,
             Command::Rotate { ids, center, axis, angle, copies } => json!({"ids": m.with_deadline(untrusted.then_some(UNTRUSTED_COPY_SECONDS), |m| m.rotate_array(&ids, v3(center), v3(axis), angle, copies))?}),
             Command::Scale { ids, center, factor } => {
                 let f = match factor {
                     Factor::Uniform(k) => DVec3::splat(k),
                     Factor::Axes(a) => v3(a),
                 };
-                json!({"moved": m.scale(&ids, v3(center), f)?})
+                m.keep_closed(|m| {
+                    let cuts = m.cuts_before(&ids);
+                    let moved = m.scale(&ids, v3(center), f)?;
+                    let left = m.recut_after(&cuts)?;
+                    Ok(holes_left(json!({"moved": moved}), left))
+                })?
             }
             // an agent's or a plugin's copying is stopped (and put back) if it takes longer than `UNTRUSTED_COPY_SECONDS`; the person's is not
             Command::Duplicate { ids, by } => {
