@@ -452,8 +452,9 @@ pub(super) fn view(cv: &mut Cv, m: &Model, bm: &Model, v: &ViewportSpec, pens: &
     let lines = hv.lines()?;
     cv.clipped(v.x * PT, y(v.y + v.h), v.w * PT, v.h * PT, |cv| {
         cv.out.extend(lines);
-        // a section: what the plane cuts through, filled solid over the picture
-        if let Some((origin, look)) = sec {
+        // a section — a building section, or the section cut a scene carries (#811) — gets its sliced faces filled
+        // solid over the picture, with the cut outline on top, so a section scene reads like a section, not a hole
+        if let Some((origin, look)) = sec.or_else(|| clip_of(v)) {
             if let Ok(cut) = pens.section(m, origin, look) {
                 // the cut is drawn in the same frame as the lines
                 let to = |p: DVec3| proj.xy(p);
@@ -527,9 +528,38 @@ pub(crate) fn flat_view(m: &Model, v: &ViewportSpec, pens: &Pens) -> Result<Page
     let (w, h) = (max[0] - min[0], max[1] - min[1]);
     let proj = Proj::new(DVec3::ZERO, look, FLAT_MM_PER_M, [-min[0], -min[1]]);
     let rect = [-FLAT_MARGIN_MM, -FLAT_MARGIN_MM, w + 2.0 * FLAT_MARGIN_MM, h + 2.0 * FLAT_MARGIN_MM];
-    let hv = View { m, proj, rect, clip: None, beyond: v.beyond, pens, inject_panic: false, cover: true };
+    // export the view cut the way it is cut on screen (#811): the scene's section — set on the spec, or found by the
+    // view's name — or, failing that, the model's active section. The far side of the plane is dropped and the faces
+    // the plane slices are filled with their outline, as on a drawing sheet.
+    let cut = clip_of(v)
+        .or_else(|| section_of(v))
+        .or_else(|| m.views.iter().find(|s| s.name == v.view).and_then(|s| s.section).map(|c| (DVec3::new(c[0], c[1], c[2]), DVec3::new(c[3], c[4], c[5]))))
+        .or_else(|| m.active_section.and_then(|id| m.sections.iter().find(|s| s.id == id)).map(|s| (DVec3::from(s.origin), DVec3::from(s.normal))))
+        .map(|(o, n)| (o, n.normalize_or_zero()))
+        .filter(|(_, n)| n.length_squared() > 0.5);
+    let hv = View { m, proj: proj.clone(), rect, clip: cut, beyond: v.beyond, pens, inject_panic: false, cover: true };
     // (the DXF writer joins the pieces of an edge into one line)
-    let items = hv.lines()?;
+    let mut items = hv.lines()?;
+    if let Some((origin, look)) = cut {
+        if let Ok(c) = pens.section(m, origin, look) {
+            let to = |p: DVec3| proj.xy(p);
+            for r in &c.regions {
+                let mut segs = Vec::new();
+                for ring in std::iter::once(&r.outer).chain(r.holes.iter()) {
+                    for (i, p) in ring.iter().enumerate() {
+                        let q = to(*p);
+                        segs.push(if i == 0 { Seg::M(q) } else { Seg::L(q) });
+                    }
+                    segs.push(Seg::Z);
+                }
+                items.push(Prim::Path(PathPrim { segs, pen: Some(pens.for_cut(&m.drafting, r.tag.as_deref())), fill: Some(Fill { rgb: pens.cut_fill, even_odd: true }), prov: None }));
+            }
+            let thin = pens.ink(pens.thin);
+            for (a, b) in &c.segments {
+                items.push(Prim::Path(PathPrim { segs: vec![Seg::M(to(*a)), Seg::L(to(*b))], pen: Some(thin.clone()), fill: None, prov: None }));
+            }
+        }
+    }
     Ok(Page { w, h, bg: None, title: v.view.clone(), items })
 }
 

@@ -560,6 +560,16 @@ fn entities(e: &Node, keys: &Keys, tiles: &mut HashMap<u64, Vec<f64>>) -> Entiti
             }
         }
     }
+    // section planes: 0x1393 holds one 0x445c each, with the cutting plane (a, b, c, d in inches) at 0x445d
+    for list in e.all(0x1393) {
+        for sec in list.all(0x445c) {
+            if let Some(p) = sec.get(0x445d).map(|p| p.f64s()) {
+                if p.len() >= 4 {
+                    out.sections.push([p[0], p[1], p[2], p[3]]);
+                }
+            }
+        }
+    }
     out
 }
 

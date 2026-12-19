@@ -89,11 +89,36 @@ impl Engine {
         }
         let m: &mut Model = active_model!(self);
         Ok(match cmd {
-            Command::Save { path } => {
+            Command::Save { path, expect, expect_missing } => {
                 // never write a model with NaN or absurd numbers: it couldn't be opened again
                 self.model.check_sane()?;
-                crate::safety::write_atomic(&path, crate::format::to_string(&self.model)?.as_bytes())?;
-                json!({"path": path})
+                let want = match (expect, expect_missing) {
+                    (Some(_), true) => bail!("save takes \"expect\" or \"expect_missing\", not both"),
+                    // a token that isn't a version of this build ("unknown", an older build's) matches nothing
+                    (Some(t), false) => Expect::Version(t),
+                    (None, true) => Expect::Missing,
+                    (None, false) => Expect::Unchecked,
+                };
+                let bytes = crate::format::to_string(&self.model)?;
+                let version = save_checked(std::path::Path::new(&path), bytes.as_bytes(), want)?;
+                json!({"path": path, "stamp": version.map(|v| v.to_token())})
+            }
+            Command::FileStatus { path, stamp, seen } => {
+                use crate::safety::{poll_version, FileVersion};
+                let Some(stamp) = FileVersion::from_token(&stamp) else { return Ok(json!({"status": "unavailable"})) };
+                let seen = if let Some(t) = seen {
+                    let Some(v) = FileVersion::from_token(&t) else { return Ok(json!({"status": "unavailable"})) };
+                    Some(v)
+                } else {
+                    None
+                };
+                match poll_version(std::path::Path::new(&path), stamp, seen) {
+                    Ok(Some(v)) if v == stamp => json!({"status": "unchanged"}),
+                    Ok(Some(v)) if Some(v) != seen && v.same_content(&stamp) => json!({"status": "unchanged", "stamp": v.to_token()}),
+                    Ok(Some(v)) => json!({"status": "changed", "found": v.to_token()}),
+                    Ok(None) => json!({"status": "missing"}),
+                    Err(_) => json!({"status": "unavailable"}),
+                }
             }
             Command::ModelText => {
                 self.model.check_sane()?;
@@ -119,9 +144,14 @@ impl Engine {
                 if self.untrusted && len > MAX_OPEN_BYTES_UNTRUSTED {
                     bail!("{path} is {} MB; an agent or a plugin can open models up to {} MB (the person can open larger ones)", len >> 20, MAX_OPEN_BYTES_UNTRUSTED >> 20);
                 }
-                let text = match data {
-                    Some(d) => d,
-                    None => std::fs::read_to_string(&path)?,
+                // a file comes with the stamp of the very bytes read: saving over it later checks it is still that file
+                let (text, stamp) = match data {
+                    Some(d) => (d, None),
+                    None => {
+                        let (bytes, stamp) = crate::safety::read_versioned(std::path::Path::new(&path))?;
+                        let text = String::from_utf8(bytes).map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "stream did not contain valid UTF-8"))?;
+                        (text, stamp)
+                    }
                 };
                 // the file's top level is looked at before the model is read: a newer file opens read-only (see `format`)
                 let read_only = crate::format::check(text.as_bytes());
@@ -156,7 +186,7 @@ impl Engine {
                 self.batch = None;
                 self.ctx = None;
                 self.names.clear();
-                let mut v = json!({"path": if from_data { None } else { Some(&path) }, "faces": self.model.faces.len(), "read_only": self.read_only.as_ref().map(|r| r.reasons.clone())});
+                let mut v = json!({"path": if from_data { None } else { Some(&path) }, "faces": self.model.faces.len(), "read_only": self.read_only.as_ref().map(|r| r.reasons.clone()), "stamp": stamp.map(|s| s.to_token())});
                 if !sheets_clamped.is_empty() {
                     v["sheets_clamped"] = json!(sheets_clamped);
                 }
@@ -409,6 +439,82 @@ impl Engine {
         })
     }
 }
+
+/// What a save expects to find at its path.
+enum Expect {
+    /// nothing asked: written whatever is there (as always: the CLI, scripts)
+    Unchecked,
+    /// the file must still be this version (the `stamp` token of an `open` or a `save`)
+    Version(String),
+    /// no file there (saving again where a file was moved or deleted)
+    Missing,
+}
+
+/// Write a saved model to `path` as `want` asks, and return the version written (None: its stamp couldn't be taken).
+///
+/// For a protected save (`want` not `Unchecked`) the file is read whole and compared just before the new one is renamed
+/// into place; when it is not what was expected nothing is written and the error is a `FileConflict` (a file that can't
+/// be read is a plain error, never a match). What this can't rule out: another program (or another SketchCraft saving
+/// the same file at the same moment) writing it between that last check and the rename.
+fn save_checked(path: &std::path::Path, bytes: &[u8], want: Expect) -> Result<Option<crate::safety::FileVersion>> {
+    use crate::safety::Written;
+    let mut late = None;
+    let written = crate::safety::write_atomic_guarded(path, bytes, || {
+        if let Expect::Unchecked = want {
+            return true;
+        }
+        let found = match crate::safety::file_version(path) {
+            Ok(found) => found,
+            Err(why) => {
+                late = Some(anyhow::anyhow!("{} couldn't be read to check it is still the version you opened or last saved ({why}), so nothing was written. Try again, or save it under another name.", path.display()));
+                return false;
+            }
+        };
+        let expected = match (&want, &found) {
+            (Expect::Missing, None) => true,
+            (Expect::Version(t), Some(f)) => *t == f.to_token(),
+            _ => false,
+        };
+        if !expected {
+            late = Some(anyhow::Error::new(FileConflict { path: path.display().to_string(), found }));
+        }
+        expected
+    })?;
+    match written {
+        Written::Done(s) => Ok(crate::safety::written_version(s, bytes)),
+        Written::Refused => Err(late.unwrap_or_else(|| anyhow::anyhow!("{} was not saved", path.display()))),
+    }
+}
+
+/// Saving over a file that is no longer what the saver expected: refused, the file left as it is. The reply carries
+/// `conflict` ("changed" or "missing") and `found` (the version there now) beside the message.
+#[derive(Debug, Clone)]
+pub struct FileConflict {
+    pub path: String,
+    /// the version there now; None: there is no file there
+    pub found: Option<crate::safety::FileVersion>,
+}
+
+impl FileConflict {
+    pub fn kind(&self) -> &'static str {
+        if self.found.is_some() {
+            "changed"
+        } else {
+            "missing"
+        }
+    }
+}
+
+impl std::fmt::Display for FileConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.found {
+            Some(_) => write!(f, "{} changed on disk since it was opened or last saved here, so nothing was written", self.path),
+            None => write!(f, "{} is no longer there (it was moved, renamed or deleted), so nothing was written", self.path),
+        }
+    }
+}
+
+impl std::error::Error for FileConflict {}
 
 /// The import report as the reply carries it: counts of what came across, and each kind of thing left out with its
 /// reason. Names and words in it are from the file, so they are marked as its text (`untrusted_text`).

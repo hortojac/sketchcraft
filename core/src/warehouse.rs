@@ -94,8 +94,8 @@ fn get(source: Source, path: &str, max: usize) -> Result<Vec<u8>> {
     let bytes = match (local_site(), source) {
         (Some(dir), Source::Site) => read_capped(&dir.join(path), max).with_context(|| format!("the warehouse has no {}", short(path)))?,
         (Some(dir), Source::Community) => read_capped(&dir.join("community-feed").join(path), max).with_context(|| format!("the community feed has no {}", short(path)))?,
-        (None, Source::Site) => crate::plugnet::download("warehouse", &format!("{BASE}{path}"))?,
-        (None, Source::Community) => crate::plugnet::download("warehouse", &format!("{COMMUNITY_BASE}{path}"))?,
+        (None, Source::Site) => crate::plugnet::download_official("warehouse", &format!("{BASE}{path}"))?,
+        (None, Source::Community) => crate::plugnet::download_official("warehouse", &format!("{COMMUNITY_BASE}{path}"))?,
     };
     if bytes.len() > max {
         bail!("{} is bigger than the warehouse allows", short(path));

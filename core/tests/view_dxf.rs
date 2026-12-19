@@ -154,6 +154,24 @@ fn a_top_view_has_the_plan_dimensions_with_y_up() {
 }
 
 #[test]
+fn an_active_section_cuts_the_exported_view() {
+    // #811: a 2D DXF export is cut the way the model is cut on screen. With a section plane active, nothing past the
+    // plane is drawn.
+    let dir = scratch("cut");
+    let mut e = boxed();
+    let max_x = |g: &[(i32, String)]| lines(g).iter().flat_map(|(_, a, b)| [a[0], b[0]]).fold(f64::MIN, f64::max);
+    // uncut, the plan runs the full 4 m width
+    let (_, g0) = export(&mut e, &dir, json!({"camera": top()}));
+    assert!(near(max_x(&g0), WIDTH_MM), "uncut width {}", max_x(&g0));
+    // cut down the middle (x = 2 m), keeping the half toward smaller x
+    ok(&mut e, json!({"cmd": "section_plane", "origin": [2, 1.5, 1], "normal": [-1, 0, 0]}));
+    let (_, g1) = export(&mut e, &dir, json!({"camera": top()}));
+    let xs: Vec<f64> = lines(&g1).iter().flat_map(|(_, a, b)| [a[0], b[0]]).collect();
+    assert!(!xs.is_empty(), "the cut view still has geometry");
+    assert!(xs.iter().all(|x| *x <= WIDTH_MM / 2.0 + TOLERANCE_MM), "nothing is drawn past the cut: {xs:?}");
+}
+
+#[test]
 fn beyond_writes_what_is_hidden_dashed_on_its_own_layer() {
     let dir = scratch("beyond");
     let mut e = boxed();

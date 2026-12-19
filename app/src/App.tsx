@@ -28,8 +28,10 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { drainOpenRequests } from "./openrequest";
 import { oneAtATime } from "./callqueue";
 import { blenderHere, browserSnapshot, exec, execPlugin, inTauri, inWasm, loadScene, modelRevision, onMobileApp, sync, type Reply, type Scene, type Vec3 } from "./engine";
-import { forgetBrowserCopy, loadAutosaveMinutes, readBrowserCopy, saveAutosaveMinutes, worthKeeping, writeBrowserCopy, type BrowserCopy } from "./autosave";
+import { browserCopyHistory, forgetBrowserCopy, loadAutosaveMinutes, readBrowserCopy, saveAutosaveMinutes, worthKeeping, writeBrowserCopy, type BrowserCopy } from "./autosave";
 import { isModelPath } from "./files";
+import { fileWatch, type FileChange } from "./filewatch";
+import { autosaveFile, DocFile, fileName } from "./filestamp";
 import { SettingsDialog } from "./settingsdialog";
 import { plainScene } from "./instanced";
 import { clock, LiveLink, rememberLink, rememberedLink, type LinkConfig, type LinkStatus } from "./livelink";
@@ -42,7 +44,7 @@ import { clampHeight } from "./scripts/list";
 import { useScriptRunner } from "./scripts/runner";
 import { scriptsState, setDockOpen, useScripts } from "./scripts/store";
 import { clampWidth, pad, padNeedsSaving, padSaved, setPadOpen, usePadUi, writePadToModel } from "./scratchpad/store";
-import { enterRoom, leaveRoom, useRoom } from "./group/store";
+import { currentRoom, enterRoom, leaveRoom, useRoom } from "./group/store";
 import type { RemoteView } from "./viewport/presence";
 import { Icons, Logo } from "./icons";
 import { BuildOptions, BuildTools, SETTINGS_TOOLS, Sandbox } from "./buildpanels";
@@ -452,9 +454,21 @@ function ModelingApp() {
     } catch {}
   };
   const [currentFile, setCurrentFileState] = useState<string | null>(rememberedFile());
-  const setCurrentFile = (p: string | null) => {
+  // the file ⌘S and the autosave write to, with the stamp of its version on disk: saving never writes over a newer one
+  // another program put there (filestamp.ts). Not in the browser's /try page, where a save is a download.
+  const [docFile] = useState(() => {
+    let storage: Storage | null = null;
+    try {
+      storage = localStorage;
+    } catch {}
+    const d = new DocFile(!inWasm, storage);
+    d.restore(rememberedFile());
+    return d;
+  });
+  const setCurrentFile = (p: string | null, stamp: string | null = null) => {
     setCurrentFileState(p);
     rememberFile(p);
+    docFile.replace(p, stamp);
   };
   const api = useRef<ViewportApi | null>(null);
   const typedRef = useRef<HTMLInputElement>(null);
@@ -555,7 +569,8 @@ function ModelingApp() {
       const started = performance.now();
       const r = await exec(cmd);
       const stepping = cmd.cmd === "undo" || cmd.cmd === "redo";
-      if (!r.ok) say(r.error ?? trRef.current("app.didntWork"), true);
+      // (a save refused because the file changed on disk is not an error to show: the caller asks what to do)
+      if (!r.ok && !r.conflict) say(r.error ?? trRef.current("app.didntWork"), true);
       else if (stepping && typeof r.origin === "string" && r.origin !== "you") say(trRef.current(cmd.cmd === "undo" ? "app.undid" : "app.redid").replace("{origin}", () => String(r.origin)));
       else if (r.save_error) say(trRef.current("app.cantSave").replace("{error}", () => String(String(r.save_error))), true);
       else if (Array.isArray(r.skipped_pictures) && r.skipped_pictures.length) say(skippedText(r.skipped_pictures as string[], trRef.current), true);
@@ -766,7 +781,32 @@ function ModelingApp() {
   const [importReport, setImportReport] = useState<NamedReport | null>(null);
   // a LayOut document opened: show its pages in the Layout workspace (the workspace switch itself is set up below)
   const openLayoutRef = useRef<() => void>(() => {});
-  const { file, importFile, dropFiles, runTemplate, openExample, openPath } = useFileActions({ run, say, refresh, api, scene, figure, currentFile, setCurrentFile, setSel, onReport: setImportReport, onHeavy: (id) => { setSel({ ...EMPTY, instances: [id] }); setShowSimplify(true); }, onLayout: () => openLayoutRef.current() });
+  const { file, importFile, dropFiles, runTemplate, openExample, openPath } = useFileActions({ run, say, refresh, api, scene, figure, currentFile, setCurrentFile, doc: docFile, setSel, onReport: setImportReport, onHeavy: (id) => { setSel({ ...EMPTY, instances: [id] }); setShowSimplify(true); }, onLayout: () => openLayoutRef.current() });
+
+  const [change, setChange] = useState<FileChange | null>(null);
+  const [watch] = useState(() => fileWatch(docFile, () => !inWasm && !onMobileApp && !currentRoom() && !document.hidden, exec, setChange));
+  useEffect(() => {
+    if (inWasm || onMobileApp || room) {
+      setChange(null);
+      return;
+    }
+    docFile.onChange = () => setChange(null);
+    window.addEventListener("focus", watch.check);
+    document.addEventListener("visibilitychange", watch.check);
+    const timer = window.setInterval(watch.check, 10000);
+    return () => {
+      docFile.onChange = undefined;
+      window.removeEventListener("focus", watch.check);
+      document.removeEventListener("visibilitychange", watch.check);
+      window.clearInterval(timer);
+    };
+  }, [docFile, room, watch]);
+
+  const changedTitle = change ? tr("save.changedTitle").replace("{name}", () => fileName(change.path)) : "";
+  const reload = async () => {
+    if (!change || !(await askYesNo(changedTitle, tr("save.reloadHint"), tr("appearance.reload")))) return;
+    if (change.current() && !currentRoom()) await openPath(change.path, true);
+  };
 
   // a .sketchcraft file double-clicked in Explorer or Finder (or "Open with", or a second launch): the backend queues
   // it and the page opens it like File > Open, so the title, currentFile and ⌘S all follow the loaded document (#377)
@@ -1016,8 +1056,6 @@ function ModelingApp() {
     saveAutosaveMinutes(m);
   };
   const autosavedRev = useRef(-1);
-  const autosaveFile = useRef(currentFile);
-  autosaveFile.current = currentFile;
   const autosaveCounts = useRef({ faces: 0, edges: 0 });
   autosaveCounts.current = { faces: scene?.faces.length ?? 0, edges: scene?.edgeList.length ?? 0 };
   useEffect(() => {
@@ -1025,6 +1063,8 @@ function ModelingApp() {
     if (autosavedRev.current === -1) autosavedRev.current = modelRevision();
     if (!autosaveMin) return;
     const id = window.setInterval(async () => {
+      // the document this run is for: if another takes the window's place meanwhile, nothing is written or noted for it
+      const gen = docFile.gen;
       // sketches kept with the model go into it first, so they count as a change (temporary ones never do)
       if (padNeedsSaving() && !(await writePadToModel())) return;
       const r = modelRevision();
@@ -1034,9 +1074,15 @@ function ModelingApp() {
         if (!worthKeeping(faces, edges)) return;
         const text = await browserSnapshot();
         if (text && (await writeBrowserCopy(text)) !== null) autosavedRev.current = r;
-      } else if (isModelPath(autosaveFile.current)) {
-        const done = await exec({ cmd: "save", path: autosaveFile.current });
-        if (done.ok) (autosavedRev.current = r, padSaved());
+      } else if (isModelPath(docFile.path)) {
+        // the file must still be the version this model came from or was last saved as (see filestamp.ts): otherwise
+        // nothing is written, the person is told once, and the autosave leaves it until they save
+        const { saved, tell } = await autosaveFile(docFile, gen, exec);
+        if (saved) {
+          autosavedRev.current = r;
+          padSaved();
+        }
+        if (tell) say(trRef.current(tell.key).replace("{name}", () => fileName(tell.path)).replace("{error}", () => tell.error), true);
       }
     }, autosaveMin * 60_000);
     return () => window.clearInterval(id);
@@ -1054,12 +1100,21 @@ function ModelingApp() {
   const restoreBrowserCopy = async (c: BrowserCopy) => {
     setShowWelcome(false);
     setBrowserCopy(null);
-    const r = await run({ cmd: "open", data: c.text });
-    if (!r.ok) return;
-    autosavedRev.current = modelRevision();
-    api.current?.fitSoon();
-    await refresh();
-    say(tr("autosave.restored"));
+    // open the offered copy; if it won't open, fall back through the older kept copies so one bad autosave
+    // can't strand the only copy (#817)
+    const seen = new Set<string>();
+    for (const t of [c, ...(await browserCopyHistory())]) {
+      if (seen.has(t.text)) continue;
+      seen.add(t.text);
+      const r = await run({ cmd: "open", data: t.text });
+      if (r.ok) {
+        autosavedRev.current = modelRevision();
+        api.current?.fitSoon();
+        await refresh();
+        say(tr("autosave.restored"));
+        return;
+      }
+    }
   };
 
   // drop selections that no longer exist
@@ -2791,6 +2846,13 @@ function ModelingApp() {
         )}
         {scene && loftPanel && <LoftPanel key={loftPanel.group ?? "new"} sel={sel} run={run} group={loftPanel.group} onSay={say} onClose={() => setLoftPanel(null)} />}
         {scene && <FlipbookBar scene={scene} run={run} refresh={refresh} busy={runningPlugins.length > 0} />}
+        {change && !room && (
+          <div className="file-changed-bar" role="status">
+            <span>{changedTitle}</span>
+            <button className="btn small" onClick={reload}>{tr("appearance.reload")}</button>
+            <button className="btn small" onClick={() => watch.keep(change)}>{tr("save.keepMine")}</button>
+          </div>
+        )}
         {scene?.laid_out && <LaidOutBar laid={scene.laid_out} selected={selIds(sel)} units={scene.units || "m"} onBack={backFromLaidOut} />}
         {playHud && <PlayOverlay hud={playHud} onLeave={stopPlay} onKey={pressPlayKey} />}
         {working > 0 && (

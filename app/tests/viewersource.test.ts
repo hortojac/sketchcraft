@@ -101,14 +101,14 @@ describe("the link in the page's address", () => {
 });
 
 describe("how the viewer fetches", () => {
-  it("asks for data only: no credentials, no referrer, no cache, redirects checked", async () => {
+  it("asks for data only: no credentials, no referrer, no cache, redirects refused", async () => {
     const f = fetching(answer(JSON.stringify(model())));
     const { page, source } = await loadModelFromUrl(LINK, { fetch: f });
     expect(page.title).toBe("Hut");
     expect(source).toEqual({ kind: "url", host: "my-bucket.s3.amazonaws.com", warehouse: false });
     const [url, init] = f.mock.calls[0] as [string, RequestInit];
     expect(url).toBe(LINK);
-    expect(init).toMatchObject({ method: "GET", credentials: "omit", redirect: "follow", referrerPolicy: "no-referrer", mode: "cors", cache: "no-store" });
+    expect(init).toMatchObject({ method: "GET", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", mode: "cors", cache: "no-store" });
     expect(init.signal).toBeInstanceOf(AbortSignal);
   });
 
@@ -119,26 +119,21 @@ describe("how the viewer fetches", () => {
     expect(f).not.toHaveBeenCalled();
   });
 
-  it("refuses an answer that came from http, from a private host or from another port after a redirect, and says only that it could not be loaded", async () => {
-    for (const url of ["http://example.com/m.json", "https://192.168.0.5/m.json", "https://localhost/m.json", "https://example.com:8443/m.json", "https://u:p@example.com/m.json", "", "ftp://example.com/m.json"]) {
-      const f = fetching(answer(JSON.stringify(model()), { url, redirected: true }));
-      expect(await kindOf(loadModelFromUrl(LINK, { fetch: f })), url).toBe("load");
-    }
-    // a changed address with no flag set is checked too
-    expect(await kindOf(loadModelFromUrl(LINK, { fetch: fetching(answer(JSON.stringify(model()), { url: "http://example.com/m.json" })) }))).toBe("load");
+  it("refuses a host that answers with a redirect, and says only that it could not be loaded", async () => {
+    // redirect: "error" makes the browser reject a 3xx instead of following it, so the one request stays on the
+    // checked link and the viewer never reaches — or even learns — where a redirect pointed (#817).
+    const f = fetching(() => Promise.reject(new TypeError("redirect")));
+    expect(await kindOf(loadModelFromUrl(LINK, { fetch: f }))).toBe("load");
   });
 
-  it("shows the host the data came from after a redirect, not the one in the link", async () => {
-    const loaded = await loadModelFromUrl(LINK, { fetch: fetching(answer(JSON.stringify(model()), { url: "https://cdn.example.org/hut.json", redirected: true })) });
-    expect(loaded.source).toEqual({ kind: "url", host: "cdn.example.org", warehouse: false });
+  it("names the data by the link it fetched, the only host it reaches", async () => {
+    const loaded = await loadModelFromUrl(LINK, { fetch: fetching(answer(JSON.stringify(model()))) });
+    expect(loaded.source).toEqual({ kind: "url", host: "my-bucket.s3.amazonaws.com", warehouse: false });
   });
 
   it("says a model is from SketchCraft's Warehouse only when it really came from there", async () => {
     const wh = "https://trysketchcraft.com/warehouse/urban/street/traffic-cone.view.json";
     expect((await loadModelFromUrl(wh, { fetch: fetching(answer(JSON.stringify(model()), { url: wh })) })).source).toEqual({ kind: "url", host: "trysketchcraft.com", warehouse: true });
-    // a warehouse link that ends up elsewhere is named by where it ended up
-    const moved = await loadModelFromUrl(wh, { fetch: fetching(answer(JSON.stringify(model()), { url: "https://cdn.example.org/cone.json", redirected: true })) });
-    expect(moved.source).toEqual({ kind: "url", host: "cdn.example.org", warehouse: false });
     for (const [link, ok] of [
       [wh, true],
       ["https://trysketchcraft.com/warehouse/../view/x.json", false],

@@ -49,10 +49,33 @@ fn a_scene_restores_what_was_hidden_the_tags_the_style_and_the_section() {
     assert_eq!(e.model.tags["Roof"], false, "and the Roof tag is off again");
     assert_eq!(r["style"]["face"], "wireframe");
     assert_eq!(r["section"], json!([0.0, 0.0, 1.0, 0.0, 0.0, 1.0]));
+    assert!(e.model.active_section.is_some(), "scene one cuts the model (#811)");
 
     let r = ok(&mut e, json!({"cmd": "show_view", "name": "Two"}));
     assert!(!e.model.groups[&a].hidden, "scene two shows A");
     assert_eq!(e.model.tags["Roof"], true);
     assert_eq!(r["style"]["face"], "shaded");
     assert!(r["section"].is_null());
+    assert!(e.model.active_section.is_none(), "scene two turns the cut off (#811)");
+}
+
+#[test]
+fn a_scene_remembers_the_active_cut_and_brings_it_back() {
+    // #811: saving a scene while a section plane is active remembers the cut without being told, and showing the scene
+    // reuses that same plane (not a duplicate) to cut again.
+    let mut e = Engine::new();
+    boxed(&mut e, 0.0, "A");
+    let id = ok(&mut e, json!({"cmd": "section_plane", "origin": [0.5, 0.5, 0.5], "normal": [0, 0, 1]}))["section"].as_u64().unwrap() as u32;
+    assert_eq!(e.model.active_section, Some(id));
+    save(&mut e, "Cut", json!({})); // no section given: it captures the active one
+    ok(&mut e, json!({"cmd": "section_off"}));
+    save(&mut e, "Flat", json!({}));
+    assert_eq!(e.model.active_section, None);
+
+    ok(&mut e, json!({"cmd": "show_view", "name": "Cut"}));
+    assert_eq!(e.model.active_section, Some(id), "the Cut scene brings the cut back on the same plane");
+    assert_eq!(e.model.sections.len(), 1, "no duplicate section plane is made");
+
+    ok(&mut e, json!({"cmd": "show_view", "name": "Flat"}));
+    assert_eq!(e.model.active_section, None, "the Flat scene turns the cut off");
 }

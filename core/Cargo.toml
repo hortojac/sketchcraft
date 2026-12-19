@@ -1,6 +1,6 @@
 [package]
 name = "sketchcraft-core"
-version = "0.3.22"
+version = "0.3.23"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/jasonsutter87/sketchcraft"
@@ -46,6 +46,11 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
 # Render on the graphics card (pt/gpu.rs): Metal, DirectX 12 and Vulkan; the processor does it where there is none
 wgpu = { version = "=31.0.1", default-features = false, features = ["std", "wgsl", "metal", "dx12", "vulkan"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Check the project's minisign signature on plugin-library and Warehouse downloads (#816). Pure-Rust ed25519; not built
+# for the browser, which does no downloads. The same scheme already guards the app updater and RenderCraft.
+minisign-verify = "0.3"
 
 [dev-dependencies]
 zip = { version = "9", default-features = false, features = ["deflate"] }
