@@ -195,6 +195,8 @@ export default {
   "autosave.restore": "Herstellen",
   "autosave.forget": "Verwijderen",
   "autosave.restored": "Het door deze browser bewaarde model is hersteld.",
+  "save.keepMine": "Mijn versie behouden",
+  "save.reloadHint": "Het bestand opnieuw laden vanaf de schijf? Niet-opgeslagen wijzigingen en de geschiedenis voor ongedaan maken gaan verloren. SketchCraft bewaart normaal een back-up van het geopende model: Bestand › Herstellen vanuit back-up…",
   "save.changedTitle": "{name} is op de schijf gewijzigd",
   "save.changedHint": "Het bestand op de schijf is gewijzigd nadat je het hier hebt geopend of voor het laatst opgeslagen. Nu opslaan vervangt het door het geopende model. Kies Opslaan als… en een andere naam om beide versies te bewaren.",
   "save.overwrite": "Overschrijven",

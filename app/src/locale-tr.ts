@@ -195,6 +195,8 @@ export default {
   "autosave.restore": "Geri yükle",
   "autosave.forget": "At",
   "autosave.restored": "Bu tarayıcının sakladığı model geri yüklendi.",
+  "save.keepMine": "Benim sürümümü koru",
+  "save.reloadHint": "Dosya diskten yeniden yüklensin mi? Kaydedilmemiş değişiklikler ve geri alma geçmişi kaybolacak. SketchCraft normalde açık olan modelin yedeğini saklar: Dosya › Yedekten geri yükle…",
   "save.changedTitle": "{name} diskte değişti",
   "save.changedHint": "Dosya, burada açıldıktan veya son kaydedildikten sonra diskte değişti. Şimdi kaydetmek onu açık olan modelle değiştirir. İki sürümü de korumak için Farklı Kaydet… seçip başka bir ad verin.",
   "save.overwrite": "Üzerine kaydet",

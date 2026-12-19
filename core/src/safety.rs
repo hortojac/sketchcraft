@@ -258,6 +258,27 @@ impl FileVersion {
         FileVersion { meta: FileStamp { sig: 0, ..meta }, hash: hash_more(HASH_START, bytes) }
     }
 
+    /// Accept only tokens this build could have written.
+    pub(crate) fn from_token(token: &str) -> Option<Self> {
+        use std::time::{Duration, UNIX_EPOCH};
+        let mut parts = token.strip_prefix(VERSION_TAG)?.strip_prefix(':')?.split(':');
+        let mtime = match parts.next()? {
+            "-" => None,
+            time => {
+                let ns = time.parse::<i128>().ok()?.unsigned_abs();
+                let d = Duration::new((ns / 1_000_000_000).try_into().ok()?, (ns % 1_000_000_000) as u32);
+                Some(if time.starts_with('-') { UNIX_EPOCH.checked_sub(d)? } else { UNIX_EPOCH.checked_add(d)? })
+            }
+        };
+        let meta = FileStamp { mtime, len: parts.next()?.parse().ok()?, id: parts.next()?.parse().ok()?, sig: 0 };
+        let v = Self { meta, hash: u128::from_str_radix(parts.next()?, 16).ok()? };
+        (v.to_token() == token).then_some(v)
+    }
+
+    pub(crate) fn same_content(&self, other: &Self) -> bool {
+        self.meta.len == other.meta.len && self.hash == other.hash
+    }
+
     /// The version as an opaque line of text, for a program that keeps it between calls (the app keeps the version of the
     /// file it opened, and hands it back when it saves): `v2:<mtime ns since 1970, or ->:<size>:<identity>:<hash>`.
     pub fn to_token(&self) -> String {
@@ -270,6 +291,23 @@ impl FileVersion {
         };
         format!("{VERSION_TAG}:{mtime}:{}:{}:{:032x}", self.meta.len, self.meta.id, self.hash)
     }
+}
+
+/// For the background check only. Save always reads the whole file, even when the metadata matches.
+pub(crate) fn poll_version(path: &Path, stamp: FileVersion, seen: Option<FileVersion>) -> Result<Option<FileVersion>, String> {
+    let meta = match std::fs::metadata(path) {
+        Ok(m) if m.is_file() => stamp_of(&m),
+        Ok(_) => return Err("it isn't a file".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    if meta == stamp.meta {
+        return Ok(Some(stamp));
+    }
+    if seen.is_some_and(|v| meta == v.meta) {
+        return Ok(seen);
+    }
+    file_version(path)
 }
 
 /// The version of the file at `path` now, reading all of it. Ok(None): there is no file there (only "not found" means

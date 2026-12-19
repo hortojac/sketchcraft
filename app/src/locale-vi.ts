@@ -195,6 +195,8 @@ export default {
   "autosave.restore": "Khôi phục",
   "autosave.forget": "Bỏ",
   "autosave.restored": "Đã khôi phục mô hình trình duyệt này giữ.",
+  "save.keepMine": "Giữ bản của tôi",
+  "save.reloadHint": "Tải lại tệp từ ổ đĩa? Các thay đổi chưa lưu và lịch sử hoàn tác sẽ bị mất. SketchCraft thường giữ một bản sao lưu của mô hình đang mở: Tệp › Khôi phục từ bản sao lưu…",
   "save.changedTitle": "{name} đã thay đổi trên ổ đĩa",
   "save.changedHint": "Tệp trên ổ đĩa đã thay đổi sau khi bạn mở hoặc lưu lần cuối ở đây. Lưu bây giờ sẽ thay nó bằng mô hình bạn đang mở. Để giữ cả hai phiên bản, hãy chọn Lưu thành… và đặt một tên khác.",
   "save.overwrite": "Lưu đè",

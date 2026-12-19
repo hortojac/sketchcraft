@@ -195,6 +195,8 @@ export default {
   "autosave.restore": "Wiederherstellen",
   "autosave.forget": "Verwerfen",
   "autosave.restored": "Das vom Browser behaltene Modell ist wiederhergestellt.",
+  "save.keepMine": "Meine Version behalten",
+  "save.reloadHint": "Datei vom Datenträger neu laden? Nicht gespeicherte Änderungen und der Rückgängig-Verlauf gehen verloren. SketchCraft behält normalerweise eine Sicherung des geöffneten Modells: Datei › Aus Sicherung wiederherstellen…",
   "save.changedTitle": "{name} wurde auf dem Datenträger geändert",
   "save.changedHint": "Die Datei auf dem Datenträger hat sich geändert, nachdem Sie sie hier geöffnet oder zuletzt gespeichert haben. Speichern ersetzt sie jetzt durch das geöffnete Modell. Um beide Versionen zu behalten, wählen Sie Speichern unter… und einen anderen Namen.",
   "save.overwrite": "Überschreiben",

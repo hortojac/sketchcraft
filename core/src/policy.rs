@@ -712,7 +712,7 @@ mod tests {
         for ok in ["rect", "pushpull", "move", "info", "render"] {
             assert!(permits(&c, ok), "{ok}");
         }
-        for no in ["undo", "redo", "model_text", "save_text", "install_plugin", "pack_plugin", "community_preview", "community_pack", "plugin_enable", "remove_plugin", "plugin_library", "plugin_library_install", "plugin_library_picture", "warehouse", "warehouse_get", "warehouse_picture", "reveal", "skins", "save_skin", "add_location", "photoreal", "video_finish", "save", "open", "import_obj", "import_sketchcraft", "export_obj", "new", "animate", "flipbook_export", "anim_export", "anim_render", "anim_render_status", "anim_render_stop", "anim_render_frames", "plugins", "made_up"] {
+        for no in ["undo", "redo", "model_text", "file_status", "save_text", "install_plugin", "pack_plugin", "community_preview", "community_pack", "plugin_enable", "remove_plugin", "plugin_library", "plugin_library_install", "plugin_library_picture", "warehouse", "warehouse_get", "warehouse_picture", "reveal", "skins", "save_skin", "add_location", "photoreal", "video_finish", "save", "open", "import_obj", "import_sketchcraft", "export_obj", "new", "animate", "flipbook_export", "anim_export", "anim_render", "anim_render_status", "anim_render_stop", "anim_render_frames", "plugins", "made_up"] {
             assert!(!permits(&c, no), "{no}");
         }
         assert!(vet(&c, &mut json!({"cmd": "render", "out": "/tmp/x.png"})).is_err());

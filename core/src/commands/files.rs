@@ -103,6 +103,23 @@ impl Engine {
                 let version = save_checked(std::path::Path::new(&path), bytes.as_bytes(), want)?;
                 json!({"path": path, "stamp": version.map(|v| v.to_token())})
             }
+            Command::FileStatus { path, stamp, seen } => {
+                use crate::safety::{poll_version, FileVersion};
+                let Some(stamp) = FileVersion::from_token(&stamp) else { return Ok(json!({"status": "unavailable"})) };
+                let seen = if let Some(t) = seen {
+                    let Some(v) = FileVersion::from_token(&t) else { return Ok(json!({"status": "unavailable"})) };
+                    Some(v)
+                } else {
+                    None
+                };
+                match poll_version(std::path::Path::new(&path), stamp, seen) {
+                    Ok(Some(v)) if v == stamp => json!({"status": "unchanged"}),
+                    Ok(Some(v)) if Some(v) != seen && v.same_content(&stamp) => json!({"status": "unchanged", "stamp": v.to_token()}),
+                    Ok(Some(v)) => json!({"status": "changed", "found": v.to_token()}),
+                    Ok(None) => json!({"status": "missing"}),
+                    Err(_) => json!({"status": "unavailable"}),
+                }
+            }
             Command::ModelText => {
                 self.model.check_sane()?;
                 json!({"data": crate::format::to_string(&self.model)?})

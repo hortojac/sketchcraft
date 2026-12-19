@@ -195,6 +195,8 @@ export default {
   "autosave.restore": "Przywróć",
   "autosave.forget": "Odrzuć",
   "autosave.restored": "Przywrócono model zachowany przez przeglądarkę.",
+  "save.keepMine": "Zachowaj moją wersję",
+  "save.reloadHint": "Wczytać ponownie plik z dysku? Niezapisane zmiany i historia cofania zostaną utracone. SketchCraft zwykle zachowuje kopię zapasową otwartego modelu: Plik › Przywróć z kopii zapasowej…",
   "save.changedTitle": "{name} zmienił się na dysku",
   "save.changedHint": "Plik na dysku zmienił się po tym, jak został tu otwarty lub ostatnio zapisany. Zapisanie teraz zastąpi go otwartym modelem. Aby zachować obie wersje, wybierz Zapisz jako… i inną nazwę.",
   "save.overwrite": "Zapisz na nim",

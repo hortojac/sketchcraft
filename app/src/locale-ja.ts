@@ -195,6 +195,8 @@ export default {
   "autosave.restore": "復元",
   "autosave.forget": "破棄",
   "autosave.restored": "このブラウザが保存したモデルを復元しました。",
+  "save.keepMine": "自分の版を保持",
+  "save.reloadHint": "ディスクからファイルを再読み込みしますか？未保存の変更と「元に戻す」の履歴は失われます。開いているモデルのバックアップは通常 SketchCraft が保存しています（ファイル › バックアップから復元…）。",
   "save.changedTitle": "{name} はディスク上で変更されました",
   "save.changedHint": "ここで開いた、または最後に保存したあとに、ディスク上のファイルが変更されました。今保存すると、開いているモデルで置き換えられます。両方のバージョンを残すには、「名前を付けて保存…」で別の名前を付けてください。",
   "save.overwrite": "上書き保存",

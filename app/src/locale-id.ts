@@ -195,6 +195,8 @@ export default {
   "autosave.restore": "Pulihkan",
   "autosave.forget": "Buang",
   "autosave.restored": "Model yang disimpan browser ini dipulihkan.",
+  "save.keepMine": "Pertahankan versi saya",
+  "save.reloadHint": "Muat ulang berkas dari disk? Perubahan yang belum disimpan dan riwayat pembatalan akan hilang. SketchCraft biasanya menyimpan cadangan model yang sedang terbuka: Berkas › Pulihkan dari cadangan…",
   "save.changedTitle": "{name} berubah di disk",
   "save.changedHint": "File di disk berubah setelah Anda membukanya atau terakhir menyimpannya di sini. Menyimpan sekarang akan menggantinya dengan model yang Anda buka. Untuk menyimpan kedua versi, pilih Simpan Sebagai… dan nama yang berbeda.",
   "save.overwrite": "Timpa",

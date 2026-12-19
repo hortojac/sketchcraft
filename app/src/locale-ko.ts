@@ -195,6 +195,8 @@ export default {
   "autosave.restore": "복원",
   "autosave.forget": "버리기",
   "autosave.restored": "이 브라우저가 보관한 모델을 복원했습니다.",
+  "save.keepMine": "내 버전 유지",
+  "save.reloadHint": "디스크에서 파일을 다시 불러올까요? 저장하지 않은 변경 사항과 실행 취소 기록이 사라집니다. SketchCraft는 보통 열려 있는 모델의 백업을 보관합니다: 파일 › 백업에서 복원…",
   "save.changedTitle": "{name}이(가) 디스크에서 변경되었습니다",
   "save.changedHint": "여기서 열거나 마지막으로 저장한 뒤 디스크의 파일이 변경되었습니다. 지금 저장하면 열려 있는 모델로 바뀝니다. 두 버전을 모두 남기려면 다른 이름으로 저장…을 선택하고 다른 이름을 지정하세요.",
   "save.overwrite": "덮어쓰기",

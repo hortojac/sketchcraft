@@ -195,6 +195,8 @@ export default {
   "autosave.restore": "恢复",
   "autosave.forget": "丢弃",
   "autosave.restored": "已恢复此浏览器保存的模型。",
+  "save.keepMine": "保留我的版本",
+  "save.reloadHint": "要从磁盘重新加载文件吗？未保存的更改和撤销历史记录将丢失。SketchCraft 通常会保留当前打开模型的备份：文件 › 从备份恢复…",
   "save.changedTitle": "{name} 在磁盘上已更改",
   "save.changedHint": "在你于此处打开或上次保存之后，磁盘上的文件已更改。现在保存会用你打开的模型替换它。要保留两个版本，请选择“另存为…”并换一个名称。",
   "save.overwrite": "覆盖保存",

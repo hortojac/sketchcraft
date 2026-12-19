@@ -116,3 +116,10 @@ first; the autosave never writes it. Limits: the check and the rename are two st
 files, so another program, or another SketchCraft saving the same file at the same moment, can still write it in
 between (on Windows, where the file id isn't used, a file swapped in with the same size and time while it is being
 read is caught only by the hash of the next save); a save without `expect` (the CLI, scripts, agents) writes as before.
+
+On desktop outside Build with friends, `app/src/filewatch.ts` checks the open file on focus, on becoming visible
+and every 10 seconds while visible. `file_status` skips reading the contents when time, size and identity match
+the open or last observed version. A rewrite preserving all three can go unnoticed until Save. Identical bytes with new
+metadata update the stamp. Missing or unreadable files wait for Save. Keep mine dismisses one version without
+authorizing a write. Reload asks before replacing the model and clearing undo history, and keeps the camera; what was open goes to `Backups/`
+as with any `open` (live.rs paces those, so one right after another may not).
