@@ -772,6 +772,22 @@ impl Model {
                 e.hidden = h.contains(id);
             }
         }
+        // the section cut the scene was saved with: reuse a matching section plane, or add one, and make it active;
+        // a scene saved with no cut turns the cut off
+        self.active_section = match v.section {
+            None => None,
+            Some(s) => {
+                let origin = glam::DVec3::new(s[0], s[1], s[2]);
+                let normal = glam::DVec3::new(s[3], s[4], s[5]);
+                let matched = self.sections.iter().find(|p| glam::DVec3::from(p.origin).distance(origin) < 1e-6 && glam::DVec3::from(p.normal).normalize_or_zero().dot(normal.normalize_or_zero()) > 1.0 - 1e-9).map(|p| p.id);
+                Some(matched.unwrap_or_else(|| {
+                    let id = self.new_id();
+                    let name = format!("Section {}", self.sections.len() + 1);
+                    self.sections.push(crate::model::SectionPlane { id, name, origin: origin.to_array(), normal: normal.to_array() });
+                    id
+                }))
+            }
+        };
     }
 
     /// Show what `only` names (with what it sits inside and what sits inside it, and the edges of the faces it
