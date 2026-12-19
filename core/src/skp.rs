@@ -118,6 +118,8 @@ enum Obj {
     Loop { uses: Vec<Slot> },
     EdgeUse { edge: Slot, reversed: bool, loop_ref: u32 },
     Curve,
+    /// a section plane: its cutting plane as (a, b, c, d) in inches, so that a·x + b·y + c·z + d = 0
+    Section { plane: [f64; 4] },
     Instance { def: Slot, m: [f64; 13], material: u32, layer: u32, hidden: bool },
     Font,
     /// a text label: found and read, not placed (`screen`: fixed to the window, not to the model)
@@ -530,10 +532,11 @@ impl<'a> Reader<'a> {
                 // entity header, 10 bytes, the plane (a, b, c, d); checked on a 2017 file (#187)
                 self.head()?;
                 self.skip(10)?;
-                for _ in 0..4 {
-                    self.coord()?;
+                let mut plane = [0.0; 4];
+                for x in &mut plane {
+                    *x = self.coord()?;
                 }
-                Obj::Curve
+                Obj::Section { plane }
             }
             Kind::Font => {
                 self.head()?;
@@ -836,6 +839,8 @@ pub struct Entities {
     pub dims_skipped: usize,
     /// text labels the file had (read, not placed; at most `MAX_DIMS`)
     pub texts: Vec<SkpText>,
+    /// section planes in this context, each as (a, b, c, d) in inches (a·x + b·y + c·z + d = 0)
+    pub sections: Vec<[f64; 4]>,
 }
 
 /// A text label as the file has it. Not placed in the model (see `Reader::text_label`).
@@ -1063,6 +1068,15 @@ fn through(r: &Reader, path: &[u32], p: DVec3) -> Option<DVec3> {
     Some(t.transform_point3(p))
 }
 
+/// A SketchUp section plane — (a, b, c, d) in inches, the cut where a·x + b·y + c·z + d = 0 — as a world point on the
+/// plane and its (un-normalised) normal, placed like the rest of the model (`at`, inches → metres).
+fn section_from_plane(plane: [f64; 4], at: DVec3) -> (DVec3, DVec3) {
+    let n = DVec3::new(plane[0], plane[1], plane[2]);
+    let len2 = n.length_squared();
+    let origin = if len2 > 1e-12 { n * (-plane[3] / len2) } else { DVec3::ZERO };
+    (at + origin * INCH, n)
+}
+
 fn resolve(r: &Reader, items: &[Slot]) -> Entities {
     let mut out = Entities::default();
     let point = |s: Slot| -> Option<DVec3> {
@@ -1155,6 +1169,7 @@ fn resolve(r: &Reader, items: &[Slot]) -> Entities {
                     out.instance_hidden.push(*hidden);
                 }
             }
+            Some(Obj::Section { plane }) => out.sections.push(*plane),
             _ => {}
         }
     }
@@ -2035,6 +2050,7 @@ fn import_parsed(m: &mut Model, file: SkpFile, at: DVec3, name: &str) -> Result<
     let mut placed = 0;
     let mut root_faces = 0;
     let mut attach_budget = ATTACH_WORK;
+    let mut imported_sections: Vec<Id> = Vec::new();
     for root in &file.roots {
         let before = b.faces;
         b.fill_into(m, root, gid, base, None);
@@ -2043,6 +2059,18 @@ fn import_parsed(m: &mut Model, file: SkpFile, at: DVec3, name: &str) -> Result<
         root_faces += n;
         summary.faces += n;
         let to_world = |p: DVec3| at + p * INCH;
+        // section planes: bring them across as real, named section planes (#803) — they were being dropped. Nested
+        // section planes (inside a component) aren't placed yet, and which scene is cut by which is part of #811.
+        for &plane in &root.sections {
+            let (origin, normal) = section_from_plane(plane, at);
+            if normal.length() > 1e-9 && origin.is_finite() {
+                let id = m.new_id();
+                let name = format!("Section {}", m.sections.len() + 1);
+                m.sections.push(crate::model::SectionPlane { id, name, origin: origin.to_array(), normal: normal.normalize().to_array() });
+                imported_sections.push(id);
+                summary.sections += 1;
+            }
+        }
         summary.skipped_annotations += root.dims_skipped;
         dims_skipped += root.dims_skipped;
         for t in &root.texts {
@@ -2115,6 +2143,11 @@ fn import_parsed(m: &mut Model, file: SkpFile, at: DVec3, name: &str) -> Result<
     }
     placed += b.placed;
     m.active_group = None;
+    // when the file has a single section plane, cut with it, as SketchUp would; with several, leave the choice to the
+    // person (which scene cuts with which is #811), so the model doesn't come in cut by an arbitrary one.
+    if let [only] = imported_sections[..] {
+        m.active_section = Some(only);
+    }
     if placed == 0 && root_faces == 0 {
         // nothing in the model's own list draws (no list found, or only loose
         // lines): show every definition that nothing else places
@@ -2457,6 +2490,8 @@ pub struct ImportSummary {
     pub openings_cut: usize,
     /// the view the file was saved with, placed like the model (metres): eye, target, field of view (degrees)
     pub camera: Option<([f64; 3], [f64; 3], f64)>,
+    /// section planes brought across (one is made active, so a saved cut comes in cut)
+    pub sections: usize,
     /// the file's scenes that came across as saved views
     pub scenes: usize,
     /// of those, the ones whose tag visibility was left out (the file's scenes share a size budget for it; #580)
@@ -2744,6 +2779,32 @@ fn merge_into(m: &mut Model, src: &Model, gid: Id, t: DMat4, weld: &mut Weld) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn section_plane_becomes_a_point_and_normal() {
+        // the plane z = 60 inches (0*x + 0*y + 1*z - 60 = 0), imported at the origin, is a cut at z = 60 in -> metres
+        let (origin, normal) = section_from_plane([0.0, 0.0, 1.0, -60.0], DVec3::ZERO);
+        assert!((origin - DVec3::new(0.0, 0.0, 60.0 * INCH)).length() < 1e-9, "{origin:?}");
+        assert!((normal.normalize() - DVec3::Z).length() < 1e-9, "{normal:?}");
+        // and placed with an offset
+        let (origin, _) = section_from_plane([1.0, 0.0, 0.0, 0.0], DVec3::new(1.0, 2.0, 3.0));
+        assert!((origin - DVec3::new(1.0, 2.0, 3.0)).length() < 1e-9, "{origin:?}");
+    }
+
+    /// The whole import, against the house model from #803, when its path is in SKP_ASHLING. Confirms section planes
+    /// come across and one is made active (they were being dropped). Off in CI; a local check with the real file.
+    #[test]
+    fn ashling_imports_its_section_plane() {
+        let Some(path) = std::env::var_os("SKP_ASHLING") else { return };
+        let data = std::fs::read(path).expect("read the SKP");
+        let mut m = Model::default();
+        let summary = import(&mut m, &data, DVec3::ZERO, "Ashling").expect("import");
+        // the file has ten named section planes; they must all come across (they were being dropped)
+        assert!(summary.sections >= 10, "expected the section planes, got {}", summary.sections);
+        assert_eq!(m.sections.len(), summary.sections);
+        // with several, none is forced active (that's the person's/scene's choice, #811)
+        assert!(m.active_section.is_none(), "several sections shouldn't auto-activate");
+    }
 
     /// Unfolding many groups copies their faces into the model: linear (it was quadratic, each new point and edge
     /// looked for across the whole model: 20,000 faces took 30 s). Hardening for 0.3.12.
