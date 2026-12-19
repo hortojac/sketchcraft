@@ -1815,6 +1815,23 @@ fn groups_nest_move_copy_delete_and_lock_together() {
 }
 
 #[test]
+fn an_environment_leaves_a_users_own_environment_named_group_alone() {
+    // #846/#13: the generated environment is found by its "Environment" tag, not by a name prefix,
+    // so a user group merely named "Environment ..." must survive build, replace and remove.
+    let mut e = Engine::new();
+    box_group(&mut e, [0.0, 0.0, 0.0], [8.0, 10.0, 6.0], "House");
+    let mine = run(&mut e, json!({"cmd":"group","ids":[],"name":"Environment notes"}))["group"].as_u64().unwrap() as u32;
+    assert!(e.model.groups.contains_key(&mine));
+    run(&mut e, json!({"cmd":"environment","kind":"studio"}));
+    assert!(e.model.groups.contains_key(&mine), "user group survives building an environment");
+    run(&mut e, json!({"cmd":"environment","kind":"park"}));
+    assert!(e.model.groups.contains_key(&mine), "user group survives replacing an environment");
+    run(&mut e, json!({"cmd":"environment","kind":"none"}));
+    assert!(e.model.groups.contains_key(&mine), "user group survives removing the environment");
+    assert!(!e.model.groups.values().any(|g| g.tag.as_deref() == Some("Environment")), "the generated environment is gone");
+}
+
+#[test]
 fn environments_build_around_the_model_as_one_undo_step() {
     let mut e = Engine::new();
     box_group(&mut e, [0.0, 0.0, 0.0], [8.0, 10.0, 6.0], "House");

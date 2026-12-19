@@ -328,6 +328,9 @@ export default function Viewport(props: Props) {
     renderer.localClippingEnabled = true;
     el.appendChild(renderer.domElement);
     const frames = frameWatch.current!;
+    // Without preventDefault() on the loss event the browser never fires "restored",
+    // so the canvas would stay blank after a GPU reset (#846/#51).
+    renderer.domElement.addEventListener("webglcontextlost", (e) => e.preventDefault());
     renderer.domElement.addEventListener("webglcontextrestored", () => frames.invalidate());
 
     const persp = new THREE.PerspectiveCamera(40, 1, MAX_PERSPECTIVE_NEAR, 20000);
