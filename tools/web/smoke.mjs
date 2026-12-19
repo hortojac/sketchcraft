@@ -38,6 +38,11 @@ for (const [cmd, name] of [['export_glb', 'Box.glb'], ['export_stl', 'Box.stl'],
   const x = await e.exec({ cmd, path: `/downloads/${name}` });
   const got = x.downloads?.find((f) => f.name === name);
   check(x.ok && got && got.data.length > 50, `${cmd} gives ${name}`, `${x.error ?? ''} ${got?.data.length} bytes, ${x.downloads?.length} file(s)`);
+  if (cmd === 'export_glb' && got) {
+    const imported = await e.exec({ cmd: 'import_gltf', name: 'Box', data: Buffer.from(got.data).toString('base64') });
+    check(imported.ok && imported.faces === 12, 'GLB opens as twelve triangles', imported.error);
+    check((await e.exec({ cmd: 'undo' })).ok && !e.scene().instances.length, 'one undo removes the imported box');
+  }
 }
 const pdf = await e.exec({ cmd: 'export_pdf', path: '/downloads/Box.pdf', width: 400, height: 300 });
 check(pdf.ok && pdf.downloads?.[0]?.data.length > 100, 'a PDF', `${pdf.error ?? ''}`);

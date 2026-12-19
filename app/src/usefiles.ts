@@ -5,6 +5,7 @@ import { isHeavyImport } from "./simplify";
 import { type ExampleData, exampleText } from "./templates";
 import { stopWatching as stopPhotoCraft } from "./photocraft";
 import { stopWatching as stopTextureCraft } from "./texturecraft";
+import { isGltf } from "./modelpath";
 import { MAX_BROWSER_FILE, fileTooBig } from "./filelimits";
 import type { RefObject } from "react";
 import type { Reply, Scene } from "./engine";
@@ -74,12 +75,12 @@ function pickFileHere(accept?: string): Promise<File | null> {
 }
 
 /** what the phone can import from bytes (Open of a .sketchcraft and the scan/IFC imports still need a path) */
-const MOBILE_IMPORT = /\.(skp|layout|fbx|dxf|obj)$/i;
+const MOBILE_IMPORT = /\.(skp|layout|gltf|glb|fbx|dxf|obj)$/i;
 /** in a browser: picked files, not typed paths (scans, IFC and DWG still need the desktop app, which reads them from disk) */
 const inBrowser = !inTauri;
-const BROWSER_OPEN = /\.(sketchcraft|skp|layout|fbx|dxf|obj)$/i;
-const BROWSER_ACCEPT = ".sketchcraft,.skp,.layout,.fbx,.dxf,.obj";
-const BROWSER_ONLY = "In a browser SketchCraft opens .sketchcraft, .skp, .layout, .fbx, .dxf and .obj files; scans, IFC and DWG open in the desktop app";
+const BROWSER_OPEN = /\.(sketchcraft|skp|layout|gltf|glb|fbx|dxf|obj)$/i;
+const BROWSER_ACCEPT = ".sketchcraft,.skp,.layout,.gltf,.glb,.fbx,.dxf,.obj";
+const BROWSER_ONLY = "In a browser SketchCraft opens .sketchcraft, .skp, .layout, .gltf, .glb, .fbx, .dxf and .obj files; scans, IFC and DWG open in the desktop app";
 
 /** The model's name without its folder or extension (what a saved file is called after). */
 export const modelBase = (file: string | null) => (file?.split("/").pop() ?? "model").replace(/\.sketchcraft$/, "");
@@ -208,11 +209,11 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
   };
 
   /** files dropped on the window (a browser gives File objects, the desktop app gives paths): a .sketchcraft model or
-   *  .layout document is imported into the open one; anything else is pointed to File › Import / Open, never navigated to */
+   *  .layout document or glTF scene is imported into the open one; anything else is pointed to File › Import / Open, never navigated to */
   const dropFiles = async (items: (File | string)[]) => {
     const nameOf = (i: File | string) => (typeof i === "string" ? i.split(/[\\/]/).pop()! : i.name);
-    const models = items.filter((i) => /\.(sketchcraft|layout)$/i.test(nameOf(i)));
-    if (models.length === 0) return say(`${nameOf(items[0])}: drop a .sketchcraft model or .layout document here to import it; other files open with File › Import`, true);
+    const models = items.filter((i) => isGltf(nameOf(i)) || /\.(sketchcraft|layout)$/i.test(nameOf(i)));
+    if (models.length === 0) return say(`${nameOf(items[0])}: drop a .sketchcraft, .layout, .gltf or .glb file here to import it; other files open with File › Import`, true);
     for (const i of models) {
       if (typeof i === "string") await importPath(i);
       else await importFile(i);
@@ -231,17 +232,18 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
       if (r.ok) await reportModelImport(r, file.name);
       return r.ok;
     }
-    if (lower.endsWith(".skp") || lower.endsWith(".layout") || lower.endsWith(".fbx")) {
+    const gltf = isGltf(lower);
+    if (gltf || lower.endsWith(".skp") || lower.endsWith(".layout") || lower.endsWith(".fbx")) {
       const bytes = new Uint8Array(await file.arrayBuffer());
       let bin = "";
       for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
       const fbx = lower.endsWith(".fbx");
       const layout = lower.endsWith(".layout");
       r = await run({
-        cmd: fbx ? "import_fbx" : layout ? "import_layout" : "import_skp",
+        cmd: gltf ? "import_gltf" : fbx ? "import_fbx" : layout ? "import_layout" : "import_skp",
         data: btoa(bin),
-        name: file.name.replace(/\.(skp|layout|fbx)$/i, ""),
-        ...(opened && layout ? { top_level: true, replace: true } : opened && !fbx ? { top_level: true } : {}),
+        name: file.name.replace(/\.(skp|layout|gltf|glb|fbx)$/i, ""),
+        ...(opened && layout ? { top_level: true, replace: true } : opened && !gltf && !fbx ? { top_level: true } : {}),
       });
     } else if (lower.endsWith(".dxf")) {
       r = await run({ cmd: "import_dxf", text: await file.text(), name: file.name.replace(/\.dxf$/i, "") });
@@ -287,6 +289,7 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
       ? await run({ cmd: "import_skp", path, ...(opened ? { top_level: true } : {}) })
       : lower.endsWith(".layout")
         ? await run({ cmd: "import_layout", path, ...(opened ? { top_level: true, replace: true } : {}) })
+        : isGltf(lower) ? await run({ cmd: "import_gltf", path })
         : lower.endsWith(".fbx")
           ? await run({ cmd: "import_fbx", path })
           : lower.endsWith(".dxf")
@@ -313,7 +316,7 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
       if (onMobileApp) {
         const f = await pickFileHere();
         if (!f) return;
-        if (!MOBILE_IMPORT.test(f.name)) return say(`${f.name}: on the phone SketchCraft can open .skp, .layout, .fbx, .dxf and .obj files for now`, true);
+        if (!MOBILE_IMPORT.test(f.name)) return say(`${f.name}: on the phone SketchCraft can open .skp, .layout, .gltf, .glb, .fbx, .dxf and .obj files for now`, true);
         // A LayOut document replaces the model atomically in the engine. The
         // other formats still need a fresh model before they are imported.
         const swap = await replaceWithNew(!/\.layout$/i.test(f.name));
@@ -462,7 +465,7 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
       if (onMobileApp) {
         const f = await pickFileHere();
         if (!f) return;
-        if (!MOBILE_IMPORT.test(f.name)) return say(`${f.name}: on the phone SketchCraft can import .skp, .layout, .fbx, .dxf and .obj files for now`, true);
+        if (!MOBILE_IMPORT.test(f.name)) return say(`${f.name}: on the phone SketchCraft can import .skp, .layout, .gltf, .glb, .fbx, .dxf and .obj files for now`, true);
         return importFile(f);
       }
       if (inBrowser) {

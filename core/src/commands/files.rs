@@ -420,6 +420,24 @@ impl Engine {
                 let r = crate::ifcin::import(m, std::path::Path::new(&path))?;
                 json!({"group": r.group, "elements": r.elements, "faces": r.faces, "storeys": r.storeys, "schema": r.schema})
             }
+            Command::ImportGltf { path, data, at, name } => {
+                use base64::Engine as _;
+                use std::io::Read;
+                const MAX: u64 = 256 << 20;
+                let bytes = match (data, &path) {
+                    (Some(b64), _) if b64.len() as u64 <= MAX / 3 * 4 + 4 => base64::engine::general_purpose::STANDARD.decode(b64.trim())?,
+                    (Some(_), _) => bail!("glTF file exceeds 256 MB"),
+                    (None, Some(p)) => {
+                        let mut bytes = Vec::new();
+                        std::fs::File::open(p)?.take(MAX + 1).read_to_end(&mut bytes)?;
+                        bytes
+                    }
+                    _ => bail!("import_gltf needs a path or data"),
+                };
+                if bytes.len() as u64 > MAX { bail!("glTF file exceeds 256 MB"); }
+                let label = name.or_else(|| path.as_deref().and_then(|p| std::path::Path::new(p).file_stem()).map(|s| tidy_name(&s.to_string_lossy()))).unwrap_or_else(|| "glTF model".into());
+                crate::gltf::import(m, &bytes, &label, v3(at))?
+            }
             Command::ImportFbx { path, data, at, name } => {
                 use base64::Engine as _;
                 let bytes = match (data, &path) {

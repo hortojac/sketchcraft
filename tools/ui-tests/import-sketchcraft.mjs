@@ -87,7 +87,7 @@ await story('a file that is not a model is pointed to File > Import, not opened 
     document.querySelector('.viewport canvas').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
   });
   await wait(500);
-  check((await p.getByText(/drop a \.sketchcraft model here/).count()) > 0, 'a message says what to drop');
+  check((await p.getByText(/drop a \.sketchcraft, \.layout, \.gltf or \.glb file here/).count()) > 0, 'a message says what to drop');
   check(((await scene()).instances ?? []).length === 0, 'and nothing came in');
 });
 
