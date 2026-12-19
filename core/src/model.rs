@@ -2747,7 +2747,34 @@ impl Model {
         if gc {
             self.gc();
         }
+        self.prune_dead_refs();
         Ok(())
+    }
+
+    /// Drop references to ids that no longer exist from `classes` (IFC classes) and from every scene's
+    /// hide/isolate lists, so a deleted entity's id can't linger there or be reused by a later id (#846/#25).
+    fn prune_dead_refs(&mut self) {
+        if self.classes.is_empty() && self.views.iter().all(|v| v.hidden.is_none() && v.only.is_none()) {
+            return;
+        }
+        // Take the collections out so `alive` may borrow the rest of the model.
+        let mut classes = std::mem::take(&mut self.classes);
+        let mut views = std::mem::take(&mut self.views);
+        let alive = |id: &Id| {
+            self.faces.contains_key(id) || self.edges.contains_key(id) || self.vertices.contains_key(id) || self.groups.contains_key(id) || self.instances.contains_key(id)
+        };
+        classes.retain(|id, _| alive(id));
+        for v in &mut views {
+            if let Some(h) = &mut v.hidden {
+                h.retain(&alive);
+            }
+            if let Some(o) = &mut v.only {
+                o.retain(&alive);
+            }
+        }
+        drop(alive);
+        self.classes = classes;
+        self.views = views;
     }
 
     /// Merge faces `a` and `b` into one when they lie flat together: the same plane, the same side out, the same group
