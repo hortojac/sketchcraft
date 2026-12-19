@@ -98,13 +98,18 @@ export function SheetsDialog({ scene, onMake, onClose, onLayout }: { scene: Scen
 }
 
 
-/** SketchUp's Add Location: real terrain (and map) around a place. */
-export function LocationDialog({ onAdd, onClose, current }: { onAdd: (p: { lat: number; lon: number; size: number; imagery: boolean }) => void; onClose: () => void; current?: { lat: number; lon: number } | null }) {
+/**
+ * Add Location: set the model's place so the sun is real there. By default it only sets the
+ * latitude / longitude (no download, works offline, the model stays put); importing real terrain
+ * and map imagery is an opt-in for when the ground is actually wanted.
+ */
+export function LocationDialog({ onAdd, onSet, onClose, current }: { onAdd: (p: { lat: number; lon: number; size: number; imagery: boolean }) => void; onSet: (p: { lat: number; lon: number }) => void; onClose: () => void; current?: { lat: number; lon: number } | null }) {
   const { t } = useLocale();
   const [lat, setLat] = useState(current ? String(current.lat) : "");
   const [lon, setLon] = useState(current ? String(current.lon) : "");
   const [size, setSize] = useState("300");
   const [imagery, setImagery] = useState(true);
+  const [terrain, setTerrain] = useState(false);
   const paste = (v: string) => {
     // "37.8199, -122.4783" pasted into either box
     const m = /(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/.exec(v);
@@ -115,9 +120,19 @@ export function LocationDialog({ onAdd, onClose, current }: { onAdd: (p: { lat: 
     }
     return false;
   };
-  const ok = () => {
-    const [a, o, s] = [parseFloat(lat), parseFloat(lon), parseFloat(size)];
-    if (Number.isFinite(a) && Number.isFinite(o) && s > 0) onAdd({ lat: a, lon: o, size: s, imagery });
+  const coords = () => {
+    const [a, o] = [parseFloat(lat), parseFloat(lon)];
+    return Number.isFinite(a) && Number.isFinite(o) && a >= -85 && a <= 85 && o >= -180 && o <= 180 ? { lat: a, lon: o } : null;
+  };
+  const valid = coords();
+  const showBad = !valid && (lat.trim() !== "" || lon.trim() !== "");
+  const confirm = () => {
+    const c = coords();
+    if (!c) return;
+    if (terrain) {
+      const s = parseFloat(size);
+      if (s > 0) onAdd({ ...c, size: s, imagery });
+    } else onSet(c);
   };
   return (
     <Sheet onClose={onClose} label={t("dialog.locTitle")} width={420}>
@@ -130,18 +145,27 @@ export function LocationDialog({ onAdd, onClose, current }: { onAdd: (p: { lat: 
         <span>{t("dialog.lon")}</span>
         <input value={lon} placeholder="-122.4783" onChange={(e) => paste(e.target.value) || setLon(e.target.value)} />
       </label>
-      <label className="field">
-        <span>{t("dialog.area")}</span>
-        <input value={size} onChange={(e) => setSize(e.target.value)} />
+      {showBad ? <p className="small warn">{t("dialog.locBad")}</p> : <p className="muted small">{t("dialog.locHelp")}</p>}
+      <label className="field check" style={{ marginTop: 10 }}>
+        <input type="checkbox" checked={terrain} onChange={(e) => setTerrain(e.target.checked)} />
+        <span>{t("dialog.terrainToggle")}</span>
       </label>
-      <label className="field check">
-        <input type="checkbox" checked={imagery} onChange={(e) => setImagery(e.target.checked)} />
-        <span>{t("dialog.imagery")}</span>
-      </label>
-      <p className="muted small">{t("dialog.locHelp")}</p>
+      {terrain && (
+        <>
+          <label className="field">
+            <span>{t("dialog.area")}</span>
+            <input value={size} onChange={(e) => setSize(e.target.value)} />
+          </label>
+          <label className="field check">
+            <input type="checkbox" checked={imagery} onChange={(e) => setImagery(e.target.checked)} />
+            <span>{t("dialog.imagery")}</span>
+          </label>
+          <p className="muted small">{t("dialog.terrainHelp")}</p>
+        </>
+      )}
       <div className="row gap" style={{ marginTop: 12 }}>
-        <button className="btn small" onClick={ok}>
-          {t("dialog.add")}
+        <button className="btn small" onClick={confirm} disabled={!valid}>
+          {terrain ? t("dialog.terrainAdd") : t("dialog.setLoc")}
         </button>
         <button className="btn small ghost" onClick={onClose}>
           {t("dialog.cancel")}

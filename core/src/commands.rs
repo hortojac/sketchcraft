@@ -1476,7 +1476,7 @@ impl Engine {
             c @ (
                 Command::Photoreal { .. } | Command::Render { .. } | Command::Environment { .. } |
                 Command::BlenderInfo { .. } | Command::RenderBlender { .. } | Command::BlenderStatus { .. } | Command::BlenderStop |
-                Command::Sun { .. } | Command::AddLocation { .. } | Command::MapTile { .. } | Command::Thumbnail { .. } |
+                Command::Sun { .. } | Command::AddLocation { .. } | Command::SetLocation { .. } | Command::MapTile { .. } | Command::Thumbnail { .. } |
                 Command::SaveImage { .. } | Command::AnimRender { .. } | Command::AnimRenderStatus { .. } | Command::AnimRenderStop | Command::AnimRenderFrames { .. }
             ) => self.run_rendering(c),
             c @ (Command::ImportScan { .. } | Command::PhotoScanInfo { .. } | Command::PhotoScan { .. } | Command::PhotoScanStatus | Command::PhotoScanStop) => self.run_scanning(c),

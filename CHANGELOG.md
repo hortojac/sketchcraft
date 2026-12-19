@@ -6,6 +6,13 @@ What changed in each SketchCraft release, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Set a location without importing terrain.** Add location (File › Add location…) now sets just the latitude and
+  longitude by default, so the sun is real for your place without downloading ground or map tiles — handy when you
+  only want correct light and shadows. Importing real terrain and map imagery is still there, one checkbox away.
+  When no place is set, the "central US" note in Live render, the Render window and a sun-study clip now has an
+  **Add location…** button that opens the dialog. (Refs #841)
+
 ### Fixed
 - **Saving failed on Windows for people with a `HOME` variable set.** On Windows the model folder is now read from
   `USERPROFILE` first. A Unix-style `HOME` — set by Git for Windows, MSYS and many developer setups, often on another
