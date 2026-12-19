@@ -452,8 +452,9 @@ pub(super) fn view(cv: &mut Cv, m: &Model, bm: &Model, v: &ViewportSpec, pens: &
     let lines = hv.lines()?;
     cv.clipped(v.x * PT, y(v.y + v.h), v.w * PT, v.h * PT, |cv| {
         cv.out.extend(lines);
-        // a section: what the plane cuts through, filled solid over the picture
-        if let Some((origin, look)) = sec {
+        // a section — a building section, or the section cut a scene carries (#811) — gets its sliced faces filled
+        // solid over the picture, with the cut outline on top, so a section scene reads like a section, not a hole
+        if let Some((origin, look)) = sec.or_else(|| clip_of(v)) {
             if let Ok(cut) = pens.section(m, origin, look) {
                 // the cut is drawn in the same frame as the lines
                 let to = |p: DVec3| proj.xy(p);
