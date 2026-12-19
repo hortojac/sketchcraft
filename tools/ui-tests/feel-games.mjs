@@ -134,11 +134,13 @@ await story('a crate component, copied in a row', async () => {
     await click([2.5, 0, 0]);
   }
   await type('x3');
-  const n2 = await instances();
+  // the multiply lands a beat after the keys, so wait for the row to settle instead of reading it at once
+  const n2 = (await until((s) => (s.instances?.length ?? 0) === 4)).instances?.length ?? 0;
   check(n2 === 4, `"x3" right after: a row of 4 (${n2})`);
   // retype the count right away: "*5" (SketchUp takes * as well as x) makes it a row of 6
   await type('*5');
-  check((await instances()) === 6, `then "*5": the row becomes 6 (${await instances()})`);
+  const n3 = (await until((s) => (s.instances?.length ?? 0) === 6)).instances?.length ?? 0;
+  check(n3 === 6, `then "*5": the row becomes 6 (${n3})`);
   void s0;
 });
 
