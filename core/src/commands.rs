@@ -1586,10 +1586,16 @@ pub struct KnownLength {
 
 #[derive(serde::Serialize)]
 struct SunAt {
+    /// the true compass bearing of the sun (degrees clockwise from north), for showing the direction
     azimuth: f64,
+    /// where the sun sits in the model: the compass azimuth turned by the location's true north, so +Y need
+    /// not point north. This is what positions the sun in the scene and in a render.
+    scene_azimuth: f64,
     altitude: f64,
     lat: f64,
     lon: f64,
+    /// degrees clockwise from +Y to true north (0 when no location is set)
+    north: f64,
     /// false: no location set, so a default (40 N, 98 W) was used
     located: bool,
     utc_offset: f64,
@@ -1598,7 +1604,7 @@ struct SunAt {
 /// The real sun for the model's location at a local date ("2026-06-21") and time ("15:30").
 fn sun_at(model: &Model, date: Option<&str>, time: Option<&str>, utc_offset: Option<f64>) -> Result<SunAt> {
     let located = model.location.is_some();
-    let (lat, lon) = model.location.as_ref().map(|l| (l.lat, l.lon)).unwrap_or((40.0, -98.0));
+    let (lat, lon, north) = model.location.as_ref().map(|l| (l.lat, l.lon, l.north)).unwrap_or((40.0, -98.0, 0.0));
     let parts: Vec<&str> = date.unwrap_or("2026-06-21").split('-').collect();
     let num = |i: usize| parts.get(i).and_then(|s| s.trim().parse::<i64>().ok());
     let (Some(y), Some(mo), Some(da)) = (num(0), num(1), num(2)) else { bail!("date is year-month-day, like 2026-06-21") };
@@ -1610,13 +1616,36 @@ fn sun_at(model: &Model, date: Option<&str>, time: Option<&str>, utc_offset: Opt
     let m = hm.get(1).and_then(|s| s.trim().parse::<f64>().ok()).unwrap_or(0.0);
     let utc_offset = utc_offset.unwrap_or((lon / 15.0).round());
     let (azimuth, altitude) = crate::pt::solar_position(lat, lon, y as i32, mo as u32, da as u32, h + m / 60.0, utc_offset);
-    Ok(SunAt { azimuth, altitude, lat, lon, located, utc_offset })
+    // the sun's place in the model turns with true north, so +Y need not point north
+    let scene_azimuth = crate::geo::norm_north(azimuth + north);
+    Ok(SunAt { azimuth, scene_azimuth, altitude, lat, lon, north, located, utc_offset })
 }
 
-/// The sun for a sun-study frame: [azimuth, altitude] from the model's location.
+/// The sun for a sun-study frame: [azimuth, altitude] in model space (turned by true north) from the model's location.
 fn timeline_sun(model: &Model, date: &str, time: &str) -> Result<[f64; 2]> {
     let s = sun_at(model, Some(date), Some(time), None)?;
-    Ok([s.azimuth, s.altitude])
+    Ok([s.scene_azimuth, s.altitude])
+}
+
+#[cfg(test)]
+mod sun_tests {
+    use super::*;
+
+    #[test]
+    fn true_north_turns_the_scene_sun_but_not_the_compass_bearing() {
+        let mut m = Model::default();
+        crate::geo::set_location(&mut m, 37.8199, -122.4783, 0.0).unwrap(); // San Francisco, +Y north
+        let base = sun_at(&m, Some("2026-06-21"), Some("15:00"), Some(-7.0)).unwrap();
+        assert_eq!(base.scene_azimuth, base.azimuth, "no north turn: sun sits at its compass bearing");
+
+        // turn true north 90° clockwise of +Y: the sun's compass bearing is unchanged, but it sits 90° further
+        // around in the model
+        crate::geo::set_location(&mut m, 37.8199, -122.4783, 90.0).unwrap();
+        let turned = sun_at(&m, Some("2026-06-21"), Some("15:00"), Some(-7.0)).unwrap();
+        assert!((turned.azimuth - base.azimuth).abs() < 1e-9, "the real compass direction doesn't change");
+        assert!((turned.scene_azimuth - crate::geo::norm_north(base.azimuth + 90.0)).abs() < 1e-9);
+        assert_eq!(turned.north, 90.0);
+    }
 }
 
 /// Where a video's frames wait to be encoded (a session name is letters and digits only).

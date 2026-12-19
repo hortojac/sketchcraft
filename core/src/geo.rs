@@ -129,17 +129,26 @@ pub struct Placed {
 /// for that place. The sun only needs lat / lon (not elevation or ground), so nothing is fetched and this
 /// works offline. The model is not moved; elevation is left at sea level (there is no imported ground to
 /// measure it against). `add_location` is the one that builds terrain and sets a real elevation.
-pub fn set_location(m: &mut Model, lat: f64, lon: f64) -> Result<()> {
+pub fn set_location(m: &mut Model, lat: f64, lon: f64, north: f64) -> Result<()> {
     if !(-85.0..=85.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
         bail!("latitude is -85..85, longitude -180..180");
     }
     // keep a real elevation if the place is unchanged (terrain was imported here before); otherwise start at sea level
     let elevation = m.location.as_ref().filter(|l| l.lat == lat && l.lon == lon).map_or(0.0, |l| l.elevation);
-    m.location = Some(Location { lat, lon, elevation });
+    m.location = Some(Location { lat, lon, elevation, north: norm_north(north) });
     Ok(())
 }
 
-pub fn add_location(m: &mut Model, lat: f64, lon: f64, size: f64, cells: usize, imagery: bool, get: &dyn Fn(&str) -> Result<Vec<u8>>) -> Result<Placed> {
+/// True north as a bearing in 0..360 degrees clockwise from +Y.
+pub fn norm_north(deg: f64) -> f64 {
+    if deg.is_finite() {
+        deg.rem_euclid(360.0)
+    } else {
+        0.0
+    }
+}
+
+pub fn add_location(m: &mut Model, lat: f64, lon: f64, north: f64, size: f64, cells: usize, imagery: bool, get: &dyn Fn(&str) -> Result<Vec<u8>>) -> Result<Placed> {
     if !(-85.0..=85.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
         bail!("latitude is -85..85, longitude -180..180");
     }
@@ -200,7 +209,7 @@ pub fn add_location(m: &mut Model, lat: f64, lon: f64, size: f64, cells: usize, 
             m.faces.get_mut(&f).unwrap().material = Some(name.clone());
         }
     }
-    m.location = Some(Location { lat, lon, elevation: h0 });
+    m.location = Some(Location { lat, lon, elevation: h0, north: norm_north(north) });
     Ok(Placed { group: gid, elevation: h0, zoom: z })
 }
 
@@ -211,18 +220,25 @@ mod tests {
     #[test]
     fn set_location_georeferences_without_terrain() {
         let mut m = Model::default();
-        set_location(&mut m, -23.5614, -46.6559).unwrap(); // MASP, São Paulo
+        set_location(&mut m, -23.5614, -46.6559, 15.0).unwrap(); // MASP, São Paulo, north 15° CW of +Y
         let loc = m.location.as_ref().expect("located");
         assert!((loc.lat - -23.5614).abs() < 1e-9 && (loc.lon - -46.6559).abs() < 1e-9);
         assert_eq!(loc.elevation, 0.0, "no terrain imported, so sea level");
+        assert_eq!(loc.north, 15.0);
         // no terrain was built
         assert!(m.faces.is_empty() && m.groups.is_empty());
         // out-of-range coordinates are refused
-        assert!(set_location(&mut m, 95.0, 0.0).is_err());
-        assert!(set_location(&mut m, 0.0, 200.0).is_err());
+        assert!(set_location(&mut m, 95.0, 0.0, 0.0).is_err());
+        assert!(set_location(&mut m, 0.0, 200.0, 0.0).is_err());
         // re-setting to a different place resets elevation; the old location is replaced
-        set_location(&mut m, 0.0, 0.0).unwrap();
+        set_location(&mut m, 0.0, 0.0, 0.0).unwrap();
         assert_eq!(m.location.as_ref().unwrap().lat, 0.0);
+        // north is normalized into 0..360 and ignores non-finite input
+        assert_eq!(norm_north(-90.0), 270.0);
+        assert_eq!(norm_north(360.0), 0.0);
+        assert_eq!(norm_north(f64::NAN), 0.0);
+        set_location(&mut m, 0.0, 0.0, 400.0).unwrap();
+        assert_eq!(m.location.as_ref().unwrap().north, 40.0);
     }
 
     #[test]

@@ -613,3 +613,81 @@
     }
   }
 }
+
+// Add location: the "which way is north" compass
+.north-field {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  margin-top: 12px;
+}
+
+.north-dial {
+  flex: none;
+  cursor: grab;
+  touch-action: none;
+  border-radius: 50%;
+  outline: none;
+
+  &:active {
+    cursor: grabbing;
+  }
+  &:focus-visible {
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+
+  .dial-ring {
+    fill: var(--bg);
+    stroke: var(--line-strong);
+    stroke-width: 2;
+  }
+  .dial-axis {
+    stroke: var(--line-strong);
+    stroke-width: 2;
+    stroke-dasharray: 3 4;
+  }
+  .dial-y {
+    fill: var(--muted);
+    font-size: 15px;
+  }
+  .dial-n {
+    stroke: var(--accent);
+    stroke-width: 3;
+    stroke-linecap: round;
+  }
+  .dial-knob {
+    fill: var(--accent);
+  }
+  .dial-nlabel {
+    fill: var(--accent-ink);
+    font-size: 13px;
+    font-weight: 700;
+    pointer-events: none;
+  }
+}
+
+.north-side {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+
+  .north-title {
+    font-weight: 600;
+  }
+  .north-input {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+
+    input {
+      width: 64px;
+    }
+    .deg {
+      color: var(--muted);
+    }
+  }
+  p {
+    margin: 2px 0 0;
+  }
+}

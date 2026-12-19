@@ -667,7 +667,8 @@ pub struct SectionPlane {
     pub normal: [f64; 3],
 }
 
-/// Where the model's origin is on Earth (+Y is north).
+/// Where the model's origin is on Earth. By default +Y is true north; `north` turns that, so the model
+/// can sit at any angle and the sun still comes from the right compass direction.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Location {
     pub lat: f64,
@@ -675,6 +676,9 @@ pub struct Location {
     /// meters above sea level at the origin
     #[serde(default)]
     pub elevation: f64,
+    /// degrees clockwise (seen from above) from +Y to true north; 0 means +Y points north
+    #[serde(default)]
+    pub north: f64,
 }
 
 fn meters() -> String {
