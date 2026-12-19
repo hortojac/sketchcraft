@@ -1138,6 +1138,17 @@ impl Model {
                 let (s, r, t) = i.transform.to_scale_rotation_translation();
                 i.transform = glam::DMat4::from_scale_rotation_translation(s * k, r, o + (t - o) * k);
             }
+            // cages and custom axes of groups in the open subtree ride the resize too (#846/#26)
+            for cage in self.cages.iter_mut().filter(|(gid, _)| inside.contains(gid)).map(|(_, c)| c) {
+                for p in &mut cage.points {
+                    *p = (o + (DVec3::from(*p) - o) * k).to_array();
+                }
+            }
+            for grp in self.groups.iter_mut().filter(|(gid, _)| inside.contains(gid)).map(|(_, g)| g) {
+                if let Some(ax) = &mut grp.axes {
+                    ax[0] = (o + (DVec3::from(ax[0]) - o) * k).to_array();
+                }
+            }
             return Ok(());
         }
         for v in self.vertices.values_mut() {
@@ -1151,10 +1162,17 @@ impl Model {
         }
         for a in &mut self.annotations {
             match a {
-                Annotation::Dimension { a, b, offset, .. } => {
+                Annotation::Dimension { a, b, offset, gap, over, .. } => {
                     *a *= k;
                     *b *= k;
                     *offset *= k;
+                    // the extension-line gap and overrun are lengths in metres (#846/#26)
+                    if let Some(g) = gap {
+                        *g *= k;
+                    }
+                    if let Some(o) = over {
+                        *o *= k;
+                    }
                 }
                 Annotation::Text { at, leader, .. } => {
                     *at *= k;
@@ -1176,6 +1194,34 @@ impl Model {
         for c in self.clouds.values_mut() {
             c.points = std::sync::Arc::new(c.points.iter().map(|x| (*x as f64 * k) as f32).collect());
             c.version += 1;
+        }
+        // Model-space metadata that also rides a whole-model resize (#846/#26). Positions scale; unit
+        // directions and face normals do not. Locked groups are included: a unit rescale isn't an edit of a
+        // group, and skipping them would leave the model at two scales.
+        if let Some(ax) = &mut self.axes {
+            ax[0] = (DVec3::from(ax[0]) * k).to_array();
+        }
+        for g in self.groups.values_mut() {
+            if let Some(ax) = &mut g.axes {
+                ax[0] = (DVec3::from(ax[0]) * k).to_array();
+            }
+        }
+        for s in &mut self.sections {
+            s.origin = (DVec3::from(s.origin) * k).to_array();
+        }
+        for cage in self.cages.values_mut() {
+            for p in &mut cage.points {
+                *p = (DVec3::from(*p) * k).to_array();
+            }
+        }
+        for mat in self.materials.values_mut() {
+            if let Some(t) = &mut mat.texture {
+                t.width *= k;
+                t.height *= k;
+                if let Some(o) = &mut t.origin {
+                    *o = (DVec3::from(*o) * k).to_array();
+                }
+            }
         }
         Ok(())
     }
@@ -2747,7 +2793,34 @@ impl Model {
         if gc {
             self.gc();
         }
+        self.prune_dead_refs();
         Ok(())
+    }
+
+    /// Drop references to ids that no longer exist from `classes` (IFC classes) and from every scene's
+    /// hide/isolate lists, so a deleted entity's id can't linger there or be reused by a later id (#846/#25).
+    fn prune_dead_refs(&mut self) {
+        if self.classes.is_empty() && self.views.iter().all(|v| v.hidden.is_none() && v.only.is_none()) {
+            return;
+        }
+        // Take the collections out so `alive` may borrow the rest of the model.
+        let mut classes = std::mem::take(&mut self.classes);
+        let mut views = std::mem::take(&mut self.views);
+        let alive = |id: &Id| {
+            self.faces.contains_key(id) || self.edges.contains_key(id) || self.vertices.contains_key(id) || self.groups.contains_key(id) || self.instances.contains_key(id)
+        };
+        classes.retain(|id, _| alive(id));
+        for v in &mut views {
+            if let Some(h) = &mut v.hidden {
+                h.retain(&alive);
+            }
+            if let Some(o) = &mut v.only {
+                o.retain(&alive);
+            }
+        }
+        drop(alive);
+        self.classes = classes;
+        self.views = views;
     }
 
     /// Merge faces `a` and `b` into one when they lie flat together: the same plane, the same side out, the same group

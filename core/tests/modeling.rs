@@ -1832,6 +1832,21 @@ fn an_environment_leaves_a_users_own_environment_named_group_alone() {
 }
 
 #[test]
+fn deleting_an_entity_clears_its_class_and_scene_lists() {
+    // #846/#25: a deleted id must not linger in `classes` or a scene's isolate list, where a later id could reuse it.
+    let mut e = Engine::new();
+    let f = run(&mut e, json!({"cmd":"rect","from":[0,0,0],"to":[2,2,0]}))["face"].as_u64().unwrap();
+    let grp = run(&mut e, json!({"cmd":"group","ids":[f],"name":"Thing"}))["group"].as_u64().unwrap() as u32;
+    run(&mut e, json!({"cmd":"classify","ids":[grp],"class":"IfcWall"}));
+    run(&mut e, json!({"cmd":"save_view","name":"Scene","eye":[5,-9,3],"target":[0,0,0],"only":[grp]}));
+    assert!(e.model.classes.contains_key(&grp), "classified before delete");
+    assert!(e.model.views.iter().any(|v| v.only.as_ref().is_some_and(|o| o.contains(&grp))), "isolated before delete");
+    run(&mut e, json!({"cmd":"delete","ids":[grp]}));
+    assert!(!e.model.classes.contains_key(&grp), "the class entry is gone");
+    assert!(e.model.views.iter().all(|v| v.only.as_ref().map_or(true, |o| !o.contains(&grp))), "the scene's isolate list no longer names it");
+}
+
+#[test]
 fn environments_build_around_the_model_as_one_undo_step() {
     let mut e = Engine::new();
     box_group(&mut e, [0.0, 0.0, 0.0], [8.0, 10.0, 6.0], "House");
@@ -2765,6 +2780,29 @@ fn resize_model_and_open_group() {
     let big = e.model.vertices.values().filter(|v| v.group.is_none()).map(|v| v.p).fold(DVec3::splat(-1e9), |a, p| a.max(p));
     assert!((big - DVec3::new(4.5, 4.5, 3.0)).length() < 1e-9, "the rest stays put");
     assert!(e.exec_json(&json!({"cmd":"resize","factor":0}).to_string())["ok"] == false);
+}
+
+#[test]
+fn resizing_the_model_scales_section_planes_axes_and_dimension_extensions() {
+    // #846/#26: a whole-model resize must carry model-space metadata, not just geometry. Positions scale;
+    // unit directions and normals do not.
+    let mut e = Engine::new();
+    run(&mut e, json!({"cmd":"rect","from":[0,0,0],"to":[2,2,0]}));
+    run(&mut e, json!({"cmd":"set_axes","origin":[2,0,0],"x":[1,0,0],"y":[0,1,0]}));
+    run(&mut e, json!({"cmd":"section_plane","origin":[1,0,0],"normal":[0,0,1]}));
+    run(&mut e, json!({"cmd":"dimension","from":[0,0,0],"to":[2,0,0],"offset":[0,-0.5,0],"gap":0.1,"over":0.2}));
+    run(&mut e, json!({"cmd":"resize","factor":3}));
+    let ax = e.model.axes.expect("model axes");
+    assert!((DVec3::from(ax[0]) - DVec3::new(6.0, 0.0, 0.0)).length() < 1e-9, "axes origin scaled: {:?}", ax[0]);
+    assert!((DVec3::from(ax[1]) - DVec3::new(1.0, 0.0, 0.0)).length() < 1e-9, "axes red stays a unit direction");
+    let s = &e.model.sections[0];
+    assert!((DVec3::from(s.origin) - DVec3::new(3.0, 0.0, 0.0)).length() < 1e-9, "section origin scaled");
+    assert!((DVec3::from(s.normal) - DVec3::new(0.0, 0.0, 1.0)).length() < 1e-9, "section normal stays unit");
+    let (gap, over) = e.model.annotations.iter().find_map(|a| match a {
+        sketchcraft::model::Annotation::Dimension { gap, over, .. } => Some((gap.unwrap(), over.unwrap())),
+        _ => None,
+    }).expect("dimension");
+    assert!((gap - 0.3).abs() < 1e-9 && (over - 0.6).abs() < 1e-9, "dimension gap/over (metres) scaled by 3: {gap}, {over}");
 }
 
 /// Scenes remember tag visibility, hidden things, the style and the section
