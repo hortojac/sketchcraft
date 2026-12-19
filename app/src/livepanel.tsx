@@ -21,6 +21,7 @@ export function LivePanel({
   setWalk,
   onRender,
   onToast,
+  onLocation,
   name,
   docked = false,
 }: {
@@ -32,6 +33,8 @@ export function LivePanel({
   /** open the Render window on this view */
   onRender: () => void;
   onToast: (text: string, bad?: boolean) => void;
+  /** open Add location (shown when no place is set, so the sun is wrong) */
+  onLocation?: () => void;
   name: string;
   /** in the Previz panel, not floating over the view: no title of its own (the section has one) */
   docked?: boolean;
@@ -120,7 +123,19 @@ export function LivePanel({
       </label>
       <div className="live-sun" aria-live="polite">
         {sun == null ? t("render.sun.finding") : noSun ? t("render.sun.down") : t("render.sun.at").replace("{compass}", () => compassOf(sun.azimuth)).replace("{alt}", () => String(Math.round(sun.altitude)))}
-        {sun && !sun.located && <div className="live-hint">{t("render.sun.noLoc")}</div>}
+        {sun && !sun.located && (
+          <div className="live-hint">
+            {t("render.sun.noLoc")}
+            {onLocation && (
+              <>
+                {" "}
+                <button className="link" onClick={onLocation}>
+                  {t("menu.location")}
+                </button>
+              </>
+            )}
+          </div>
+        )}
       </div>
       <label className="live-row" title={t("live.exposure.tip")}>
         <span>{t("live.exposure").replace("{ev}", () => `${(styles.liveExposure ?? 0) > 0 ? "+" : ""}${(styles.liveExposure ?? 0).toFixed(1)}`)}</span>

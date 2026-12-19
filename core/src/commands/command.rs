@@ -1552,6 +1552,10 @@ pub enum Command {
         #[serde(default = "yes")]
         imagery: bool,
     },
+    /// Georeference the model — set its latitude and longitude so the sun is
+    /// real for that place — without importing any terrain or map imagery.
+    /// The model stays where it is; only the sun changes.
+    SetLocation { lat: f64, lon: f64 },
     /// The component library: files you can place (default folder
     /// ~/Documents/SketchCraft/Library; subfolders are collections).
     Library {

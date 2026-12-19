@@ -1948,6 +1948,7 @@ function ModelingApp() {
       setWalk={() => chooseTool("walk")}
       onRender={() => setShowRender("photo")}
       onToast={say}
+      onLocation={() => setShowLocation(true)}
       name={(currentFile?.split("/").pop() ?? "model").replace(/\.sketchcraft$/, "")}
       docked={docked}
     />
@@ -2701,7 +2702,7 @@ function ModelingApp() {
         )}
         <UpdateCard />
         {PLUGINS_UI && <PluginsMovedNotice onGet={() => openPlugins("browse")} />}
-        {scene && showTimeline && <TimelinePanel scene={scene} run={run} api={api} setTool={chooseTool} onToast={say} onClose={() => setShowTimeline(false)} />}
+        {scene && showTimeline && <TimelinePanel scene={scene} run={run} api={api} setTool={chooseTool} onToast={say} onLocation={() => setShowLocation(true)} onClose={() => setShowTimeline(false)} />}
         {scene && (animateWs || animWindows > 0) && <AnimDriver view={() => api.current} scene={scene} run={run} refresh={refresh} sel={sel} onToast={say} keys={animateWs} />}
         {debugging && <DebugWindow scene={scene} onClose={() => setDebugging(false)} onReport={() => openLink("issues")} />}
         {scene && (animWindows & 1) !== 0 && <DopeSheetWindow scene={scene} run={run} refresh={refresh} sel={sel} onToast={say} onClose={() => setAnim({ sheet: false })} />}
@@ -2885,6 +2886,7 @@ function ModelingApp() {
             run={run}
             onClose={() => setShowRender(false)}
             onToast={say}
+            onLocation={() => setShowLocation(true)}
             startBlender={showRender === "blender"}
             onRenderCraft={photocraftHere ? askRenderCraft : undefined}
           />
@@ -2960,6 +2962,11 @@ function ModelingApp() {
           <LocationDialog
             current={scene?.location}
             onClose={() => setShowLocation(false)}
+            onSet={async (p) => {
+              setShowLocation(false);
+              const r = await run({ cmd: "set_location", ...p });
+              if (r.ok) say(tr("dialog.locDone"));
+            }}
             onAdd={async (p) => {
               setShowLocation(false);
               say(tr("app.fetching"));

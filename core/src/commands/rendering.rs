@@ -323,6 +323,10 @@ impl Engine {
                 let p = crate::geo::add_location(m, lat, lon, size, cells, imagery, &crate::geo::fetch)?;
                 json!({"group": p.group, "elevation": p.elevation, "zoom": p.zoom})
             }
+            Command::SetLocation { lat, lon } => {
+                crate::geo::set_location(m, lat, lon)?;
+                json!({"lat": lat, "lon": lon})
+            }
             Command::Thumbnail { component, asset, path, size } => {
                 use base64::Engine as _;
                 let px = size.clamp(32, 512);
