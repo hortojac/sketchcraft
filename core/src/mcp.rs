@@ -20,7 +20,7 @@ use crate::render::{self, RenderOpts};
 use crate::Engine;
 use base64::Engine as _;
 use serde_json::{json, Value};
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
 use std::path::PathBuf;
 
 const REFERENCE: &str = r#"SketchCraft commands (JSON objects). Units meters, Z up, front of a street usually faces -Y. Add "as":"name" to remember a result id (face, group, instance, first of ids/edges); use "@name" anywhere an id goes.
@@ -142,6 +142,37 @@ pub struct Options {
     pub workspace: Workspace,
 }
 
+/// Largest a single JSON-RPC line may be. Generous for a real message (an embedded texture and the like),
+/// but a hard ceiling so a client that never sends a newline can't make the server buffer without bound.
+const MAX_MSG: u64 = 64 << 20; // 64 MiB
+
+/// Read one newline-terminated message, capped at `max` bytes so a line with no newline can't buffer
+/// without bound (#846/#3). Returns the line (newline trimmed), or None at end of input. A line over the
+/// cap is skipped and the rest of it drained in bounded chunks, so the stream resyncs on the next newline.
+fn read_capped<R: BufRead>(reader: &mut R, max: u64) -> Option<String> {
+    loop {
+        let mut line = String::new();
+        match (&mut *reader).take(max + 1).read_line(&mut line) {
+            Ok(0) | Err(_) => return None, // end of input, or a non-UTF-8 read: stop the server
+            Ok(n) if n as u64 > max => {
+                while !line.ends_with('\n') {
+                    line.clear();
+                    match (&mut *reader).take(max + 1).read_line(&mut line) {
+                        Ok(0) | Err(_) => return None,
+                        Ok(_) => {}
+                    }
+                }
+                // the over-cap message is dropped; read the next one
+            }
+            Ok(_) => {
+                let keep = line.trim_end_matches(['\r', '\n']).len();
+                line.truncate(keep);
+                return Some(line);
+            }
+        }
+    }
+}
+
 /// Run an MCP server over stdin/stdout until it closes.
 pub fn serve(opts: Options) {
     let mut live = match &opts.doc {
@@ -158,9 +189,9 @@ pub fn serve(opts: Options) {
     }
     let _stop = StopHelpers;
     let stdin = std::io::stdin();
+    let mut reader = stdin.lock();
     let mut out = std::io::stdout().lock();
-    for line in stdin.lock().lines() {
-        let Ok(line) = line else { break };
+    while let Some(line) = read_capped(&mut reader, MAX_MSG) {
         let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
         let id = msg.get("id").cloned();
         let method = msg["method"].as_str().unwrap_or("").to_string();
@@ -436,6 +467,20 @@ fn call(live: &mut Live, caller: &Caller, params: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_capped_skips_an_oversized_line_and_keeps_reading() {
+        // #846/#3: a line longer than the cap is dropped (not buffered whole), and the reader resyncs on the
+        // next newline. A final line without a trailing newline still reads.
+        let mut input: Vec<u8> = std::iter::repeat(b'x').take(100).collect();
+        input.push(b'\n');
+        input.extend_from_slice(b"hello\r\n");
+        input.extend_from_slice(b"world"); // no trailing newline
+        let mut r = std::io::Cursor::new(input);
+        assert_eq!(read_capped(&mut r, 16).as_deref(), Some("hello"), "over-cap line skipped, next read; CRLF trimmed");
+        assert_eq!(read_capped(&mut r, 16).as_deref(), Some("world"), "a final newline-less line still reads");
+        assert_eq!(read_capped(&mut r, 16), None, "then end of input");
+    }
 
     #[test]
     fn every_tool_declares_all_four_annotation_hints() {
