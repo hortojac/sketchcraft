@@ -189,6 +189,7 @@ impl Command {
                 | Command::Redo
                 | Command::Render { .. }
                 | Command::Save { .. }
+                | Command::FileStatus { .. }
                 | Command::ModelText
                 | Command::ExportObj { .. }
                 | Command::ExportGlb { .. }
@@ -1257,7 +1258,13 @@ impl Engine {
             }
             Ok(Err(e)) => {
                 restore(self, saved);
-                json!({"ok": false, "error": e.to_string()})
+                let mut v = json!({"ok": false, "error": e.to_string()});
+                // a save refused because the file changed on disk: the app asks the person what to do (see `Save`)
+                if let Some(c) = e.downcast_ref::<files::FileConflict>() {
+                    v["conflict"] = json!(c.kind());
+                    v["found"] = json!(c.found.map(|s| s.to_token()));
+                }
+                v
             }
             Err(panic) if crate::deadline::is_exceeded(&*panic) => {
                 restore(self, saved);
@@ -1420,7 +1427,7 @@ impl Engine {
         match cmd {
             c @ (
                 Command::New { .. } | Command::Rect { .. } | Command::Polygon { .. } | Command::Polygons { .. } | Command::Line { .. } |
-                Command::Circle { .. } | Command::Torus { .. } | Command::Arc { .. } | Command::Spline { .. } | Command::Bezier { .. } | Command::CurvePoints { .. } | Command::CurveEdit { .. } | Command::MakeFaces { .. } | Command::Flatten { .. } | Command::Offset { .. } | Command::FollowMe { .. } | Command::Loft(_) |
+                Command::Circle { .. } | Command::Torus { .. } | Command::Arc { .. } | Command::Spline { .. } | Command::Bezier { .. } | Command::CurvePoints { .. } | Command::CurveEdit { .. } | Command::MakeFaces { .. } | Command::Flatten { .. } | Command::Offset { .. } | Command::FollowMe { .. } | Command::Loft(_) | Command::Scad { .. } |
                 Command::Pushpull { .. } | Command::Move { .. } | Command::Rotate { .. } | Command::Scale { .. } |
                 Command::Duplicate { .. } | Command::Array { .. } | Command::Delete { .. } | Command::Reverse { .. }
             ) => self.run_draw(c),
@@ -1486,7 +1493,7 @@ impl Engine {
                 Command::Finish { .. } | Command::Options { .. } | Command::Report { .. }
             ) => self.run_annotate(c),
             c @ (
-                Command::Save { .. } | Command::ModelText | Command::Open { .. } | Command::ExportGlb { .. } | Command::ExportWeb { .. } | Command::ExportFbx { .. } | Command::ExportStl { .. } | Command::Export3mf { .. } |
+                Command::Save { .. } | Command::FileStatus { .. } | Command::ModelText | Command::Open { .. } | Command::ExportGlb { .. } | Command::ExportWeb { .. } | Command::ExportFbx { .. } | Command::ExportStl { .. } | Command::Export3mf { .. } |
                 Command::ImportDxf { .. } | Command::ImportDwg { .. } | Command::ExportDwg { .. } |
                 Command::ExportIfc { .. } | Command::ExportDae { .. } | Command::ExportDxf { .. } | Command::ExportViewDxf { .. } |
                 Command::ExportPdf { .. } | Command::ImportObj { .. } | Command::ImportSkp { .. } | Command::ImportLayout { .. } | Command::ImportSketchcraft { .. } |

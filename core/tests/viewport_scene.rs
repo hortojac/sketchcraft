@@ -72,6 +72,33 @@ fn ink(e: &Engine, s: u64) -> Vec<[i64; 4]> {
     out
 }
 
+/// How many filled paths (the solid faces of a section cut) the page draws.
+fn caps(e: &Engine, s: u64) -> usize {
+    fn walk(p: &Prim, n: &mut usize) {
+        match p {
+            Prim::Path(path) if path.fill.is_some() => *n += 1,
+            Prim::Group(g) => g.children.iter().for_each(|c| walk(c, n)),
+            _ => {}
+        }
+    }
+    let page = e.sheet_page_fresh(s as u32).unwrap();
+    let mut n = 0;
+    page.items.iter().for_each(|p| walk(p, &mut n));
+    n
+}
+
+#[test]
+fn a_section_scene_viewport_fills_the_cut_faces() {
+    // #811: a scene carrying a section cut reads like a section in Layout — its sliced faces are filled solid, not
+    // left as an open hole. A scene with no cut fills nothing.
+    let (mut e, s, ..) = model();
+    viewport(&mut e, s, "cut", false);
+    assert!(caps(&e, s) >= 1, "the section scene fills its cut faces");
+    let s2 = ok(&mut e, json!({"cmd": "sheet_add", "paper": "a3"}))["sheet"].as_u64().unwrap();
+    viewport(&mut e, s2, "both", false);
+    assert_eq!(caps(&e, s2), 0, "a scene with no section fills nothing");
+}
+
 /// The picture's pixels (a raster viewport).
 fn picture(e: &Engine, s: u64) -> Vec<u8> {
     fn walk(p: &Prim, out: &mut Vec<u8>) {

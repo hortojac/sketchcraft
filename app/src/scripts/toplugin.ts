@@ -93,6 +93,51 @@ ${ask}${build}
 `;
 }
 
+function openscad(s: Script, name: string): string {
+  const params = readParams(s.code);
+  const ask = params.length
+    ? `  const __values = await ask({
+    title: ${js(name)},
+    fields: [
+${params.map((p) => `      ${js(field(p))},`).join("\n")}
+    ],
+  });
+  if (!__values) return; // cancelled
+`
+    : "";
+  // the OpenSCAD source is handed over as it is; the form's answers go as parameter overrides, not pasted into the code
+  const call = `    await run({ cmd: "scad", source: ${js(s.code)}, overrides: ${params.length ? "__values" : "{}"} });
+`;
+  const build = s.object
+    ? `  const __group = (await run({ cmd: "begin_group", name: ${js(name)} })).group;
+  try {
+${call}  } catch (e) {
+    await run({ cmd: "delete", ids: [__group] });
+    throw e;
+  }
+  for (let i = 0; i < 50; i++) {
+    const open = (await run({ cmd: "info" })).active_group;
+    if (open === __group || open == null) break;
+    await run({ cmd: "end_group" });
+  }
+  const made = await run({ cmd: "entities" });
+  await run({ cmd: "end_group" });
+  if (["faces", "edges", "groups", "instances"].some((k) => (made[k] || []).length > 0)) await run({ cmd: "make_component", ids: [__group], name: ${js(name)} });
+  else await run({ cmd: "delete", ids: [__group] });
+`
+    : call;
+  return `// ${name.replace(/[\r\n\u2028\u2029]+/g, " ")}: made from an OpenSCAD script in SketchCraft (Window › Scripts).
+sketchcraft.command("run", async (ctx) => {
+  const { ask } = ctx;
+  const run = async (cmd) => {
+    const r = await ctx.run(cmd);
+    if (!r || !r.ok) throw new Error(String((r && r.error) || "that did not work"));
+    return r;
+  };
+${ask}${build}});
+`;
+}
+
 function ruby(s: Script, name: string): string {
   const params = readParams(s.code);
   // a whole number is asked for as one, unless the value moves in smaller steps
@@ -119,6 +164,7 @@ ${ask}${withAnswers(s.code, params, answer)}
 /** The plugin's files, by name. `app` is this SketchCraft's version: the oldest one the plugin is known to work with. */
 export function pluginFiles(s: Script, about: About, app: string): Record<string, string> {
   const isRuby = s.lang === "ruby";
+  const isScad = s.lang === "openscad";
   const name = about.name.trim();
   const manifest = {
     name,
@@ -128,5 +174,6 @@ export function pluginFiles(s: Script, about: About, app: string): Record<string
     ...(/^\d+\.\d+\.\d+$/.test(app) ? { requires: app } : {}),
     ...(isRuby ? { ruby: true, entry: ["script.rb"], commands: [] } : { commands: [{ id: "run", label: name }] }),
   };
-  return { "plugin.json": `${JSON.stringify(manifest, null, 2)}\n`, ...(isRuby ? { "script.rb": ruby(s, name) } : { "main.js": javascript(s, name) }) };
+  const main = isScad ? openscad(s, name) : javascript(s, name);
+  return { "plugin.json": `${JSON.stringify(manifest, null, 2)}\n`, ...(isRuby ? { "script.rb": ruby(s, name) } : { "main.js": main }) };
 }

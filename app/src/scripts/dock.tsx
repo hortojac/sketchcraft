@@ -19,6 +19,7 @@ const NUDGE = 24;
 const LANGS: [Lang, string][] = [
   ["javascript", "JavaScript"],
   ["ruby", "SketchUp Ruby"],
+  ["openscad", "OpenSCAD"],
 ];
 type Say = (text: string, bad?: boolean) => void;
 const fill = (text: string, vars: Record<string, string | number>) => Object.entries(vars).reduce((s, [k, v]) => s.replace(`{${k}}`, () => String(v)), text);
@@ -207,7 +208,7 @@ export function ScriptsDock({ scene, sel, runner, values, showValues, reloadPlug
   const openFile = async (f: File | undefined) => {
     if (!f) return;
     if (f.size > MAX_CODE) return onToast(t("scripts.tooBig"), true);
-    addScript({ name: f.name.replace(/\.(rb|js|mjs)$/i, "").slice(0, 80), lang: /\.rb$/i.test(f.name) ? "ruby" : "javascript", code: (await f.text()).replace(/\r\n/g, "\n") });
+    addScript({ name: f.name.replace(/\.(rb|js|mjs|scad)$/i, "").slice(0, 80), lang: /\.rb$/i.test(f.name) ? "ruby" : /\.scad$/i.test(f.name) ? "openscad" : "javascript", code: (await f.text()).replace(/\r\n/g, "\n") });
   };
   const remove = async () => {
     if (script && (await confirm(t("scripts.delete"), fill(t("scripts.deleteHint"), { name: script.name || t("scripts.untitled") }), t("scripts.delete")))) removeScript(script.id);
@@ -252,7 +253,7 @@ export function ScriptsDock({ scene, sel, runner, values, showValues, reloadPlug
         {state.list.map((s) => (
           <button key={s.id} className={s.id === script?.id ? "sd-item on" : "sd-item"} aria-current={s.id === script?.id || undefined} onClick={() => pickScript(s.id)}>
             <span>{s.name || t("scripts.untitled")}</span>
-            <small>{s.lang === "ruby" ? "Ruby" : "JavaScript"}</small>
+            <small>{s.lang === "ruby" ? "Ruby" : s.lang === "openscad" ? "OpenSCAD" : "JavaScript"}</small>
           </button>
         ))}
       </nav>
@@ -282,7 +283,7 @@ export function ScriptsDock({ scene, sel, runner, values, showValues, reloadPlug
           <button className="btn small" onClick={() => file.current?.click()}>
             {t("scripts.open")}
           </button>
-          <input ref={file} type="file" accept=".js,.mjs,.rb" hidden data-testid="script-file" onChange={(e) => (void openFile(e.target.files?.[0]), (e.target.value = ""))} />
+          <input ref={file} type="file" accept=".js,.mjs,.rb,.scad" hidden data-testid="script-file" onChange={(e) => (void openFile(e.target.files?.[0]), (e.target.value = ""))} />
           {script && (
             <>
               <button className="btn small" data-testid="script-to-plugin" onClick={() => setSaving(true)}>

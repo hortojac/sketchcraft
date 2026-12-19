@@ -230,6 +230,157 @@ fn stamp_of(m: &std::fs::Metadata) -> FileStamp {
     FileStamp { mtime: m.modified().ok(), len: m.len(), id, sig: 0 }
 }
 
+/// The version of a person's model file that a protected save expects to find (see `Command::Save`): its stamp (time,
+/// size, identity) and a hash of every byte. Unlike `FileStamp`'s quick fingerprint, every change to the content shows,
+/// wherever it is in the file, and a file that couldn't be read is never taken for any version.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileVersion {
+    /// time, size and identity (its fingerprint is not used: `hash` covers the content)
+    meta: FileStamp,
+    hash: u128,
+}
+
+/// The tag of a version's text form (tokens with another tag, like the v1 partial fingerprint, match nothing).
+const VERSION_TAG: &str = "v2";
+
+/// FNV-1a, 128 bits, over every byte (its prime is 2^88 + 0x13B, so the multiply is a shift and a small product).
+fn hash_more(mut h: u128, bytes: &[u8]) -> u128 {
+    for b in bytes {
+        h ^= *b as u128;
+        h = (h << 88).wrapping_add(h.wrapping_mul(0x13B));
+    }
+    h
+}
+const HASH_START: u128 = 0x6c62272e07bb014262b821756295c58d;
+
+impl FileVersion {
+    fn of(meta: FileStamp, bytes: &[u8]) -> FileVersion {
+        FileVersion { meta: FileStamp { sig: 0, ..meta }, hash: hash_more(HASH_START, bytes) }
+    }
+
+    /// Accept only tokens this build could have written.
+    pub(crate) fn from_token(token: &str) -> Option<Self> {
+        use std::time::{Duration, UNIX_EPOCH};
+        let mut parts = token.strip_prefix(VERSION_TAG)?.strip_prefix(':')?.split(':');
+        let mtime = match parts.next()? {
+            "-" => None,
+            time => {
+                let ns = time.parse::<i128>().ok()?.unsigned_abs();
+                let d = Duration::new((ns / 1_000_000_000).try_into().ok()?, (ns % 1_000_000_000) as u32);
+                Some(if time.starts_with('-') { UNIX_EPOCH.checked_sub(d)? } else { UNIX_EPOCH.checked_add(d)? })
+            }
+        };
+        let meta = FileStamp { mtime, len: parts.next()?.parse().ok()?, id: parts.next()?.parse().ok()?, sig: 0 };
+        let v = Self { meta, hash: u128::from_str_radix(parts.next()?, 16).ok()? };
+        (v.to_token() == token).then_some(v)
+    }
+
+    pub(crate) fn same_content(&self, other: &Self) -> bool {
+        self.meta.len == other.meta.len && self.hash == other.hash
+    }
+
+    /// The version as an opaque line of text, for a program that keeps it between calls (the app keeps the version of the
+    /// file it opened, and hands it back when it saves): `v2:<mtime ns since 1970, or ->:<size>:<identity>:<hash>`.
+    pub fn to_token(&self) -> String {
+        let mtime = match self.meta.mtime {
+            Some(t) => match t.duration_since(std::time::UNIX_EPOCH) {
+                Ok(d) => d.as_nanos().to_string(),
+                Err(e) => format!("-{}", e.duration().as_nanos()),
+            },
+            None => "-".into(),
+        };
+        format!("{VERSION_TAG}:{mtime}:{}:{}:{:032x}", self.meta.len, self.meta.id, self.hash)
+    }
+}
+
+/// For the background check only. Save always reads the whole file, even when the metadata matches.
+pub(crate) fn poll_version(path: &Path, stamp: FileVersion, seen: Option<FileVersion>) -> Result<Option<FileVersion>, String> {
+    let meta = match std::fs::metadata(path) {
+        Ok(m) if m.is_file() => stamp_of(&m),
+        Ok(_) => return Err("it isn't a file".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    if meta == stamp.meta {
+        return Ok(Some(stamp));
+    }
+    if seen.is_some_and(|v| meta == v.meta) {
+        return Ok(seen);
+    }
+    file_version(path)
+}
+
+/// The version of the file at `path` now, reading all of it. Ok(None): there is no file there (only "not found" means
+/// that). Err: it couldn't be read whole, or it changed while it was being read: nobody can say which version it is.
+pub fn file_version(path: &Path) -> Result<Option<FileVersion>, String> {
+    use std::io::Read;
+    let mut f = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let before = f.metadata().map_err(|e| e.to_string())?;
+    if !before.is_file() {
+        return Err("it isn't a file".into());
+    }
+    let (mut h, mut n, mut buf) = (HASH_START, 0u64, vec![0u8; 1 << 20]);
+    loop {
+        match f.read(&mut buf) {
+            Ok(0) => break,
+            Ok(k) => {
+                h = hash_more(h, &buf[..k]);
+                n += k as u64;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    let meta = stamp_of(&before);
+    let after = f.metadata().ok().map(|m| stamp_of(&m));
+    // the name may now lead to another file (one put in its place by a rename), with the old one still open here
+    let named = std::fs::metadata(path).ok().map(|m| stamp_of(&m));
+    if !read_steadily(meta, after, named, n) {
+        return Err("it changed while it was being read".into());
+    }
+    Ok(Some(FileVersion { meta, hash: h }))
+}
+
+/// A whole read of a file stands for the file at its path: the open file looked the same before and `after` the read,
+/// all `n` bytes of it were read, and the path still leads to that same file (`named`: time, size and identity), not one
+/// another program renamed into its place while it was being read.
+fn read_steadily(before: FileStamp, after: Option<FileStamp>, named: Option<FileStamp>, n: u64) -> bool {
+    after == Some(before) && named == Some(before) && n == before.len
+}
+
+/// Read a whole file and the version of exactly the bytes read: time, size and identity from the same open file (before
+/// and after the read, and the name still leading to it), the hash from the bytes. A file that changed while it was read
+/// is read once more (the first read let go of first); when it changes again, the bytes come with no version.
+pub fn read_versioned(path: &Path) -> std::io::Result<(Vec<u8>, Option<FileVersion>)> {
+    use std::io::Read;
+    for attempt in 0..2 {
+        let mut f = std::fs::File::open(path)?;
+        let before = stamp_of(&f.metadata()?);
+        let mut bytes = Vec::with_capacity(usize::try_from(before.len).unwrap_or(0).min(1 << 30));
+        f.read_to_end(&mut bytes)?;
+        let after = f.metadata().ok().map(|m| stamp_of(&m));
+        // the name may now lead to another file (one put in its place by a rename), with the old one still open here
+        let named = std::fs::metadata(path).ok().map(|m| stamp_of(&m));
+        if read_steadily(before, after, named, bytes.len() as u64) {
+            let v = FileVersion::of(before, &bytes);
+            return Ok((bytes, Some(v)));
+        }
+        if attempt == 1 {
+            return Ok((bytes, None));
+        }
+    }
+    unreachable!()
+}
+
+/// The version of what `write_atomic_guarded` wrote: the stamp it answered and the bytes it was given.
+pub fn written_version(stamp: Option<FileStamp>, bytes: &[u8]) -> Option<FileVersion> {
+    stamp.map(|s| FileVersion::of(s, bytes))
+}
+
 /// The stamp of the file at `path` (None: no such file).
 pub fn file_stamp(path: &Path) -> Option<FileStamp> {
     // a file that can't be opened (no permission) still has a stamp from its metadata, without the fingerprint
@@ -346,8 +497,9 @@ pub fn write_atomic_guarded(path: impl AsRef<Path>, bytes: &[u8], guard: impl Fn
         let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
-        let stamp = f.metadata().ok().map(|m| FileStamp { sig: sig_of_bytes(bytes), ..stamp_of(&m) });
         drop(f);
+        // the stamp is taken once the file is closed (Windows settles its last-write time only then)
+        let stamp = std::fs::metadata(&tmp).ok().map(|m| FileStamp { sig: sig_of_bytes(bytes), ..stamp_of(&m) });
         // the replacement keeps the mode the person gave the old file
         if let Ok(old) = std::fs::metadata(path) {
             std::fs::set_permissions(&tmp, old.permissions()).ok();
@@ -372,6 +524,30 @@ pub fn write_atomic_guarded(path: impl AsRef<Path>, bytes: &[u8], guard: impl Fn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file another program renames into place while the old one is being read (still open here, unchanged) is not
+    /// the version that was read: the path leads to another file now, even with the same size and time.
+    #[test]
+    fn a_read_does_not_stand_for_a_file_renamed_into_place_meanwhile() {
+        let d = TempDir::new("sc-safety").unwrap();
+        let (path, theirs) = (d.path().join("m.sketchcraft"), d.path().join("theirs.tmp"));
+        std::fs::write(&path, b"mine, version one").unwrap();
+        std::fs::write(&theirs, b"their version two").unwrap();
+        let open = std::fs::File::open(&path).unwrap();
+        let before = stamp_of(&open.metadata().unwrap());
+        // their file gets the same time as the one being read: only its identity tells them apart
+        std::fs::File::options().write(true).open(&theirs).unwrap().set_modified(open.metadata().unwrap().modified().unwrap()).unwrap();
+        let unchanged = Some(stamp_of(&std::fs::metadata(&path).unwrap()));
+        assert!(read_steadily(before, Some(before), unchanged, before.len), "nothing happened: the read stands");
+        std::fs::rename(&theirs, &path).unwrap();
+        let after = Some(stamp_of(&open.metadata().unwrap()));
+        assert_eq!(after, Some(before), "the open file itself didn't change");
+        let named = Some(stamp_of(&std::fs::metadata(&path).unwrap()));
+        #[cfg(unix)]
+        assert!(!read_steadily(before, after, named, before.len), "the path leads to their file now");
+        assert!(!read_steadily(before, after, None, before.len), "nothing at the path: not that version either");
+        assert!(!read_steadily(before, after, Some(before), before.len - 1), "a short read");
+    }
     #[test]
     fn temp_dirs_are_unique_private_and_removed() {
         let (a, b) = (TempDir::new("sc-safety").unwrap(), TempDir::new("sc-safety").unwrap());

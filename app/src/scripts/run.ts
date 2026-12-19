@@ -51,6 +51,20 @@ const TAIL = "\n})(); } catch (e) { const n = (e && e.__line) || __at(e); throw 
 export function asPlugin(s: Script): Plugin {
   const base = { id: RUNNER_ID, name: s.name, builtin: false, commands: [{ id: "run", label: s.name }] };
   if (s.lang === "ruby") return { ...base, code: "", ruby: true, files: { "script.rb": `UI.menu("Plugins").add_item("Run") { ${s.code}\n}` }, entry: ["script.rb"] };
+  // OpenSCAD runs in the engine: a tiny command wrapper hands the source to the `scad` command, which builds the solid.
+  // Its error carries the OpenSCAD line as "@line@what went wrong" (readError understands it), so a mistake underlines
+  // the right line.
+  if (s.lang === "openscad")
+    return {
+      ...base,
+      code: [
+        'sketchcraft.command("run", async (__ctx) => {',
+        `  const r = await __ctx.run({ cmd: "scad", source: ${JSON.stringify(s.code)} });`,
+        '  if (!r || !r.ok) throw new Error(String((r && r.error) || "that did not work"));',
+        '  if (r.echo && Array.isArray(r.echo) && r.echo.length) __ctx.show({ text: r.echo.join("\\n") });',
+        "});",
+      ].join("\n"),
+    };
   return { ...base, code: `${HEAD}\n${s.code}${TAIL}` };
 }
 
@@ -75,7 +89,7 @@ export function carried(i: Placed | undefined): Script | null {
   const a = i?.attrs;
   if (!a?.[ATTR.id] || typeof a[ATTR.code] !== "string" || a[ATTR.code].length > MAX_KEPT_CODE) return null;
   const lang = a[ATTR.lang];
-  if (lang !== "javascript" && lang !== "ruby") return null;
+  if (lang !== "javascript" && lang !== "ruby" && lang !== "openscad") return null;
   return { id: a[ATTR.id].slice(0, 60), name: (a[ATTR.name] ?? "").slice(0, 80), lang, code: a[ATTR.code], object: true };
 }
 
