@@ -2742,6 +2742,29 @@ fn resize_model_and_open_group() {
     assert!(e.exec_json(&json!({"cmd":"resize","factor":0}).to_string())["ok"] == false);
 }
 
+#[test]
+fn resizing_the_model_scales_section_planes_axes_and_dimension_extensions() {
+    // #846/#26: a whole-model resize must carry model-space metadata, not just geometry. Positions scale;
+    // unit directions and normals do not.
+    let mut e = Engine::new();
+    run(&mut e, json!({"cmd":"rect","from":[0,0,0],"to":[2,2,0]}));
+    run(&mut e, json!({"cmd":"set_axes","origin":[2,0,0],"x":[1,0,0],"y":[0,1,0]}));
+    run(&mut e, json!({"cmd":"section_plane","origin":[1,0,0],"normal":[0,0,1]}));
+    run(&mut e, json!({"cmd":"dimension","from":[0,0,0],"to":[2,0,0],"offset":[0,-0.5,0],"gap":0.1,"over":0.2}));
+    run(&mut e, json!({"cmd":"resize","factor":3}));
+    let ax = e.model.axes.expect("model axes");
+    assert!((DVec3::from(ax[0]) - DVec3::new(6.0, 0.0, 0.0)).length() < 1e-9, "axes origin scaled: {:?}", ax[0]);
+    assert!((DVec3::from(ax[1]) - DVec3::new(1.0, 0.0, 0.0)).length() < 1e-9, "axes red stays a unit direction");
+    let s = &e.model.sections[0];
+    assert!((DVec3::from(s.origin) - DVec3::new(3.0, 0.0, 0.0)).length() < 1e-9, "section origin scaled");
+    assert!((DVec3::from(s.normal) - DVec3::new(0.0, 0.0, 1.0)).length() < 1e-9, "section normal stays unit");
+    let (gap, over) = e.model.annotations.iter().find_map(|a| match a {
+        sketchcraft::model::Annotation::Dimension { gap, over, .. } => Some((gap.unwrap(), over.unwrap())),
+        _ => None,
+    }).expect("dimension");
+    assert!((gap - 0.3).abs() < 1e-9 && (over - 0.6).abs() < 1e-9, "dimension gap/over (metres) scaled by 3: {gap}, {over}");
+}
+
 /// Scenes remember tag visibility, hidden things, the style and the section
 /// cut; a camera-only scene leaves them alone.
 #[test]
