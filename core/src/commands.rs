@@ -1145,7 +1145,7 @@ impl Engine {
         // else (repeat commands such as `array`, and anything an agent or a plugin runs) is held to MAX_GROWTH
         let grow_cap = if self.untrusted {
             crate::model::MAX_GROWTH
-        } else if matches!(cmd, Command::ImportObj { .. } | Command::ImportSkp { .. } | Command::ImportLayout { .. } | Command::ImportSketchcraft { .. } | Command::ImportDxf { .. } | Command::ImportDwg { .. } | Command::ImportFbx { .. } | Command::ImportIfc { .. } | Command::ImportCloud { .. } | Command::ImportScan { .. } | Command::TerrainGrid { .. } | Command::TerrainFromContours { .. } | Command::Open { .. }) {
+        } else if matches!(cmd, Command::ImportObj { .. } | Command::ImportSkp { .. } | Command::ImportLayout { .. } | Command::ImportSketchcraft { .. } | Command::ImportDxf { .. } | Command::ImportDwg { .. } | Command::ImportFbx { .. } | Command::ImportGltf { .. } | Command::ImportIfc { .. } | Command::ImportCloud { .. } | Command::ImportScan { .. } | Command::TerrainGrid { .. } | Command::TerrainFromContours { .. } | Command::Open { .. }) {
             crate::model::MAX_ENTITIES
         } else {
             crate::model::MAX_GROWTH
@@ -1498,7 +1498,7 @@ impl Engine {
                 Command::ExportIfc { .. } | Command::ExportDae { .. } | Command::ExportDxf { .. } | Command::ExportViewDxf { .. } |
                 Command::ExportPdf { .. } | Command::ImportObj { .. } | Command::ImportSkp { .. } | Command::ImportLayout { .. } | Command::ImportSketchcraft { .. } |
                 Command::ImportCloud { .. } | Command::CloudData { .. } | Command::Cloud { .. } |
-                Command::ImportIfc { .. } | Command::ImportFbx { .. } | Command::ExportObj { .. }
+                Command::ImportIfc { .. } | Command::ImportFbx { .. } | Command::ImportGltf { .. } | Command::ExportObj { .. }
             ) => self.run_files(c),
             c @ (
                 Command::Plugins { .. } | Command::PluginEnable { .. } | Command::PluginNetwork { .. } | Command::PluginFetch { .. } | Command::InstallPlugin { .. } |

@@ -2366,7 +2366,7 @@ function ModelingApp() {
               <MenuBar menus={menusFor(wsId)} actions={menuActions} plugins={pluginEntries} onOpenPlugins={() => void loadPlugins().then(setPlugins, () => {})} />
             </div>
           )}
-          <input ref={fileRef} type="file" accept=".obj,.skp,.layout,.fbx,.dxf" hidden onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} />
+          <input ref={fileRef} type="file" accept=".obj,.skp,.layout,.gltf,.glb,.fbx,.dxf" hidden onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} />
         </header>
       ) : (
         <header className="topbar" ref={topbar} data-tauri-drag-region>
@@ -2415,7 +2415,7 @@ function ModelingApp() {
             <button className="icon-btn" title={`${tr("app.redoTip")}${scene?.redo_origin && scene.redo_origin !== "you" ? tr("app.redoFrom").replace("{origin}", () => String(scene.redo_origin)) : ""}`} onClick={() => run({ cmd: "redo" })}>
               <Icons.redo />
             </button>
-            <input ref={fileRef} type="file" accept=".obj,.skp,.layout,.fbx,.dxf" hidden onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} />
+            <input ref={fileRef} type="file" accept=".obj,.skp,.layout,.gltf,.glb,.fbx,.dxf" hidden onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} />
             <button className="btn primary" onClick={() => setShowRender("photo")} title={tr("app.renderTip")}>
               <Icons.camera /> <span className="btn-label">{tr("app.render")}</span>
             </button>

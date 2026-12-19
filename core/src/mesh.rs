@@ -30,6 +30,14 @@ impl<'a> Mesh<'a> {
         Mesh { m, group, points: HashMap::new(), edges: HashMap::new(), seen: Default::default(), faces: 0, skipped: 0 }
     }
 
+    /// Start an independent mesh without smoothing all preceding groups again.
+    /// Keep the edge map for the single smoothing pass in finish().
+    pub(crate) fn start_group(&mut self, group: Id) {
+        self.group = Some(group);
+        self.points.clear();
+        self.seen.clear();
+    }
+
     /// An error once there is more in the model than it may hold: an import says so right away, instead of building all of
     /// a model that is refused once it's whole.
     pub fn check_size(&self) -> anyhow::Result<()> {

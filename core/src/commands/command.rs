@@ -2264,6 +2264,17 @@ pub enum Command {
         #[serde(default)]
         name: Option<String>,
     },
+    /// Self-contained glTF 2.0 (.gltf or .glb), by path or base64.
+    ImportGltf {
+        #[serde(default)]
+        path: Option<String>,
+        #[serde(default)]
+        data: Option<String>,
+        #[serde(default)]
+        at: [f64; 3],
+        #[serde(default)]
+        name: Option<String>,
+    },
     /// File > Import of a .sketchcraft model into the open one: `path`, or the file's text in `data`. It comes in as one
     /// component named after the file (or `name`) with its groups, nested components, materials and tags (#443).
     ImportSketchcraft {

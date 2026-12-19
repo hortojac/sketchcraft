@@ -95,18 +95,27 @@ says which one and why.
 
 | Format | From | Notes |
 | --- | --- | --- |
-| `.sketchcraft` | SketchCraft | your own models (**Import…** is named for it: **Import SketchCraft, SketchUp, LayOut, CAD or OBJ…**) |
+| `.sketchcraft` | SketchCraft | your own models (**Import…** is named for it: **Import SketchCraft, SketchUp, glTF/GLB, LayOut, CAD or OBJ…**) |
 | `.skp` | SketchUp 6 to 8 and 2013 onward | geometry, groups, components, colors and textures |
 | `.layout` | SketchUp LayOut | each page becomes editable linework, labels, dimensions, filled shapes and picture faces; layers become tags |
 | `.dwg`, `.dxf` | AutoCAD and most CAD apps | DXF works on its own. DWG needs a free helper (below) |
 | `.ifc` | Revit, ArchiCAD and other BIM apps | needs a free helper (below). Each element becomes a group, tagged by storey |
+| `.gltf`, `.glb` | glTF 2.0 | static triangle meshes with embedded buffers and images |
 | `.fbx`, `.obj` | Blender, game and 3D apps | |
 | `.ply`, `.las`, `.xyz`, `.pts` | 3D scans | point clouds in color; drawing tools snap to scan points |
 
 **File › Open…** of a `.skp` starts from the camera SketchUp saved with it (where it stood, where it looked), so
 the model looks as it did in SketchUp. **Import…** keeps your current view. Pictures sit where SketchUp puts them, and
 a component shaped like a hole (a socket, a bench dog hole) shows its face with the outline cut out, so you can see into it.
-After importing from SketchUp, OBJ or FBX, **Tools › Mesh › Merge by distance** joins points that sit on top of each other.
+
+You can also drop a **glTF 2.0** file on the view. The selected scene comes in as one component, with
+nested groups for the nodes. Meshes keep their placement, base colors, blend opacity, roughness, metalness
+and first UV set with embedded PNG or JPEG base-color textures. For a file with separate images or a
+`.bin` file, export a self-contained GLB or glTF with embedded resources first.
+Animation, skinning, morph targets, lights and cameras are left out. Compressed meshes and sparse accessors
+are not supported.
+
+After importing from SketchUp, glTF, OBJ or FBX, **Tools › Mesh › Merge by distance** joins points that sit on top of each other.
 
 A SketchUp LayOut `.layout` file opens as a new, unsaved SketchCraft model and the Layout workspace opens with it: every
 page is a sheet showing the page at its own size, with its text and dimensions as editable items on the paper. The page's
