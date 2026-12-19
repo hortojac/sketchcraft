@@ -224,7 +224,7 @@ export interface Scene {
   /** Classifier: IFC type by group / placement id */
   classes?: Record<string, string>;
   /** geo-location of the origin */
-  location?: { lat: number; lon: number; elevation: number } | null;
+  location?: { lat: number; lon: number; elevation: number; north?: number } | null;
   /** the ready-made setting around the model (suburban, city, park, desert, waterfront, studio) */
   environment?: string | null;
   /** the HDRI the renders are lit by: `id` changes when the picture does (its data is asked for with `hdri_info`) */

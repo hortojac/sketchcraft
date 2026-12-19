@@ -1,8 +1,68 @@
 // Smaller dialogs: drawing sheets and the model's location.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { exec, type Scene } from "./engine";
 import { Sheet, SheetHead } from "./sheet";
 import { useLocale } from "./locale";
+
+/**
+ * A compass you drag to say which way true north is: the green +Y axis points up, and the N needle sits at
+ * `north` degrees clockwise from it. Dragging (or arrow keys) turns N; the model never moves.
+ */
+function NorthDial({ north, onChange, label }: { north: number; onChange: (deg: number) => void; label: string }) {
+  const ref = useRef<SVGSVGElement>(null);
+  const C = 70;
+  const R = 54;
+  const fromPointer = (clientX: number, clientY: number) => {
+    const svg = ref.current;
+    if (!svg) return;
+    const rect = svg.getBoundingClientRect();
+    const x = ((clientX - rect.left) / rect.width) * 140 - C;
+    const y = ((clientY - rect.top) / rect.height) * 140 - C;
+    if (x === 0 && y === 0) return;
+    const deg = Math.round(((Math.atan2(x, -y) * 180) / Math.PI + 360) % 360);
+    onChange(deg);
+  };
+  const rad = (north * Math.PI) / 180;
+  const nx = C + R * Math.sin(rad);
+  const ny = C - R * Math.cos(rad);
+  const nudge = (d: number) => onChange((Math.round(north) + d + 360) % 360);
+  return (
+    <svg
+      ref={ref}
+      className="north-dial"
+      viewBox="0 0 140 140"
+      width={116}
+      height={116}
+      role="slider"
+      tabIndex={0}
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={359}
+      aria-valuenow={Math.round(north)}
+      aria-valuetext={`${Math.round(north)}\u00b0`}
+      onPointerDown={(e) => {
+        (e.target as Element).setPointerCapture?.(e.pointerId);
+        fromPointer(e.clientX, e.clientY);
+      }}
+      onPointerMove={(e) => e.buttons === 1 && fromPointer(e.clientX, e.clientY)}
+      onKeyDown={(e) => {
+        if (e.key === "ArrowLeft" || e.key === "ArrowDown") (nudge(-(e.shiftKey ? 10 : 1)), e.preventDefault());
+        if (e.key === "ArrowRight" || e.key === "ArrowUp") (nudge(e.shiftKey ? 10 : 1), e.preventDefault());
+      }}
+    >
+      <circle className="dial-ring" cx={C} cy={C} r={R} />
+      <line className="dial-axis" x1={C} y1={C} x2={C} y2={C - R} />
+      <text className="dial-y" x={C} y={C - R - 4} textAnchor="middle">
+        +Y
+      </text>
+      <line className="dial-n" x1={C} y1={C} x2={nx} y2={ny} />
+      <circle className="dial-knob" cx={nx} cy={ny} r={11} />
+      <text className="dial-nlabel" x={nx} y={ny} textAnchor="middle" dominantBaseline="central">
+        N
+      </text>
+    </svg>
+  );
+}
 
 /** LayOut-lite: pick views (and scales) for a PDF set of drawing sheets. */
 export function SheetsDialog({ scene, onMake, onClose, onLayout }: { scene: Scene; onMake: (spec: { sheet: string; project: string; blueprint: boolean; pages: { title: string; viewports: { view: string; scale?: string; label?: string; cut?: number }[] }[] }) => void; onClose: () => void; /** go to the Layout workspace (saved, editable pages) */ onLayout?: () => void }) {
@@ -103,10 +163,11 @@ export function SheetsDialog({ scene, onMake, onClose, onLayout }: { scene: Scen
  * latitude / longitude (no download, works offline, the model stays put); importing real terrain
  * and map imagery is an opt-in for when the ground is actually wanted.
  */
-export function LocationDialog({ onAdd, onSet, onClose, current }: { onAdd: (p: { lat: number; lon: number; size: number; imagery: boolean }) => void; onSet: (p: { lat: number; lon: number }) => void; onClose: () => void; current?: { lat: number; lon: number } | null }) {
+export function LocationDialog({ onAdd, onSet, onClose, current }: { onAdd: (p: { lat: number; lon: number; north: number; size: number; imagery: boolean }) => void; onSet: (p: { lat: number; lon: number; north: number }) => void; onClose: () => void; current?: { lat: number; lon: number; north?: number } | null }) {
   const { t } = useLocale();
   const [lat, setLat] = useState(current ? String(current.lat) : "");
   const [lon, setLon] = useState(current ? String(current.lon) : "");
+  const [north, setNorth] = useState(Math.round(current?.north ?? 0));
   const [size, setSize] = useState("300");
   const [imagery, setImagery] = useState(true);
   const [terrain, setTerrain] = useState(false);
@@ -129,10 +190,11 @@ export function LocationDialog({ onAdd, onSet, onClose, current }: { onAdd: (p: 
   const confirm = () => {
     const c = coords();
     if (!c) return;
+    const withNorth = { ...c, north: ((Math.round(north) % 360) + 360) % 360 };
     if (terrain) {
       const s = parseFloat(size);
-      if (s > 0) onAdd({ ...c, size: s, imagery });
-    } else onSet(c);
+      if (s > 0) onAdd({ ...withNorth, size: s, imagery });
+    } else onSet(withNorth);
   };
   return (
     <Sheet onClose={onClose} label={t("dialog.locTitle")} width={420}>
@@ -146,6 +208,32 @@ export function LocationDialog({ onAdd, onSet, onClose, current }: { onAdd: (p: 
         <input value={lon} placeholder="-122.4783" onChange={(e) => paste(e.target.value) || setLon(e.target.value)} />
       </label>
       {showBad ? <p className="small warn">{t("dialog.locBad")}</p> : <p className="muted small">{t("dialog.locHelp")}</p>}
+      <div className="north-field">
+        <NorthDial north={north} onChange={setNorth} label={t("dialog.north")} />
+        <div className="north-side">
+          <span className="north-title">{t("dialog.north")}</span>
+          <div className="north-input">
+            <input
+              type="number"
+              min={0}
+              max={359}
+              value={Math.round(north)}
+              aria-label={t("dialog.north")}
+              onChange={(e) => {
+                const v = parseFloat(e.target.value);
+                if (Number.isFinite(v)) setNorth(((v % 360) + 360) % 360);
+              }}
+            />
+            <span className="deg">°</span>
+            {north !== 0 && (
+              <button className="link" onClick={() => setNorth(0)}>
+                {t("dialog.northReset")}
+              </button>
+            )}
+          </div>
+          <p className="muted small">{t("dialog.northHelp")}</p>
+        </div>
+      </div>
       <label className="field check" style={{ marginTop: 10 }}>
         <input type="checkbox" checked={terrain} onChange={(e) => setTerrain(e.target.checked)} />
         <span>{t("dialog.terrainToggle")}</span>

@@ -1404,7 +1404,7 @@ fn add_location_from_tiles() {
     };
     let get = |url: &str| -> anyhow::Result<Vec<u8>> { Ok(if url.contains("terrarium") { terrarium.clone() } else { map.clone() }) };
     let mut e = Engine::new();
-    let p = sketchcraft::geo::add_location(&mut e.model, 30.2747, -97.7404, 200.0, 10, true, &get).unwrap();
+    let p = sketchcraft::geo::add_location(&mut e.model, 30.2747, -97.7404, 30.0, 200.0, 10, true, &get).unwrap();
     assert!((p.elevation - 100.0).abs() < 0.01, "{}", p.elevation);
     let faces: Vec<_> = e.model.faces.values().filter(|f| f.group == Some(p.group)).collect();
     assert_eq!(faces.len(), 200, "10 x 10 cells, two triangles each");
@@ -1414,8 +1414,9 @@ fn add_location_from_tiles() {
     assert!(t.data.starts_with("data:image/jpeg") && t.project == Some([0.0, 0.0, -1.0]));
     let loc = e.model.location.as_ref().unwrap();
     assert!((loc.lat - 30.2747).abs() < 1e-9);
+    assert_eq!(loc.north, 30.0, "true north is stored with the location");
     // bad input is refused
-    assert!(sketchcraft::geo::add_location(&mut e.model, 95.0, 0.0, 200.0, 10, false, &get).is_err());
+    assert!(sketchcraft::geo::add_location(&mut e.model, 95.0, 0.0, 0.0, 200.0, 10, false, &get).is_err());
 }
 
 #[test]

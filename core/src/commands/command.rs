@@ -1545,6 +1545,9 @@ pub enum Command {
     AddLocation {
         lat: f64,
         lon: f64,
+        /// degrees clockwise from +Y to true north (0 = +Y is north)
+        #[serde(default)]
+        north: f64,
         #[serde(default = "loc_size")]
         size: f64,
         #[serde(default = "loc_cells")]
@@ -1552,10 +1555,16 @@ pub enum Command {
         #[serde(default = "yes")]
         imagery: bool,
     },
-    /// Georeference the model — set its latitude and longitude so the sun is
-    /// real for that place — without importing any terrain or map imagery.
-    /// The model stays where it is; only the sun changes.
-    SetLocation { lat: f64, lon: f64 },
+    /// Georeference the model — set its latitude and longitude (and, optionally,
+    /// which way is true north) so the sun is real for that place — without
+    /// importing any terrain or map imagery. The model stays where it is.
+    SetLocation {
+        lat: f64,
+        lon: f64,
+        /// degrees clockwise from +Y to true north (0 = +Y is north)
+        #[serde(default)]
+        north: f64,
+    },
     /// The component library: files you can place (default folder
     /// ~/Documents/SketchCraft/Library; subfolders are collections).
     Library {

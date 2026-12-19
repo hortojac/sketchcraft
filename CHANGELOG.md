@@ -12,6 +12,9 @@ What changed in each SketchCraft release, newest first. The format follows
   only want correct light and shadows. Importing real terrain and map imagery is still there, one checkbox away.
   When no place is set, the "central US" note in Live render, the Render window and a sun-study clip now has an
   **Add location…** button that opens the dialog. (Refs #841)
+- **True north.** Add location has a compass you drag (or type a number into) to say which way north really is, so a
+  model that isn't built facing north still gets the sun from the right direction. The model never moves — only the
+  sun turns — and the shown compass bearing stays true. Leave it at 0° if +Y already points north. (Refs #841)
 
 ### Fixed
 - **Saving failed on Windows for people with a `HOME` variable set.** On Windows the model folder is now read from

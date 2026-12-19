@@ -26,7 +26,7 @@ impl Engine {
                     if s.altitude < 1.0 {
                         bail!("the sun is down then ({:.0}° below the horizon); pick a daytime hour", -s.altitude);
                     }
-                    sun_azimuth = Some(s.azimuth);
+                    sun_azimuth = Some(s.scene_azimuth);
                     sun_altitude = s.altitude;
                 }
                 let mut camera = crate::pt::camera(model, &opts);
@@ -144,7 +144,7 @@ impl Engine {
                     if s.altitude < 1.0 {
                         bail!("the sun is down then ({:.0}° below the horizon); pick a daytime hour", -s.altitude);
                     }
-                    sun_azimuth = Some(s.azimuth);
+                    sun_azimuth = Some(s.scene_azimuth);
                     sun_altitude = s.altitude;
                 }
                 let fps = fps.unwrap_or(model.anim.fps).clamp(1.0, 60.0);
@@ -234,7 +234,7 @@ impl Engine {
                     if s.altitude < 1.0 {
                         bail!("the sun is down then ({:.0}° below the horizon); pick a daytime hour", -s.altitude);
                     }
-                    sun_azimuth = Some(s.azimuth);
+                    sun_azimuth = Some(s.scene_azimuth);
                     sun_altitude = s.altitude;
                     sun_note = Some(serde_json::to_value(&s)?);
                 }
@@ -319,13 +319,13 @@ impl Engine {
                 let png = crate::geo::map_tile(z, x, y)?;
                 json!({"data": format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png))})
             }
-            Command::AddLocation { lat, lon, size, cells, imagery } => {
-                let p = crate::geo::add_location(m, lat, lon, size, cells, imagery, &crate::geo::fetch)?;
+            Command::AddLocation { lat, lon, north, size, cells, imagery } => {
+                let p = crate::geo::add_location(m, lat, lon, north, size, cells, imagery, &crate::geo::fetch)?;
                 json!({"group": p.group, "elevation": p.elevation, "zoom": p.zoom})
             }
-            Command::SetLocation { lat, lon } => {
-                crate::geo::set_location(m, lat, lon)?;
-                json!({"lat": lat, "lon": lon})
+            Command::SetLocation { lat, lon, north } => {
+                crate::geo::set_location(m, lat, lon, north)?;
+                json!({"lat": lat, "lon": lon, "north": crate::geo::norm_north(north)})
             }
             Command::Thumbnail { component, asset, path, size } => {
                 use base64::Engine as _;

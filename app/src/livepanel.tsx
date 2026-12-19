@@ -57,9 +57,10 @@ export function LivePanel({
       const lon = probe.lon as number | undefined;
       const r = lon != null && Math.abs(lon / 15 - local) < 1.6 ? await exec({ cmd: "sun", date, time: clockOf(minutes), utc_offset: local }) : probe;
       if (!live || !r.ok) return;
-      const s = r as unknown as { azimuth: number; altitude: number; located: boolean };
+      const s = r as unknown as { azimuth: number; scene_azimuth: number; altitude: number; located: boolean };
       setSun(s);
-      api.current?.setSun([s.azimuth, s.altitude]);
+      // the view's sun sits in model space (turned by true north); the panel's text uses the true compass bearing
+      api.current?.setSun([s.scene_azimuth ?? s.azimuth, s.altitude]);
     })();
     return () => {
       live = false;
