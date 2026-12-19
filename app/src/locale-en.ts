@@ -194,6 +194,8 @@ export default {
   "autosave.restore": "Restore",
   "autosave.forget": "Discard",
   "autosave.restored": "Restored the model this browser kept.",
+  "save.keepMine": "Keep mine",
+  "save.reloadHint": "Reload the file from disk? Any unsaved changes and the undo history will be lost. SketchCraft normally keeps a backup of the model you have open: File › Restore from backup…",
   "save.changedTitle": "{name} changed on disk",
   "save.changedHint": "The file on disk changed after you opened or last saved it here. Saving now replaces it with the model you have open. To keep both versions, choose Save As… and pick a different name.",
   "save.overwrite": "Save over it",

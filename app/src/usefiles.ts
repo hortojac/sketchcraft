@@ -546,8 +546,9 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
     },
   };
   /** Open a model by its path (a recent file or a file the system handed the app): one that can't be opened any more
-   *  comes off the recent list. A LayOut document opens into a new, unsaved SketchCraft model. */
-  const openPath = async (path: string): Promise<boolean> => {
+   *  comes off the recent list. A LayOut document opens into a new, unsaved SketchCraft model. `reload`: the file that is
+   *  open already, read again: the view stays where it is, and a failure may pass, so it stays on the list. */
+  const openPath = async (path: string, reload = false): Promise<boolean> => {
     const layout = path.toLowerCase().endsWith(".layout");
     if (!layout && !isModelPath(path)) return false;
     if (layout) {
@@ -568,7 +569,7 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
     const r = await run({ cmd: "open", path });
     if (!r.ok) {
       swap.undo();
-      forgetRecent(path);
+      if (!reload) forgetRecent(path);
       return false;
     }
     // another open started meanwhile: the window is that one's now (this file did open, so it stays on the list)
@@ -577,7 +578,7 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
     addRecent(path);
     setSel(EMPTY);
     pickDimension(null); // a picked dimension belonged to the document before
-    api.current?.fitSoon();
+    if (!reload) api.current?.fitSoon();
     await refresh();
     return true;
   };

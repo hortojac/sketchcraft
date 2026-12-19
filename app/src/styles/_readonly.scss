@@ -19,7 +19,8 @@
 }
 
 // The parts laid out flat (laidoutbar.tsx): above the read-only notice, and clickable (it has the way back).
-.laidout-bar {
+.laidout-bar,
+.file-changed-bar {
   position: fixed;
   bottom: 60px;
   left: 50%;
@@ -42,6 +43,14 @@
   .muted {
     color: var(--muted);
   }
+}
+
+// The open file changed on disk (filewatch.ts): at the top of the view, under the bars, menus and dialogs.
+.file-changed-bar {
+  top: 168px;
+  bottom: auto;
+  z-index: 30;
+  overflow-wrap: anywhere;
 }
 
 // The flipbook bar (flipbookbar.tsx), over the 3D view while the model holds a traced GIF.

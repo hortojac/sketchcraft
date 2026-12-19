@@ -195,6 +195,8 @@ export default {
   "autosave.restore": "Restaurar",
   "autosave.forget": "Descartar",
   "autosave.restored": "Restaurado o modelo guardado por este navegador.",
+  "save.keepMine": "Manter minha versão",
+  "save.reloadHint": "Recarregar o arquivo do disco? As alterações não salvas e o histórico de desfazer serão perdidos. O SketchCraft normalmente guarda um backup do modelo que você tem aberto: Arquivo › Restaurar do backup…",
   "save.changedTitle": "{name} mudou no disco",
   "save.changedHint": "O arquivo no disco mudou depois que você o abriu ou salvou aqui pela última vez. Salvar agora o substitui pelo modelo que você tem aberto. Para manter as duas versões, escolha Salvar como… e um nome diferente.",
   "save.overwrite": "Salvar por cima",

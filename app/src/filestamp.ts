@@ -153,7 +153,16 @@ export class DocFile {
     return next;
   }
 
+  /** Same bytes, new metadata. Leave a held autosave alone. */
+  refreshStamp(stamp: string) {
+    this.stamp = stamp;
+    this.persist();
+  }
+
+  onChange?: () => void;
+
   private persist() {
+    this.onChange?.();
     try {
       if (this.path && this.stamp) this.storage?.setItem(KEY, storedStamp(this.path, this.stamp));
       else this.storage?.removeItem(KEY);

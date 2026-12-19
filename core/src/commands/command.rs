@@ -663,6 +663,8 @@ pub enum Command {
     /// The model as the text a saved file holds (what `save` would write), for Build with friends: the host hands it to a
     /// builder who joins late. The person's own caller only (not in policy's lists, so a plugin or an agent is refused).
     ModelText,
+    /// Has the open file changed? `seen` is a version the person chose to ignore.
+    FileStatus { path: String, stamp: String, seen: Option<String> },
     /// Open a model: from `path`, or from `data`, a model's file contents (the app's bundled examples). Exactly one.
     Open {
         #[serde(default)]

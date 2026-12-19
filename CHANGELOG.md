@@ -6,6 +6,10 @@ What changed in each SketchCraft release, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+- **File changed on disk.** On desktop, outside Build with friends, SketchCraft offers Reload or Keep mine
+  when another program changes the open model. Reload asks first. Keep mine dismisses just that version.
+
 ## [0.3.23] - 2026-12-18
 
 The Scripts & sections version: write a model in OpenSCAD, and carry a section cut from the model into your

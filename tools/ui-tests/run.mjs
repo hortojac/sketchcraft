@@ -44,6 +44,7 @@ const SUITES = [
   ['fixtures', 'tools/ui-tests/fixtures.mjs', 300],
   ['import-sketchcraft', 'tools/ui-tests/import-sketchcraft.mjs', 300],
   ['save-conflict', 'tools/ui-tests/save-conflict.mjs', 300],
+  ['file-changed', 'tools/ui-tests/file-changed.mjs', 300],
   ['big-nested', 'tools/ui-tests/big-nested.mjs', 300],
   ['big-model-actions', 'tools/ui-tests/big-model-actions.mjs', 300],
   ['view-jump', 'tools/ui-tests/view-jump.mjs', 180],

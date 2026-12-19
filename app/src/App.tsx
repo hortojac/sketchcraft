@@ -30,6 +30,7 @@ import { oneAtATime } from "./callqueue";
 import { blenderHere, browserSnapshot, exec, execPlugin, inTauri, inWasm, loadScene, modelRevision, onMobileApp, sync, type Reply, type Scene, type Vec3 } from "./engine";
 import { browserCopyHistory, forgetBrowserCopy, loadAutosaveMinutes, readBrowserCopy, saveAutosaveMinutes, worthKeeping, writeBrowserCopy, type BrowserCopy } from "./autosave";
 import { isModelPath } from "./files";
+import { fileWatch, type FileChange } from "./filewatch";
 import { autosaveFile, DocFile, fileName } from "./filestamp";
 import { SettingsDialog } from "./settingsdialog";
 import { plainScene } from "./instanced";
@@ -43,7 +44,7 @@ import { clampHeight } from "./scripts/list";
 import { useScriptRunner } from "./scripts/runner";
 import { scriptsState, setDockOpen, useScripts } from "./scripts/store";
 import { clampWidth, pad, padNeedsSaving, padSaved, setPadOpen, usePadUi, writePadToModel } from "./scratchpad/store";
-import { enterRoom, leaveRoom, useRoom } from "./group/store";
+import { currentRoom, enterRoom, leaveRoom, useRoom } from "./group/store";
 import type { RemoteView } from "./viewport/presence";
 import { Icons, Logo } from "./icons";
 import { BuildOptions, BuildTools, SETTINGS_TOOLS, Sandbox } from "./buildpanels";
@@ -781,6 +782,31 @@ function ModelingApp() {
   // a LayOut document opened: show its pages in the Layout workspace (the workspace switch itself is set up below)
   const openLayoutRef = useRef<() => void>(() => {});
   const { file, importFile, dropFiles, runTemplate, openExample, openPath } = useFileActions({ run, say, refresh, api, scene, figure, currentFile, setCurrentFile, doc: docFile, setSel, onReport: setImportReport, onHeavy: (id) => { setSel({ ...EMPTY, instances: [id] }); setShowSimplify(true); }, onLayout: () => openLayoutRef.current() });
+
+  const [change, setChange] = useState<FileChange | null>(null);
+  const [watch] = useState(() => fileWatch(docFile, () => !inWasm && !onMobileApp && !currentRoom() && !document.hidden, exec, setChange));
+  useEffect(() => {
+    if (inWasm || onMobileApp || room) {
+      setChange(null);
+      return;
+    }
+    docFile.onChange = () => setChange(null);
+    window.addEventListener("focus", watch.check);
+    document.addEventListener("visibilitychange", watch.check);
+    const timer = window.setInterval(watch.check, 10000);
+    return () => {
+      docFile.onChange = undefined;
+      window.removeEventListener("focus", watch.check);
+      document.removeEventListener("visibilitychange", watch.check);
+      window.clearInterval(timer);
+    };
+  }, [docFile, room, watch]);
+
+  const changedTitle = change ? tr("save.changedTitle").replace("{name}", () => fileName(change.path)) : "";
+  const reload = async () => {
+    if (!change || !(await askYesNo(changedTitle, tr("save.reloadHint"), tr("appearance.reload")))) return;
+    if (change.current() && !currentRoom()) await openPath(change.path, true);
+  };
 
   // a .sketchcraft file double-clicked in Explorer or Finder (or "Open with", or a second launch): the backend queues
   // it and the page opens it like File > Open, so the title, currentFile and ⌘S all follow the loaded document (#377)
@@ -2820,6 +2846,13 @@ function ModelingApp() {
         )}
         {scene && loftPanel && <LoftPanel key={loftPanel.group ?? "new"} sel={sel} run={run} group={loftPanel.group} onSay={say} onClose={() => setLoftPanel(null)} />}
         {scene && <FlipbookBar scene={scene} run={run} refresh={refresh} busy={runningPlugins.length > 0} />}
+        {change && !room && (
+          <div className="file-changed-bar" role="status">
+            <span>{changedTitle}</span>
+            <button className="btn small" onClick={reload}>{tr("appearance.reload")}</button>
+            <button className="btn small" onClick={() => watch.keep(change)}>{tr("save.keepMine")}</button>
+          </div>
+        )}
         {scene?.laid_out && <LaidOutBar laid={scene.laid_out} selected={selIds(sel)} units={scene.units || "m"} onBack={backFromLaidOut} />}
         {playHud && <PlayOverlay hud={playHud} onLeave={stopPlay} onKey={pressPlayKey} />}
         {working > 0 && (

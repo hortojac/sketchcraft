@@ -195,6 +195,8 @@ export default {
   "autosave.restore": "Restaurer",
   "autosave.forget": "Supprimer",
   "autosave.restored": "Modèle gardé par ce navigateur restauré.",
+  "save.keepMine": "Garder ma version",
+  "save.reloadHint": "Recharger le fichier depuis le disque ? Les modifications non enregistrées et l’historique d’annulation seront perdus. SketchCraft garde normalement une sauvegarde du modèle ouvert : Fichier › Restaurer depuis une sauvegarde…",
   "save.changedTitle": "{name} a changé sur le disque",
   "save.changedHint": "Le fichier sur le disque a changé depuis que vous l'avez ouvert ou enregistré ici pour la dernière fois. Enregistrer maintenant le remplace par le modèle ouvert. Pour garder les deux versions, choisissez Enregistrer sous… et un autre nom.",
   "save.overwrite": "Enregistrer par-dessus",

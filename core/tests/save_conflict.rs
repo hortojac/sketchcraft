@@ -5,6 +5,7 @@
 //! answers `conflict` ("changed" or "missing") and `found` (the version there now, to save over it on purpose).
 use serde_json::{json, Value};
 use sketchcraft::live::Live;
+use sketchcraft::policy::{Caller, Workspace};
 use sketchcraft::safety::{file_version, TempDir};
 use sketchcraft::Engine;
 use std::path::Path;
@@ -69,6 +70,68 @@ fn rewrite_in_place(path: &Path, bytes: &[u8]) {
 /// Put the modification time back (a program that hides its write, or a coarse clock).
 fn set_mtime(path: &Path, t: std::time::SystemTime) {
     std::fs::File::options().write(true).open(path).unwrap().set_modified(t).unwrap();
+}
+
+#[test]
+fn file_status_reports_a_change_even_when_already_seen() {
+    let d = scratch();
+    let f = d.path().join("office.sketchcraft");
+    model_file(&f, 1);
+    let (mut e, stamp) = opened(&f);
+    let mut cmd = json!({"cmd": "file_status", "path": f, "stamp": stamp});
+    let r = ok(&mut e, cmd.clone());
+    assert_eq!(r["status"], "unchanged");
+    assert!(r.get("stamp").is_none());
+    model_file(&f, 2);
+    let found = version_now(&f);
+    for _ in 0..2 {
+        let r = ok(&mut e, cmd.clone());
+        assert_eq!(r["status"], "changed");
+        assert_eq!(r["found"], found);
+        cmd["seen"] = json!(found);
+    }
+    assert_eq!(e.model.faces.len(), 1);
+    std::fs::remove_file(&f).unwrap();
+    assert_eq!(ok(&mut e, cmd.clone())["status"], "missing");
+    std::fs::create_dir(&f).unwrap();
+    assert_eq!(ok(&mut e, cmd)["status"], "unavailable");
+}
+
+#[test]
+fn file_status_refreshes_the_stamp_when_only_the_time_changed() {
+    let d = scratch();
+    let f = d.path().join("office.sketchcraft");
+    model_file(&f, 1);
+    let (mut e, stamp) = opened(&f);
+    set_mtime(&f, std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000));
+    let r = ok(&mut e, json!({"cmd": "file_status", "path": f, "stamp": stamp}));
+    assert_eq!(r["status"], "unchanged");
+    assert_ne!(r["stamp"], stamp);
+    assert_eq!(r["stamp"], version_now(&f));
+    ok(&mut e, json!({"cmd": "save", "path": f, "expect": r["stamp"]}));
+}
+
+#[test]
+fn only_the_app_can_check_the_file() {
+    let mut e = Engine::new();
+    let cmd = json!({"cmd": "file_status", "path": "office.sketchcraft", "stamp": "unknown"}).to_string();
+    assert_eq!(e.exec_json_as(&Caller::Plugin, &cmd)["ok"], false);
+    assert_eq!(e.exec_json_as(&Caller::Mcp(Workspace::anywhere()), &cmd)["ok"], false);
+}
+
+#[test]
+fn file_status_needs_valid_tokens() {
+    let d = scratch();
+    let f = d.path().join("office.sketchcraft");
+    model_file(&f, 1);
+    let (mut e, stamp) = opened(&f);
+    for bad in ["unknown", "v1:0:0:0:0", "v2:bad", &format!("{stamp}0")] {
+        for key in ["stamp", "seen"] {
+            let mut cmd = json!({"cmd": "file_status", "path": f, "stamp": stamp});
+            cmd[key] = json!(bad);
+            assert_eq!(ok(&mut e, cmd)["status"], "unavailable");
+        }
+    }
 }
 
 #[test]
@@ -137,6 +200,8 @@ fn a_change_in_the_middle_of_a_big_file_with_the_same_size_and_time_is_seen() {
     set_mtime(&f, meta.modified().unwrap());
     let now = std::fs::metadata(&f).unwrap();
     assert_eq!((now.len(), now.modified().unwrap()), (meta.len(), meta.modified().unwrap()), "the metadata looks the same");
+    // Polling sees matching metadata and skips the read. Save still checks every byte.
+    assert_eq!(ok(&mut e, json!({"cmd": "file_status", "path": f, "stamp": stamp}))["status"], "unchanged");
     let r = run(&mut e, json!({"cmd": "save", "path": p(&f), "expect": stamp}));
     assert_eq!(r["conflict"], "changed", "{r}");
     assert_eq!(std::fs::read(&f).unwrap(), bytes);
