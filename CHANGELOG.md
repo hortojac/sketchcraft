@@ -6,6 +6,12 @@ What changed in each SketchCraft release, newest first. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **Saving failed on Windows for people with a `HOME` variable set.** On Windows the model folder is now read from
+  `USERPROFILE` first. A Unix-style `HOME` — set by Git for Windows, MSYS and many developer setups, often on another
+  drive — was taken ahead of it, which pointed the Documents folder somewhere that doesn't exist, so every edit (and
+  opening Settings) failed with "Couldn't save your model: The system cannot find the file specified." (Refs #840)
+
 ## [0.3.23] - 2026-12-18
 
 The Scripts & sections version: write a model in OpenSCAD, and carry a section cut from the model into your
