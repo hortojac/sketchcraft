@@ -201,7 +201,19 @@ impl Engine {
                     let hidden: Vec<Id> = m.groups.iter().filter(|(_, g)| g.hidden).map(|(k, _)| *k).chain(m.instances.iter().filter(|(_, i)| i.hidden).map(|(k, _)| *k)).chain(m.faces.iter().filter(|(_, f)| f.hidden).map(|(k, _)| *k)).chain(m.edges.iter().filter(|(_, e)| e.hidden).map(|(k, _)| *k)).collect();
                     (Some(m.tags.clone()), Some(hidden))
                 };
-                let (style, section) = if camera_only { (None, None) } else { (style, section) };
+                // a scene remembers the cut it was saved with: the caller's `section`, or — failing that — whatever
+                // section plane is active now, so saving a scene while cut brings the cut back when the scene is shown
+                let section = if camera_only {
+                    None
+                } else {
+                    section.or_else(|| {
+                        m.active_section.and_then(|id| m.sections.iter().find(|s| s.id == id)).map(|s| {
+                            let (o, n) = (s.origin, s.normal);
+                            [o[0], o[1], o[2], n[0], n[1], n[2]]
+                        })
+                    })
+                };
+                let style = if camera_only { None } else { style };
                 m.views.push(crate::model::View { name, eye, target, fov, photo, style, tags, hidden, section, only });
                 json!({})
             }
