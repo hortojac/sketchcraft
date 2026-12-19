@@ -23,7 +23,7 @@ Microsoft yet; they only ask once.
 
 From version 0.3.3, SketchCraft updates itself. A few seconds after it opens,
 it checks for a new version and shows a card: **Update and restart**. Updates
-are checked before they install. **File › Check for updates…** looks right
+are checked before they install. **Help › Check for updates…** looks right
 away, and the bottom of the File menu shows the version you have.
 
 ## Your first model

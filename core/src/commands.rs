@@ -1025,7 +1025,9 @@ impl Engine {
             bail!(msg)
         };
         // the old one goes
-        let old: Vec<Id> = self.model.groups.iter().filter(|(_, g)| g.name.starts_with("Environment") && g.parent.is_none()).map(|(&k, _)| k).collect();
+        // Identify the generated environment by its "Environment" tag (set below), not by a name prefix,
+        // so a user's own top-level group merely named e.g. "Environment notes" is never unlocked and deleted (#846/#13).
+        let old: Vec<Id> = self.model.groups.iter().filter(|(_, g)| g.parent.is_none() && g.tag.as_deref() == Some("Environment")).map(|(&k, _)| k).collect();
         for g in &old {
             self.model.groups.get_mut(g).unwrap().locked = false;
         }

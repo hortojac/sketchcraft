@@ -238,11 +238,20 @@ pub fn permits(caller: &Caller, cmd: &str) -> bool {
 /// curl take them), a pipe, a device.
 pub fn looks_remote(s: &str) -> bool {
     let t = s.trim();
-    if t.starts_with('|') || t.starts_with("\\\\.\\") || t.starts_with("\\\\?\\") {
+    // Pipes, and Windows UNC / device / verbatim paths: "\\server\share", "\\.\", "\\?\", and the
+    // forward-slash UNC form "//server/share". These can reach the network (SMB) when canonicalized.
+    if t.starts_with('|') || t.starts_with("\\\\") || t.starts_with("//") {
+        return true;
+    }
+    let b = t.as_bytes();
+    // A Windows drive-RELATIVE path ("c:file" — relative to the current directory on drive C) can escape
+    // confinement. A drive-ABSOLUTE path ("C:\dir" or "C:/dir") is a normal local path, left to the
+    // confinement check below. (#846/#1)
+    if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && b.get(2).map_or(true, |&c| c != b'\\' && c != b'/') {
         return true;
     }
     match t.find(':') {
-        // "C:\dir" is a drive; "http:", "pipe:", "file:", "concat:" are not files
+        // "http:", "pipe:", "file:", "concat:" are not files
         Some(i) if i > 1 => {
             let scheme = &t[..i];
             scheme.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+.-_".contains(c))
@@ -698,10 +707,13 @@ mod tests {
 
     #[test]
     fn remote_paths() {
-        for s in ["http://x/y.ts", "pipe:1", "concat:a|b", "file:///etc/passwd", "|cat", "tcp://1.2.3.4:5", "rtmp://a/b"] {
+        for s in ["http://x/y.ts", "pipe:1", "concat:a|b", "file:///etc/passwd", "|cat", "tcp://1.2.3.4:5", "rtmp://a/b",
+            // UNC / device shares and drive-relative paths (#846/#1)
+            "\\\\server\\share\\x.obj", "\\\\.\\PhysicalDrive0", "\\\\?\\C:\\x", "//server/share/x.obj", "c:relative.obj", "C:oops", "z:"] {
             assert!(looks_remote(s), "{s}");
         }
-        for s in ["/tmp/a.mp4", "C:\\Users\\a\\b.mp4", "rel/dir/x.obj", "a-b.mp4", "./x:y"] {
+        // drive-ABSOLUTE paths stay local (handled by confinement, not treated as remote)
+        for s in ["/tmp/a.mp4", "C:\\Users\\a\\b.mp4", "C:/Users/a/b.mp4", "rel/dir/x.obj", "a-b.mp4", "./x:y"] {
             assert!(!looks_remote(s), "{s}");
         }
     }

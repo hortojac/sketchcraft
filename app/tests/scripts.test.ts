@@ -72,6 +72,10 @@ describe("the saved list", () => {
     expect(readList("[]")).toEqual([]);
     const good = script("x");
     expect(readList(JSON.stringify([good, good, null, 3, { id: "b" }, { ...good, id: "c", lang: "python" }]))).toEqual([good]);
+    // every supported language survives a reload, OpenSCAD included (#846/#49)
+    const scad = script("cube(1);", { lang: "openscad", id: "scad" });
+    const rb = script("1", { lang: "ruby", id: "rb" });
+    expect(readList(JSON.stringify([scad, rb]))).toEqual([scad, rb]);
   });
   it("keeps the dock's height within the window", () => {
     expect(clampHeight(5000, 1000)).toBe(700);

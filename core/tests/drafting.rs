@@ -406,11 +406,12 @@ fn adding_a_tree_does_not_move_a_drawing() {
     let blueprint_before = format!("{:?}", sketchcraft::layout::blueprint_specs(&e.model, "a3", &[]).unwrap());
     // a tree, a long way off, in the environment group
     let g = run(&mut e, json!({"cmd":"begin_group","name":"Environment: trees"}))["group"].as_u64().unwrap();
-    let _ = g;
     let f = run(&mut e, json!({"cmd":"rect","from":[400,400,0],"to":[401,401,0]}))["face"].as_u64().unwrap();
     let up = e.model.normal(f as _).z > 0.0;
     run(&mut e, json!({"cmd":"pushpull","face":f,"distance": if up { 9.0 } else { -9.0 }}));
     run(&mut e, json!({"cmd":"end_group"}));
+    // the environment is identified by its "Environment" tag (as the real one is), not its name (#846/#13)
+    run(&mut e, json!({"cmd":"tag","ids":[g],"tag":"Environment"}));
     assert_eq!(before, draw(&e.model), "a tree that far off changes nothing on the pages");
     // nor in a blueprint set: its scales and the section's place come from the building
     assert_eq!(blueprint_before, format!("{:?}", sketchcraft::layout::blueprint_specs(&e.model, "a3", &[]).unwrap()));
