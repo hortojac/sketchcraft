@@ -52,7 +52,9 @@ await story('File › Open a model, then another program saves a different model
   await p.locator(`.welcome-recent button[title="${file}"]`).click();
   const s = await until((s) => s.faces.length === 2);
   check(s.faces.length === 2, 'File › Open brought the model in');
-  check(await p.getByText('Office', { exact: true }).first().isVisible().catch(() => false), 'and the window names the file it opened');
+  // the title shows the opened file's name a tick after the model loads, so wait for it rather than reading once
+  const named = await p.getByText('Office', { exact: true }).first().waitFor({ state: 'visible', timeout: 4000 }).then(() => true).catch(() => false);
+  check(named, 'and the window names the file it opened');
   await X({ cmd: 'rect', from: [5, 0, 0], to: [6, 1, 0] });
   check((await until((s) => s.faces.length === 3)).faces.length === 3, 'the person draws a third rectangle');
   // the other program: its own model, written in the file's place

@@ -6,10 +6,6 @@ What changed in each SketchCraft release, newest first. The format follows
 
 ## [Unreleased]
 
-### Added
-- **File changed on disk.** On desktop, outside Build with friends, SketchCraft offers Reload or Keep mine
-  when another program changes the open model. Reload asks first. Keep mine dismisses just that version.
-
 ## [0.3.23] - 2026-12-18
 
 The Scripts & sections version: write a model in OpenSCAD, and carry a section cut from the model into your
@@ -29,6 +25,10 @@ scenes, your Layout pages and your CAD exports.
   gradations and an axis you can lock, so setting an angle by hand or by typing is easier to see. (Refs #818)
 - **Signed plugin and Warehouse downloads.** A plugin from the library and a model from the Warehouse are checked
   against the project's signature as they download, so a file changed on the way is refused. (Refs #816)
+- **The app tells you when the open file changes on disk.** If another program rewrites the model you have open (a
+  script, a sync folder), a bar over the view says so and offers **Reload** — open the version on disk, keeping your
+  camera — or **Keep mine**. Nothing reloads on its own, and Save and the autosave still guard the file as before.
+  Desktop only. (Refs #836)
 
 ### Fixed
 - **SketchUp section planes come across on import.** Opening a SketchUp file used to drop its section planes; they now
