@@ -625,6 +625,9 @@ pub enum Command {
         /// including what is drawn later (#229).
         #[serde(default)]
         only: Option<Vec<Id>>,
+        /// The drawing axes (origin, red, green) the scene remembers (#67); none: the model's custom axes now, if it has any.
+        #[serde(default)]
+        axes: Option<[[f64; 3]; 3]>,
     },
     /// Go to a saved view's state: tags shown / hidden and what's hidden as
     /// they were. Returns the view (camera, style, section) for the app.

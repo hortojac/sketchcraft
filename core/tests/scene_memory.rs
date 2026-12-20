@@ -79,3 +79,31 @@ fn a_scene_remembers_the_active_cut_and_brings_it_back() {
     ok(&mut e, json!({"cmd": "show_view", "name": "Flat"}));
     assert_eq!(e.model.active_section, None, "the Flat scene turns the cut off");
 }
+
+#[test]
+fn a_scene_remembers_the_custom_axes_and_none_leaves_them_alone() {
+    let mut e = Engine::new();
+    ok(&mut e, json!({"cmd": "set_axes", "origin": [1, 2, 0], "x": [1, 1, 0], "y": [-1, 1, 0]}));
+    let moved = e.model.axes.expect("axes moved");
+    save(&mut e, "Turned", json!({})); // no axes given: captures the model's
+    assert_eq!(e.model.views[0].axes, Some(moved));
+    save(&mut e, "Cam", json!({"camera_only": true}));
+    assert_eq!(e.model.views[1].axes, None);
+
+    ok(&mut e, json!({"cmd": "set_axes", "origin": [5, 5, 0], "x": [1, 0, 0], "y": [0, 1, 0]}));
+    let other = e.model.axes;
+    assert_ne!(other, Some(moved));
+    ok(&mut e, json!({"cmd": "show_view", "name": "Cam"}));
+    assert_eq!(e.model.axes, other, "a camera-only scene leaves the axes");
+    ok(&mut e, json!({"cmd": "show_view", "name": "Turned"}));
+    assert_eq!(e.model.axes, Some(moved), "the axes come back");
+
+    // given by the caller, and the file round trip
+    let mine = [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]];
+    save(&mut e, "Given", json!({"axes": mine}));
+    let v: sketchcraft::model::View = serde_json::from_value(serde_json::to_value(&e.model.views[2]).unwrap()).unwrap();
+    assert_eq!(v.axes, Some(mine));
+    // an old scene (no axes key) is byte-identical
+    let plain = serde_json::to_value(&e.model.views[1]).unwrap();
+    assert!(plain.get("axes").is_none());
+}

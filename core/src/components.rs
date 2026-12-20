@@ -776,6 +776,10 @@ impl Model {
                 e.hidden = h.contains(id);
             }
         }
+        // the custom axes the scene was saved with; a scene that remembers none leaves them as they are
+        if let Some(axes) = v.axes {
+            self.axes = Some(axes);
+        }
         // the section cut the scene was saved with: reuse a matching section plane, or add one, and make it active;
         // a scene saved with no cut turns the cut off
         self.active_section = match v.section {
