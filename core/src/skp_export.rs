@@ -62,18 +62,18 @@ fn drawing(id: u32, flags: u8, material: Option<u32>, layer: Option<u32>, attrs:
 }
 
 #[derive(Default)]
-struct Document {
+struct Document<'a> {
     next: u32,
     seed: u128,
     files: Vec<(String, Bytes)>,
     layers: BTreeMap<String, u32>,
     paints: BTreeMap<String, u32>,
-    textures: BTreeMap<String, crate::model::Texture>,
+    textures: BTreeMap<String, &'a crate::model::Texture>,
     folders: HashSet<String>,
     materials: Records,
     definitions: Records,
 }
-impl Document {
+impl Document<'_> {
     fn alloc(&mut self) -> u32 {
         self.next += 1;
         self.next
@@ -230,7 +230,7 @@ impl Entities {
         let mut paint = None;
         if let Some(name) = &f.material {
             paint = doc.paints.get(name).copied();
-            if let Some(tex) = doc.textures.get(name) {
+            if let Some(&tex) = doc.textures.get(name) {
                 attrs = placement(m, f, n, tex)?;
             }
         }
@@ -278,7 +278,7 @@ impl Entities {
         let layer = tag.and_then(|s| doc.layers.get(s).copied());
         let mut item = drawing(id, flags, None, layer, Records::default());
         item.put(0x1965, name);
-        let mut values = Vec::new();
+        let mut values = Vec::with_capacity(13);
         for i in 0..3 {
             values.extend(t.row(i).truncate().to_array());
         }
@@ -380,7 +380,7 @@ fn behavior() -> Records {
     }
     b.wrap(&[0x1b58])
 }
-impl Document {
+impl Document<'_> {
     fn define(&mut self, body: Records, name: &str, group: bool) {
         let mut def = body;
         def.put(0x157d, self.guid());
@@ -500,6 +500,11 @@ fn camera(m: &Model) -> Records {
 }
 
 pub(crate) fn encode(m: &Model) -> Result<Bytes> {
+    m.check_sane()?;
+    ensure!(
+        !m.faces.is_empty() || !m.edges.is_empty() || !m.instances.is_empty(),
+        "There is no geometry to export to SketchUp."
+    );
     let now = crate::clock::system_now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
@@ -521,13 +526,7 @@ pub(crate) fn encode(m: &Model) -> Result<Bytes> {
         doc.materials.append(rec);
         doc.paints.insert(name.clone(), id);
         if let Some(t) = &mat.texture {
-            doc.textures.insert(
-                name.clone(),
-                crate::model::Texture {
-                    data: String::new(),
-                    ..t.clone()
-                },
-            );
+            doc.textures.insert(name.clone(), t);
         }
     }
     for (&key, d) in &m.definitions {

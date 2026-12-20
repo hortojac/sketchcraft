@@ -251,8 +251,13 @@ impl Engine {
             Command::ExportDae { path } => json!({"path": path, "triangles": crate::export2::write_dae(&self.model, &path)?}),
             Command::ExportSkp { path } => {
                 if self.ctx.is_some() { bail!("Close the component before exporting a SketchUp copy."); }
+                let dest = std::path::Path::new(&path);
+                if !dest.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("skp")) {
+                    bail!("Choose a file name ending in .skp.");
+                }
+                if dest.try_exists()? { bail!("Choose a new file name for the SketchUp copy. The existing file was left alone."); }
                 let bytes = crate::skp_export::encode(&self.model)?;
-                save_checked(std::path::Path::new(&path), &bytes, Expect::Missing)?;
+                save_checked(dest, &bytes, Expect::Missing)?;
                 json!({"path": path, "bytes": bytes.len()})
             }
             Command::ExportDxf { path } => json!({"path": path, "triangles": crate::export2::write_dxf(&self.model, &path)?}),

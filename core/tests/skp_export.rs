@@ -91,3 +91,33 @@ fn keeps_embedded_textures() {
         .flat_map(|(_, d)| &d.faces)
         .any(|f| file.textures.contains_key(&f.material)));
 }
+
+#[test]
+fn holes_wind_opposite_the_outer_ring_and_keep_their_paint() {
+    let mut e = Engine::new();
+    let f = rectangle(&mut e);
+    let hole = [(0.2, 0.2), (0.8, 0.2), (0.8, 0.8), (0.2, 0.8)].map(|(x, y)| e.model.vertex(DVec3::new(x, y, 0.)));
+    let mat = e.model.color_material([1., 0., 0.]);
+    let face = e.model.faces.get_mut(&f).unwrap();
+    face.holes.push(hole.to_vec());
+    face.material = Some(mat);
+    let file = skp::parse(&write(&mut e, "cutout")).unwrap();
+    let face = &file.roots[0].faces[0];
+    assert_eq!(face.holes.len(), 1);
+    assert!(sketchcraft::geom::newell(&face.holes[0]).dot(face.normal) < -0.999);
+    assert_eq!(file.materials[&face.material].1, [1., 0., 0.]);
+}
+
+#[test]
+fn refuses_empty_exports_and_other_extensions() {
+    let mut e = Engine::new();
+    for ext in ["skp", "sketchcraft"] {
+        let path = std::env::temp_dir().join(format!("no-skp-{}.{ext}", std::process::id()));
+        let r = e.exec_json(&json!({"cmd":"export_skp","path":path}).to_string());
+        assert_eq!(r["ok"], false, "{r}");
+        assert!(!path.exists());
+        if ext == "skp" {
+            rectangle(&mut e);
+        }
+    }
+}
