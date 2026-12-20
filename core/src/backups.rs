@@ -361,9 +361,19 @@ pub fn looks_like_side(name: &str) -> bool {
 }
 
 /// The index of side files this program wrote (a hidden file beside the model, out of reach of agents).
-/// Only files named in it are ever pruned.
+/// Only files named in it are ever pruned. Keyed on the model's full file name, extension included, so two
+/// models in one folder that differ only by extension (`plan.sketchcraft`, `plan.obj`) don't share — and
+/// corrupt — one index (#846/#10).
 pub fn index_path(doc: &Path) -> PathBuf {
-    doc.with_file_name(format!(".{}.aside.json", doc.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "live".into())))
+    let name = doc.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "live".into());
+    doc.with_file_name(format!(".{name}.aside.json"))
+}
+
+/// Where the index lived before #10: keyed on the stem alone, so same-stem files collided. Read once for a
+/// best-effort migration when the current-named index isn't there yet.
+fn legacy_index_path(doc: &Path) -> PathBuf {
+    let stem = doc.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "live".into());
+    doc.with_file_name(format!(".{stem}.aside.json"))
 }
 
 pub fn read_index(doc: &Path) -> Vec<String> {
@@ -372,9 +382,27 @@ pub fn read_index(doc: &Path) -> Vec<String> {
 
 /// The index, or None when there is one that can't be read (deleted: an empty list, nothing is ours yet).
 pub fn read_index_checked(doc: &Path) -> Option<Vec<String>> {
-    match std::fs::read_to_string(index_path(doc)) {
+    let path = index_path(doc);
+    match std::fs::read_to_string(&path) {
         Ok(t) => serde_json::from_str::<Vec<String>>(&t).ok(),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(vec![]),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // Nothing at the new name yet: migrate the pre-#10 stem-keyed index across, once, if there is one.
+            let legacy = legacy_index_path(doc);
+            if legacy == path {
+                return Some(vec![]); // extensionless model: the two names are the same
+            }
+            match std::fs::read_to_string(&legacy) {
+                Ok(t) => {
+                    let parsed = serde_json::from_str::<Vec<String>>(&t).ok();
+                    if parsed.is_some() {
+                        std::fs::rename(&legacy, &path).ok();
+                    }
+                    parsed
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(vec![]),
+                Err(_) => None,
+            }
+        }
         Err(_) => None,
     }
 }
@@ -488,5 +516,34 @@ mod tests {
         // one giant backup alone is still kept
         let one = vec![b(now - 10, 0, true, Origin::Ui, 3 << 30)];
         assert!(to_delete(&one, now).is_empty());
+    }
+
+    #[test]
+    fn aside_index_name_includes_the_extension() {
+        // #846/#10: two models in one folder that differ only by extension must not share an index.
+        let a = index_path(Path::new("/m/plan.sketchcraft"));
+        let c = index_path(Path::new("/m/plan.obj"));
+        assert_ne!(a, c, "different extensions get different index files");
+        assert_eq!(a, PathBuf::from("/m/.plan.sketchcraft.aside.json"));
+        assert_eq!(c, PathBuf::from("/m/.plan.obj.aside.json"));
+        // the pre-#10 scheme keyed on the stem alone, so those two collided
+        assert_eq!(legacy_index_path(Path::new("/m/plan.sketchcraft")), legacy_index_path(Path::new("/m/plan.obj")));
+    }
+
+    #[test]
+    fn a_pre_10_aside_index_migrates_to_the_extension_keyed_name() {
+        let dir = std::env::temp_dir().join("sketchcraft-aside-10-migrate");
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        let doc = dir.join("plan.sketchcraft");
+        let legacy = dir.join(".plan.aside.json");
+        std::fs::write(&legacy, br#"["plan.unsaved-1700000000.sketchcraft"]"#).unwrap();
+        // reading finds nothing at the new name, so it carries the old index across
+        assert_eq!(read_index(&doc), vec!["plan.unsaved-1700000000.sketchcraft".to_string()]);
+        assert!(index_path(&doc).exists(), "migrated to the extension-keyed name");
+        assert!(!legacy.exists(), "the old stem-keyed file is renamed away");
+        // a second read serves the new file and leaves the (now absent) legacy alone
+        assert_eq!(read_index(&doc).len(), 1);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
