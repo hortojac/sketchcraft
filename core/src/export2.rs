@@ -29,6 +29,56 @@ fn xml(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
+/// Percent-encode one path segment for a URI (RFC 3986 unreserved bytes stay; a space becomes %20).
+fn uri_segment(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    out
+}
+
+/// What a material looks like to Collada: base colour, roughness, metalness and how solid it is.
+#[derive(Clone, Copy, PartialEq)]
+struct Look {
+    color: [f32; 3],
+    rough: f32,
+    metal: f32,
+    alpha: f32,
+}
+
+impl Look {
+    /// A face's look: its material's finish and solidity (glass included); matte and solid with none.
+    fn of(m: &Model, f: &WFace, color: [f32; 3]) -> Look {
+        let mat = f.material.as_deref().and_then(|n| m.find_material(n).map(|mm| (n, mm)));
+        let (rough, metal) = mat.map(|(n, mm)| mm.pbr(n)).unwrap_or((0.85, 0.0));
+        let alpha = mat.map(|(n, mm)| mm.solidity(n)).unwrap_or(1.0);
+        Look { color, rough, metal, alpha }
+    }
+
+    /// The shading element: `<lambert>` for matte, `<phong>` (shininess from roughness, specular tinted by metalness)
+    /// for glossy or metal, with `<transparency>` when it is see-through. `diffuse` is the diffuse child's inner XML.
+    fn shading(&self, diffuse: &str) -> String {
+        let phong = self.metal > 0.0 || self.rough < 0.5;
+        let tail = if self.alpha < 1.0 {
+            format!("<transparent opaque=\"A_ONE\"><color>1 1 1 1</color></transparent><transparency><float>{}</float></transparency>", self.alpha)
+        } else {
+            String::new()
+        };
+        if !phong {
+            return format!("<lambert><diffuse>{diffuse}</diffuse>{tail}</lambert>");
+        }
+        let (c, m) = (self.color, self.metal);
+        let spec = [0, 1, 2].map(|k| 0.04 * (1.0 - m) + c[k] * m);
+        let shine = ((1.0 - self.rough).powi(2) * 128.0).max(1.0);
+        format!("<phong><diffuse>{diffuse}</diffuse><specular><color>{} {} {} 1</color></specular><shininess><float>{shine}</float></shininess>{tail}</phong>", spec[0], spec[1], spec[2])
+    }
+}
+
 fn write_to(path: &str, bytes: &[u8]) -> Result<()> {
     if let Some(dir) = std::path::Path::new(path).parent() {
         std::fs::create_dir_all(dir).ok();
@@ -40,10 +90,11 @@ fn write_to(path: &str, bytes: &[u8]) -> Result<()> {
 /// Collada 1.4.1, Z up, meters: one geometry per object, one material per color.
 pub fn write_dae(m: &Model, path: &str) -> Result<usize> {
     let objs = objects(m);
-    let mut colors: Vec<[f32; 3]> = vec![DEFAULT];
-    let color_of = |f: &WFace| f.color.unwrap_or(DEFAULT);
+    let mut colors: Vec<Look> = vec![Look { color: DEFAULT, rough: 0.85, metal: 0.0, alpha: 1.0 }];
+    let look_of = |f: &WFace| Look::of(m, f, f.color.unwrap_or(DEFAULT));
     // textured materials come after the colors: (material name, image file)
     let mut texs: Vec<(String, String)> = vec![];
+    let mut tex_looks: Vec<Look> = vec![];
     let mut tex_files = crate::texmap::FileNames::default();
     let p = std::path::Path::new(path);
     let tex_dir = format!("{}_textures", p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "model".into()));
@@ -57,11 +108,12 @@ pub fn write_dae(m: &Model, path: &str) -> Result<usize> {
                         std::fs::create_dir_all(&dir)?;
                         crate::safety::write_output(dir.join(&file), data)?;
                         texs.push((name.to_string(), file));
+                        tex_looks.push(Look::of(m, f, [1.0; 3]));
                     }
                 }
                 continue;
             }
-            let c = color_of(f);
+            let c = look_of(f);
             if !colors.contains(&c) {
                 colors.push(c);
             }
@@ -73,21 +125,21 @@ pub fn write_dae(m: &Model, path: &str) -> Result<usize> {
     if !texs.is_empty() {
         s += "<library_images>\n";
         for (i, (_, file)) in texs.iter().enumerate() {
-            writeln!(s, "<image id=\"img{i}\"><init_from>{}/{}</init_from></image>", xml(&tex_dir), xml(file))?;
+            writeln!(s, "<image id=\"img{i}\"><init_from>{}/{}</init_from></image>", xml(&uri_segment(&tex_dir)), xml(&uri_segment(file)))?;
         }
         s += "</library_images>\n";
     }
     s += "<library_effects>\n";
     for (i, c) in colors.iter().enumerate() {
-        writeln!(s, "<effect id=\"e{i}\"><profile_COMMON><technique sid=\"common\"><lambert><diffuse><color>{} {} {} 1</color></diffuse></lambert></technique></profile_COMMON></effect>", c[0], c[1], c[2])?;
+        writeln!(s, "<effect id=\"e{i}\"><profile_COMMON><technique sid=\"common\">{}</technique></profile_COMMON></effect>", c.shading(&format!("<color>{} {} {} 1</color>", c.color[0], c.color[1], c.color[2])))?;
     }
     for i in 0..texs.len() {
         let k = colors.len() + i;
-        writeln!(s, "<effect id=\"e{k}\"><profile_COMMON><newparam sid=\"s{i}\"><surface type=\"2D\"><init_from>img{i}</init_from></surface></newparam><newparam sid=\"p{i}\"><sampler2D><source>s{i}</source></sampler2D></newparam><technique sid=\"common\"><lambert><diffuse><texture texture=\"p{i}\" texcoord=\"UVSET0\"/></diffuse></lambert></technique></profile_COMMON></effect>")?;
+        writeln!(s, "<effect id=\"e{k}\"><profile_COMMON><newparam sid=\"s{i}\"><surface type=\"2D\"><init_from>img{i}</init_from></surface></newparam><newparam sid=\"p{i}\"><sampler2D><source>s{i}</source></sampler2D></newparam><technique sid=\"common\">{}</technique></profile_COMMON></effect>", tex_looks[i].shading(&format!("<texture texture=\"p{i}\" texcoord=\"UVSET0\"/>")))?;
     }
     s += "</library_effects>\n<library_materials>\n";
     for i in 0..colors.len() {
-        writeln!(s, "<material id=\"m{i}\" name=\"{}\"><instance_effect url=\"#e{i}\"/></material>", crate::export::color_id(colors[i]))?;
+        writeln!(s, "<material id=\"m{i}\" name=\"{}\"><instance_effect url=\"#e{i}\"/></material>", crate::export::color_id(colors[i].color))?;
     }
     for (i, (name, _)) in texs.iter().enumerate() {
         let k = colors.len() + i;
@@ -99,15 +151,17 @@ pub fn write_dae(m: &Model, path: &str) -> Result<usize> {
     for (gi, (name, faces)) in objs.iter().enumerate() {
         let mut pos: Vec<f64> = Vec::new();
         let mut uvs: Vec<f64> = Vec::new();
+        let mut nor: Vec<f64> = Vec::new();
         let mut by_mat: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         for f in faces {
             let ti = tex_index(f);
-            let mi = ti.unwrap_or_else(|| colors.iter().position(|c| *c == color_of(f)).unwrap_or(0));
+            let mi = ti.unwrap_or_else(|| colors.iter().position(|c| *c == look_of(f)).unwrap_or(0));
             let map = crate::texmap::of_face(m, f).map(|(_, t)| crate::texmap::FaceMap::of(t, f));
             for t in geom::triangulate(&f.outer, &f.holes, f.normal) {
                 let base = pos.len() / 3;
                 for p in t {
                     pos.extend([p.x, p.y, p.z]);
+                    nor.extend([f.normal.x, f.normal.y, f.normal.z]);
                     uvs.extend(map.as_ref().map(|mp| mp.uv(p)).unwrap_or([0.0, 0.0]));
                 }
                 by_mat.entry(mi).or_default().extend([base, base + 1, base + 2]);
@@ -120,6 +174,13 @@ pub fn write_dae(m: &Model, path: &str) -> Result<usize> {
             s,
             "<source id=\"g{gi}-p\"><float_array id=\"g{gi}-pa\" count=\"{n}\">{}</float_array><technique_common><accessor source=\"#g{gi}-pa\" count=\"{}\" stride=\"3\"><param name=\"X\" type=\"float\"/><param name=\"Y\" type=\"float\"/><param name=\"Z\" type=\"float\"/></accessor></technique_common></source>",
             pos.iter().map(|v| format!("{v:.6}")).collect::<Vec<_>>().join(" "),
+            n / 3
+        )?;
+        // one normal per vertex, parallel to the positions (so the same index serves both)
+        writeln!(
+            s,
+            "<source id=\"g{gi}-n\"><float_array id=\"g{gi}-na\" count=\"{n}\">{}</float_array><technique_common><accessor source=\"#g{gi}-na\" count=\"{}\" stride=\"3\"><param name=\"X\" type=\"float\"/><param name=\"Y\" type=\"float\"/><param name=\"Z\" type=\"float\"/></accessor></technique_common></source>",
+            nor.iter().map(|v| format!("{v:.6}")).collect::<Vec<_>>().join(" "),
             n / 3
         )?;
         let textured = by_mat.keys().any(|k| *k >= colors.len());
@@ -137,7 +198,7 @@ pub fn write_dae(m: &Model, path: &str) -> Result<usize> {
             let tc = if *mi >= colors.len() { format!("<input semantic=\"TEXCOORD\" source=\"#g{gi}-t\" offset=\"0\" set=\"0\"/>") } else { String::new() };
             writeln!(
                 s,
-                "<triangles material=\"m{mi}\" count=\"{}\"><input semantic=\"VERTEX\" source=\"#g{gi}-v\" offset=\"0\"/>{tc}<p>{}</p></triangles>",
+                "<triangles material=\"m{mi}\" count=\"{}\"><input semantic=\"VERTEX\" source=\"#g{gi}-v\" offset=\"0\"/><input semantic=\"NORMAL\" source=\"#g{gi}-n\" offset=\"0\"/>{tc}<p>{}</p></triangles>",
                 idx.len() / 3,
                 idx.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(" ")
             )?;
