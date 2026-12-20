@@ -18,6 +18,8 @@ pub struct WFace {
     pub holes: Vec<Vec<DVec3>>,
     pub normal: DVec3,
     pub color: Option<[f32; 3]>,
+    /// the colour of the face's back material (None: the back shows the front's colour, or the bare-back blue)
+    pub back_color: Option<[f32; 3]>,
     /// material name (look it up in the model, or the component that owns it)
     pub material: Option<String>,
     /// where its picture sits when painted through (root faces only)
@@ -307,6 +309,7 @@ impl Model {
                 outer,
                 normal,
                 color: f.material.as_ref().and_then(|m| self.materials.get(m)).map(|m| m.color).or(fill),
+                back_color: f.back_material.as_ref().and_then(|m| self.materials.get(m)).map(|m| m.color),
                 material: f.material.clone(),
                 place: if owner.is_none() { f.tex.clone() } else { None },
             })
@@ -555,7 +558,7 @@ impl Model {
                     def.materials.insert(m.clone(), mat.clone());
                 }
             }
-            def.insert_face_with(Face { outer, holes, material: face.material.clone(), ..Default::default() }, &mut look);
+            def.insert_face_with(Face { outer, holes, material: face.material.clone(), back_material: face.back_material.clone(), ..Default::default() }, &mut look);
         }
         for e in &lines {
             let e = &self.edges[e];
@@ -703,6 +706,7 @@ impl Model {
                 outer: f.outer.iter().map(|v| map[v]).collect(),
                 holes: f.holes.iter().map(|h| h.iter().map(|v| map[v]).collect()).collect(),
                 material: f.material.clone(),
+                back_material: f.back_material.clone(),
                 group: Some(gid),
                 hidden: false,
                 tex: None,
@@ -713,7 +717,7 @@ impl Model {
             if mirror {
                 nf.reverse();
             }
-            if let Some(m) = &f.material {
+            for m in f.material.iter().chain(&f.back_material) {
                 if let Some(dm) = def.materials.get(m) {
                     self.materials.entry(m.clone()).or_insert_with(|| dm.clone());
                 }

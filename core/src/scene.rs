@@ -367,7 +367,7 @@ fn faces_chunk(root: &Model, faces: &[crate::components::WFace], figs: &Figures)
         let solid = f.material.as_ref().and_then(|n| root.find_material(n)).map_or(1.0, |m| m.solidity(f.material.as_deref().unwrap_or("")));
         a.any_clear |= solid < 1.0;
         // painted faces show paint on both sides; bare backs are blue
-        let back = f.color.map(|c| [c[0] * 0.85, c[1] * 0.85, c[2] * 0.85]).unwrap_or(BACK_COLOR);
+        let back = f.back_color.or(f.color).map(|c| [c[0] * 0.85, c[1] * 0.85, c[2] * 0.85]).unwrap_or(BACK_COLOR);
         let vc = crate::vertex_paint::CornerColors::of(f);
         a.any_vcol |= vc.any();
         let own = crate::texmap::Lightmap::own(f);
