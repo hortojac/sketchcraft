@@ -215,3 +215,71 @@ fn ascii_is_well_formed() {
     assert!(crate::fbx::import(&mut m, t.as_bytes(), "x", DVec3::ZERO).is_err());
     std::fs::remove_dir_all(dir).ok();
 }
+
+fn mat_nodes(root: &Node) -> Vec<&Node> {
+    root.get("Objects").unwrap().all("Material").collect()
+}
+
+fn mat_named<'a>(root: &'a Node, name: &str) -> &'a Node {
+    mat_nodes(root).into_iter().find(|m| m.props[1].str().split('\0').next() == Some(name)).unwrap_or_else(|| panic!("no material {name}"))
+}
+
+fn two_boxes_painted(e: &mut Engine, a: &str, b: &str) {
+    let g1 = box_group(e, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0], "A");
+    let g2 = box_group(e, [3.0, 0.0, 0.0], [4.0, 1.0, 1.0], "B");
+    run(e, json!({"cmd":"paint","ids":[g1],"material":a,"scope":"object"}));
+    run(e, json!({"cmd":"paint","ids":[g2],"material":b,"scope":"object"}));
+}
+
+#[test]
+fn materials_differing_only_in_opacity_stay_two() {
+    let dir = scratch("opac");
+    let mut e = Engine::new();
+    for (name, opacity) in [("Solid", 1.0), ("Ghost", 0.4)] {
+        e.model.materials.insert(name.into(), crate::model::Material { color: [0.2, 0.4, 0.6], opacity, ..Default::default() });
+    }
+    two_boxes_painted(&mut e, "Solid", "Ghost");
+    let path = dir.join("o.fbx");
+    run(&mut e, json!({"cmd":"export_fbx","path":path}));
+    let root = parse_all(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(mat_nodes(&root).len(), 2);
+    let op = |n: &str| mat_named(&root, n).p70()["Opacity"][0].num().unwrap();
+    assert!((op("Solid") - 1.0).abs() < 1e-6 && (op("Ghost") - 0.4).abs() < 1e-6);
+    let tr = mat_named(&root, "Ghost").p70()["TransparencyFactor"][0].num().unwrap();
+    assert!((tr - 0.6).abs() < 1e-6);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn an_emissive_material_writes_emissive_and_a_plain_one_does_not() {
+    let dir = scratch("glow");
+    let mut e = Engine::new();
+    e.model.materials.insert("Lamp".into(), crate::model::Material { color: [1.0, 0.9, 0.5], emission: Some(50.0), ..Default::default() });
+    e.model.materials.insert("Wall".into(), crate::model::Material { color: [1.0, 0.9, 0.5], ..Default::default() });
+    two_boxes_painted(&mut e, "Lamp", "Wall");
+    let path = dir.join("g.fbx");
+    run(&mut e, json!({"cmd":"export_fbx","path":path}));
+    let root = parse_all(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(mat_nodes(&root).len(), 2, "same colour, different material");
+    let lamp = mat_named(&root, "Lamp").p70();
+    assert!((lamp["EmissiveFactor"][0].num().unwrap() - 0.5).abs() < 1e-6);
+    assert!(lamp.contains_key("EmissiveColor"));
+    assert!(!mat_named(&root, "Wall").p70().contains_key("EmissiveFactor"));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_vertex_on_a_zero_plane_welds_whatever_the_sign_of_its_zero() {
+    let dir = scratch("zero");
+    let mut e = Engine::new();
+    // a box whose corner at x = 0 is reached as -0.0 by one face and +0.0 by another
+    box_group(&mut e, [-1.0, -1.0, -1.0], [0.0, 1.0, 1.0], "Zero");
+    let path = dir.join("z.fbx");
+    run(&mut e, json!({"cmd":"export_fbx","path":path}));
+    let root = parse_all(&std::fs::read(&path).unwrap()).unwrap();
+    let geo = root.get("Objects").unwrap().get("Geometry").unwrap();
+    assert_eq!(floats(geo, "Vertices"), 8 * 3);
+    assert_eq!(unsigned_zero(-0.0).to_bits(), 0.0f64.to_bits());
+    assert_eq!((unsigned_zero(-0.0) as f32).to_bits(), 0.0f32.to_bits());
+    std::fs::remove_dir_all(dir).ok();
+}
