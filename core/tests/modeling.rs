@@ -2001,6 +2001,46 @@ fn subdivision_rounds_a_cage_like_blender() {
 }
 
 #[test]
+fn subdividing_a_group_keeps_its_metadata_and_nested_objects() {
+    // #846/#15: subdivide used to silently drop the group's class, scene membership and custom axes,
+    // and delete anything nested inside it (component placements and sub-groups).
+    let mut e = Engine::new();
+    let shell = run(&mut e, json!({"cmd":"begin_group","name":"Shell"}))["group"].as_u64().unwrap() as u32;
+    let f = run(&mut e, json!({"cmd":"rect","from":[0,0,0],"to":[2,2,0]}))["face"].as_u64().unwrap();
+    let up = e.model.normal(f as _).z > 0.0;
+    run(&mut e, json!({"cmd":"pushpull","face":f,"distance": if up { 2.0 } else { -2.0 }}));
+    // a nested component placement living inside Shell
+    let wf = run(&mut e, json!({"cmd":"rect","from":[5,5,0],"to":[6,6,0]}))["face"].as_u64().unwrap();
+    let inst = run(&mut e, json!({"cmd":"make_component","ids":[wf],"name":"Widget"}))["instance"].as_u64().unwrap() as u32;
+    // a nested sub-group living inside Shell
+    let inner = run(&mut e, json!({"cmd":"begin_group","name":"Inner"}))["group"].as_u64().unwrap() as u32;
+    run(&mut e, json!({"cmd":"rect","from":[0.5,0.5,1],"to":[1,1,1]}));
+    run(&mut e, json!({"cmd":"end_group"}));
+    run(&mut e, json!({"cmd":"end_group"}));
+    // give Shell a class, custom axes and a scene that shows only it
+    run(&mut e, json!({"cmd":"classify","ids":[shell],"class":"IfcWall"}));
+    run(&mut e, json!({"cmd":"set_axes","id":shell,"origin":[1,0,0],"x":[1,0,0],"y":[0,1,0]}));
+    run(&mut e, json!({"cmd":"save_view","name":"Just Shell","eye":[10,-10,8],"target":[1,1,1],"only":[shell]}));
+
+    let g = run(&mut e, json!({"cmd":"subdivide","id":shell,"levels":1}))["group"].as_u64().unwrap() as u32;
+    assert!(!e.model.groups.contains_key(&shell), "the old group is gone");
+    // nested objects survived, now inside the new surface group
+    assert_eq!(e.model.instances.get(&inst).map(|i| i.parent), Some(Some(g)), "nested component placement kept and re-homed");
+    assert_eq!(e.model.groups.get(&inner).map(|x| x.parent), Some(Some(g)), "nested sub-group kept and re-homed");
+    assert!(e.model.vertices.values().any(|v| v.group == Some(inner)), "the sub-group's geometry is still there");
+    // class carried over, the gone id cleared
+    assert_eq!(e.model.classes.get(&g).map(String::as_str), Some("IfcWall"));
+    assert!(!e.model.classes.contains_key(&shell));
+    // custom axes carried over
+    let ax = e.model.groups[&g].axes.expect("group axes carried");
+    assert!((DVec3::from(ax[0]) - DVec3::new(1.0, 0.0, 0.0)).length() < 1e-9, "axes origin carried");
+    // the scene now shows the new group, not the gone one
+    let v = e.model.views.iter().find(|v| v.name == "Just Shell").unwrap();
+    let only = v.only.as_ref().expect("scene only-list");
+    assert!(only.contains(&g) && !only.contains(&shell), "scene only-list points at the new group: {only:?}");
+}
+
+#[test]
 fn saving_a_view_again_keeps_its_photo() {
     let mut e = Engine::new();
     run(&mut e, json!({"cmd":"save_view","name":"Street","eye":[10,-10,5],"target":[0,0,0],"photo":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="}));
