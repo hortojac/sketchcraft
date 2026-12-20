@@ -502,7 +502,7 @@ impl Model {
             for i in 0..k {
                 let (a, b) = (lp[i], lp[(i + 1) % k]);
                 let src = &self.faces[&owner[&(a, b)]];
-                let face = crate::model::Face { outer: vec![a, b, w[&b], w[&a]], material: src.material.clone(), group, tex: src.tex.clone(), ..Default::default() };
+                let face = crate::model::Face { outer: vec![a, b, w[&b], w[&a]], material: src.material.clone(), back_material: src.back_material.clone(), group, tex: src.tex.clone(), ..Default::default() };
                 made.push(mesh.insert_face(self, face));
             }
         }

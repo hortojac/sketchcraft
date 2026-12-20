@@ -82,6 +82,9 @@ pub struct Face {
     pub holes: Vec<Vec<Id>>,
     #[serde(default)]
     pub material: Option<String>,
+    /// the material on the face's back; None: the back shows `material`, as it always has
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub back_material: Option<String>,
     #[serde(default)]
     pub group: Option<Id>,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -1770,7 +1773,7 @@ impl Model {
                 continue;
             }
             for (outer, holes) in self.part_where_touching(outer, holes, u, v) {
-                pieces.push(Face { outer, holes, material: parent.material.clone(), group: parent.group, ..Default::default() });
+                pieces.push(Face { outer, holes, material: parent.material.clone(), back_material: parent.back_material.clone(), group: parent.group, ..Default::default() });
             }
         }
         Ok(pieces)
@@ -2140,13 +2143,14 @@ impl Model {
                 if carving {
                     quad.reverse();
                 }
-                sides.push(self.insert_face_with(Face { outer: quad, material: f.material.clone(), group: f.group, ..Default::default() }, &mut look));
+                sides.push(self.insert_face_with(Face { outer: quad, material: f.material.clone(), back_material: f.back_material.clone(), group: f.group, ..Default::default() }, &mut look));
             }
         }
         let mut top = Face {
             outer: f.outer.iter().map(|v| map[v]).collect(),
             holes: f.holes.iter().map(|h| h.iter().map(|v| map[v]).collect()).collect(),
             material: f.material.clone(),
+            back_material: f.back_material.clone(),
             group: f.group,
             ..Default::default()
         };
@@ -3108,6 +3112,7 @@ impl Model {
                 outer: f.outer.iter().map(|v| map[v]).collect(),
                 holes: f.holes.iter().map(|h| h.iter().map(|v| map[v]).collect()).collect(),
                 material: f.material.clone(),
+                back_material: f.back_material.clone(),
                 group: Some(new),
                 hidden: f.hidden,
                 tex: None,
@@ -3240,6 +3245,19 @@ impl Model {
             let face = self.faces.get_mut(&f).unwrap();
             face.material = Some(name.to_string());
             face.tex = None;
+        }
+        Ok(())
+    }
+
+    /// Paint the backs of faces (or whole groups) with an existing material; `None` clears them back to the front's.
+    pub fn paint_back_material(&mut self, ids: &[Id], name: Option<&str>) -> Result<()> {
+        if let Some(n) = name {
+            if !self.materials.contains_key(n) {
+                bail!("no material {n}");
+            }
+        }
+        for f in self.faces_of(ids)? {
+            self.faces.get_mut(&f).unwrap().back_material = name.map(str::to_string);
         }
         Ok(())
     }
@@ -3432,7 +3450,7 @@ impl Model {
 
     /// How many faces use material `name`, in the model and in every component.
     pub fn material_uses(&self, name: &str) -> usize {
-        self.faces.values().filter(|f| f.material.as_deref() == Some(name)).count() + self.definitions.values().map(|d| d.model.material_uses(name)).sum::<usize>()
+        self.faces.values().map(|f| (f.material.as_deref() == Some(name)) as usize + (f.back_material.as_deref() == Some(name)) as usize).sum::<usize>() + self.definitions.values().map(|d| d.model.material_uses(name)).sum::<usize>()
     }
 
     /// Take material `name` (and its picture) out of the model. Faces that use it (here and in components) go to
@@ -3451,9 +3469,15 @@ impl Model {
         }
         fn go(m: &mut Model, name: &str, to: Option<&str>) -> usize {
             let mut n = 0;
-            for f in m.faces.values_mut().filter(|f| f.material.as_deref() == Some(name)) {
-                f.material = to.map(str::to_string);
-                n += 1;
+            for f in m.faces.values_mut() {
+                if f.material.as_deref() == Some(name) {
+                    f.material = to.map(str::to_string);
+                    n += 1;
+                }
+                if f.back_material.as_deref() == Some(name) {
+                    f.back_material = to.map(str::to_string);
+                    n += 1;
+                }
             }
             m.materials.remove(name);
             for d in m.definitions.values_mut() {

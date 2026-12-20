@@ -308,7 +308,7 @@ impl Model {
             }
             let mut it = lp.into_iter();
             let outer = it.next().unwrap();
-            let face = Face { outer, holes: it.collect(), material: from.material.clone(), group, tex: from.tex.clone(), ..Default::default() };
+            let face = Face { outer, holes: it.collect(), material: from.material.clone(), back_material: from.back_material.clone(), group, tex: from.tex.clone(), ..Default::default() };
             let id = self.new_id();
             self.faces.insert(id, face);
             made.push(id);

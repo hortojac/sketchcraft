@@ -853,7 +853,7 @@ impl Model {
                     self.edge(a, b);
                 }
                 let id = self.new_id();
-                self.faces.insert(id, Face { outer: t, group, material: proto.material.clone(), hidden: proto.hidden, ..Default::default() });
+                self.faces.insert(id, Face { outer: t, group, material: proto.material.clone(), back_material: proto.back_material.clone(), hidden: proto.hidden, ..Default::default() });
                 made.push(id);
             }
             if let Some((&first, rest)) = made.split_first() {

@@ -197,6 +197,9 @@ pub enum Command {
         /// "connected" and "object")
         #[serde(default)]
         through: bool,
+        /// paint the faces' backs instead of their fronts (the "face" scope only); with no color or material, clears them
+        #[serde(default)]
+        back: bool,
     },
     /// Create or update an image material. `data` is a data: URL; `width` and
     /// `height` are meters per tile; `project` [x,y,z] projects it along a
