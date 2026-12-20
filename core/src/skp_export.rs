@@ -41,6 +41,18 @@ impl Records {
 fn compact(id: u32) -> Bytes {
     id.to_le_bytes()[..(32 - id.leading_zeros()).div_ceil(8).max(1) as usize].to_vec()
 }
+fn append_id(list: &mut Bytes, id: u32) {
+    let bytes = compact(id);
+    list.push(bytes.len() as u8);
+    list.extend(bytes);
+}
+fn id_list(ids: impl Iterator<Item = u32>) -> Bytes {
+    let mut list = Bytes::new();
+    for id in ids {
+        append_id(&mut list, id);
+    }
+    list
+}
 fn base(id: u32, attrs: Records) -> Records {
     let mut b = Records::default();
     if id != 0 {
@@ -64,6 +76,7 @@ fn drawing(id: u32, flags: u8, material: Option<u32>, layer: Option<u32>, attrs:
 #[derive(Default)]
 struct Document<'a> {
     next: u32,
+    scene_ids: HashMap<Id, u32>,
     seed: u128,
     files: Vec<(String, Bytes)>,
     layers: BTreeMap<String, u32>,
@@ -189,9 +202,7 @@ struct Entities {
 }
 impl Entities {
     fn push_id(&mut self, id: u32) {
-        let bytes = compact(id);
-        self.order.push(bytes.len() as u8);
-        self.order.extend(bytes);
+        append_id(&mut self.order, id);
     }
     fn point(&mut self, doc: &mut Document, m: &Model, key: Id) -> Result<u32> {
         if let Some(&id) = self.points.get(&key) {
@@ -221,7 +232,7 @@ impl Entities {
         self.push_id(id);
         Ok((id, true))
     }
-    fn face(&mut self, doc: &mut Document, m: &Model, key: Id) -> Result<()> {
+    fn face(&mut self, doc: &mut Document, m: &Model, key: Id) -> Result<u32> {
         let f = &m.faces[&key];
         ensure!(f.outer.len() >= 3, "Incomplete face {key}");
         let n = m.normal(key);
@@ -261,7 +272,7 @@ impl Entities {
         face.append(loops.wrap(&[0xdae]));
         self.faces.append(face.wrap(&[0xdac]));
         self.push_id(id);
-        Ok(())
+        Ok(id)
     }
     fn place(
         &mut self,
@@ -272,7 +283,7 @@ impl Entities {
         tag: Option<&str>,
         flags: u8,
         group: bool,
-    ) -> Result<()> {
+    ) -> Result<u32> {
         ensure!(t.is_finite(), "Invalid component transform");
         let id = doc.alloc();
         let layer = tag.and_then(|s| doc.layers.get(s).copied());
@@ -293,7 +304,7 @@ impl Entities {
             self.components.append(item.wrap(&[0x1964]));
         }
         self.push_id(id);
-        Ok(())
+        Ok(id)
     }
     fn finish(self, id: u32) -> Records {
         let mut body = drawing(id, 6, None, None, Records::default());
@@ -428,16 +439,23 @@ impl Document<'_> {
         for &key in m.groups.keys() {
             groups.insert(key, self.alloc());
         }
-        for e in m.edges.values() {
+        let remember = id == 0 && m.views.iter().any(|v| v.hidden.is_some() || v.only.is_some());
+        for (&key, e) in &m.edges {
             let flags = 6 | u8::from(e.hidden) | if e.soft { 24 } else { 0 };
-            buckets.entry(e.group).or_default().segment(self, m, e.a, e.b, flags)?;
+            let (pid, _) = buckets.entry(e.group).or_default().segment(self, m, e.a, e.b, flags)?;
+            if remember {
+                self.scene_ids.insert(key, pid);
+            }
         }
         for (&key, f) in &m.faces {
-            buckets.entry(f.group).or_default().face(self, m, key)?;
+            let pid = buckets.entry(f.group).or_default().face(self, m, key)?;
+            if remember {
+                self.scene_ids.insert(key, pid);
+            }
         }
-        for i in m.instances.values() {
+        for (&key, i) in &m.instances {
             let def = *defs.get(&i.def).context("Missing component definition")?;
-            buckets.entry(i.parent).or_default().place(
+            let pid = buckets.entry(i.parent).or_default().place(
                 self,
                 def,
                 &i.name,
@@ -446,10 +464,13 @@ impl Document<'_> {
                 6 | u8::from(i.hidden),
                 false,
             )?;
+            if remember {
+                self.scene_ids.insert(key, pid);
+            }
         }
         for (&key, g) in &m.groups {
             let flags = 6 | u8::from(g.hidden) | if g.locked { 32 } else { 0 };
-            buckets.entry(g.parent).or_default().place(
+            let pid = buckets.entry(g.parent).or_default().place(
                 self,
                 groups[&key],
                 &g.name,
@@ -458,6 +479,9 @@ impl Document<'_> {
                 flags,
                 true,
             )?;
+            if remember {
+                self.scene_ids.insert(key, pid);
+            }
         }
         for (key, gid) in groups {
             self.define(
@@ -469,6 +493,78 @@ impl Document<'_> {
         let scene = buckets.remove(&None).unwrap_or_default().finish(id);
         ensure!(buckets.is_empty(), "Missing group in SketchUp export");
         Ok(scene)
+    }
+
+    fn pages(&mut self, m: &Model) -> Result<Records> {
+        let mut pages = Records::default();
+        for v in &m.views {
+            let Some((eye, target)) = scene_camera(v) else { continue };
+            let mut info = base(self.alloc(), Records::default());
+            info.put(0x6f55, &v.name);
+            info.put(0x6f56, []);
+            let mut page = info.wrap(&[0x6f54]);
+            // A selection is a live rule in SketchCraft. Freeze it using the same
+            // ancestor, descendant and face-edge rules as showing the scene.
+            let only = v
+                .only
+                .as_ref()
+                .filter(|ids| ids.iter().any(|id| self.scene_ids.contains_key(id)));
+            let mut flags = 1u32; // camera
+            if only.is_some() || v.hidden.is_some() {
+                flags |= 16 | 128 | 256; // legacy visibility, geometry, objects
+            }
+            if v.tags.is_some() {
+                flags |= 32;
+            }
+            page.put(0x7149, flags.to_le_bytes());
+            let parallel = v
+                .style
+                .as_ref()
+                .and_then(|s| s.get("parallel"))
+                .and_then(|p| p.as_bool())
+                .unwrap_or(false);
+            page.append(camera_record(eye, target, v.fov, parallel).wrap(&[0x714a]));
+            // An empty record restores visibility. An absent one leaves it alone.
+            if let Some(ids) = only {
+                let hidden = m
+                    .only_visibility(ids)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|(id, hide)| hide.then_some(id));
+                page.put(
+                    0x714b,
+                    id_list(hidden.filter_map(|id| self.scene_ids.get(&id).copied())),
+                );
+            } else if let Some(ids) = &v.hidden {
+                page.put(
+                    0x714b,
+                    id_list(ids.iter().filter_map(|id| self.scene_ids.get(id).copied())),
+                );
+            }
+            if let Some(tags) = &v.tags {
+                let hidden = m.tags.iter().filter_map(|(name, current)| {
+                    (name != "Layer0" && !tags.get(name).unwrap_or(current)).then(|| self.layers[name])
+                });
+                page.put(0x7150, id_list(hidden));
+                page.put(0x7159, []);
+            }
+            page.put(0x7152, [1]);
+            page.put(0x7153, &v.name);
+            page.numbers(0x7154, &[-1.]);
+            page.numbers(0x7155, &[-1.]);
+            page.put(0x715c, []);
+            page.put(0x7157, [0]);
+            ensure!(
+                pages.0.len() + page.0.len() < 128 * 1024 * 1024,
+                "SKP scene data exceeds 128 MiB"
+            );
+            pages.append(page.wrap(&[0x7148]));
+        }
+        Ok(if pages.0.is_empty() {
+            pages
+        } else {
+            pages.wrap(&[0x207, 0x6d60, 0x6d61])
+        })
     }
 
     fn archive(self, model: Records, meta: Records) -> Result<Bytes> {
@@ -507,22 +603,41 @@ fn camera(m: &Model) -> Records {
     let center = (lo + hi) * 0.5 / INCH;
     let direction = DVec3::new(1., -1., 0.8).normalize();
     let distance = (hi - lo).length().max(0.1) * 2. / INCH;
-    let up = (DVec3::Z - direction * direction.z).normalize();
+    camera_record(center + direction * distance, center, 35., false).wrap(&[0x1fa])
+}
+
+fn scene_camera(v: &crate::model::View) -> Option<(DVec3, DVec3)> {
+    let eye = DVec3::from(v.eye) / INCH;
+    let target = DVec3::from(v.target) / INCH;
+    let sane = |p: DVec3| p.is_finite() && p.abs().max_element() < 1e7;
+    (sane(eye) && sane(target) && eye.distance(target) > 1e-6 && (1.0..=170.0).contains(&v.fov))
+        .then_some((eye, target))
+}
+
+fn camera_record(eye: DVec3, center: DVec3, fov: f64, parallel: bool) -> Records {
+    let distance = eye.distance(center);
+    let direction = (eye - center).normalize();
+    let up = (DVec3::Z - direction * direction.z).try_normalize().unwrap_or(DVec3::Y);
+    let height = if parallel {
+        2. * distance * (0.5 * fov.to_radians()).tan()
+    } else {
+        distance
+    };
     let mut c = Records::default();
-    c.numbers(0x34bd, &(center + direction * distance).to_array());
+    c.numbers(0x34bd, &eye.to_array());
     c.numbers(0x34be, &center.to_array());
     c.numbers(0x34bf, &up.to_array());
-    c.put(0x34c2, [1]);
+    c.put(0x34c2, [u8::from(!parallel)]);
     for (tag, value) in [
         (0x34c0, 1.),
         (0x34c1, 1000.),
-        (0x34c3, distance),
-        (0x34c4, 35.),
+        (0x34c3, height),
+        (0x34c4, fov),
         (0x34c5, 0.),
     ] {
         c.numbers(tag, &[value]);
     }
-    c.wrap(&[0x1fa, 0x34bc])
+    c.wrap(&[0x34bc])
 }
 
 pub(crate) fn encode(m: &Model) -> Result<Bytes> {
@@ -556,6 +671,7 @@ pub(crate) fn encode(m: &Model) -> Result<Bytes> {
         doc.define(body, &d.name, false);
     }
     let root = doc.scene(m, 0, &defs)?;
+    let pages = doc.pages(m)?;
     let mut next = Records::default();
     next.id(0x3e9, doc.next + 1);
     let mut model = next.wrap(&[0x1f5, 0x3e8]);
@@ -564,6 +680,7 @@ pub(crate) fn encode(m: &Model) -> Result<Bytes> {
     model.append(layers);
     model.append(std::mem::take(&mut doc.definitions).wrap(&[0x1f9, 0x1770, 0x1771]));
     model.append(root.wrap(&[0x1f6]));
+    model.append(pages);
     model.append(behavior().wrap(&[0x20e]));
     model.put(0x20c, [1]);
     let mut meta = Records::default();
@@ -672,7 +789,19 @@ pub(crate) fn report(root: &Model) -> Result<Report> {
                 1,
             );
         }
-        count(omitted, "scenes", m.views.len());
+        for v in &m.views {
+            if !std::ptr::eq(m, root) || scene_camera(v).is_none() {
+                count(omitted, "scenes", 1);
+                continue;
+            }
+            let style = v
+                .style
+                .as_ref()
+                .is_some_and(|s| s.as_object().is_none_or(|o| o.keys().any(|k| k != "parallel")));
+            count(omitted, "sceneStyles", style as usize);
+            count(omitted, "scenePhotos", v.photo.is_some() as usize);
+            count(omitted, "sceneCuts", v.section.is_some() as usize);
+        }
         count(omitted, "guides", m.guides.len());
         count(omitted, "sections", m.sections.len());
         count(omitted, "animation", (!m.anim.is_empty()) as usize);

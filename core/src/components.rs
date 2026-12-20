@@ -792,7 +792,7 @@ impl Model {
 
     /// Show what `only` names (with what it sits inside and what sits inside it, and the edges of the faces it
     /// names) and hide everything else: a scene that shows just some things (#229). Ids that are gone are skipped.
-    pub fn show_only(&mut self, only: &[Id]) {
+    pub(crate) fn only_visibility(&self, only: &[Id]) -> [Vec<(Id, bool)>; 4] {
         let named: BTreeSet<Id> = only.iter().copied().collect();
         // groups shown because something named is inside them (or they are named)
         let mut up: BTreeSet<Id> = BTreeSet::new();
@@ -813,6 +813,11 @@ impl Model {
         let ih: Vec<(Id, bool)> = self.instances.iter().map(|(&id, i)| (id, !(named.contains(&id) || within(self, i.parent)))).collect();
         let fh: Vec<(Id, bool)> = self.faces.iter().map(|(&id, f)| (id, !(named.contains(&id) || within(self, f.group)))).collect();
         let eh: Vec<(Id, bool)> = self.edges.iter().map(|(&id, e)| (id, !(named.contains(&id) || within(self, e.group) || face_edges.contains(&(e.a.min(e.b), e.a.max(e.b)))))).collect();
+        [gh, ih, fh, eh]
+    }
+
+    pub fn show_only(&mut self, only: &[Id]) {
+        let [gh, ih, fh, eh] = self.only_visibility(only);
         for (id, h) in gh {
             self.groups.get_mut(&id).unwrap().hidden = h;
         }

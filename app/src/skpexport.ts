@@ -7,6 +7,7 @@ const labels: Record<string, string> = {
   edgeStyles: "outliner.tagStyle", options: "entity.options", attributes: "entity.attributes",
   vertexColors: "menu.vertexColors", lightmap: "uv.lightmap", finish: "skp.finish", uv: "skp.uv",
   dimensions: "vp.m.dimensions", text: "arch.textTool", swings: "skp.swings", scenes: "wsstrip.scenes",
+  sceneStyles: "classictray.styles", sceneCuts: "views.sections", scenePhotos: "matchphoto.title",
   guides: "skp.guides", sections: "views.sections", animation: "anim.title", clips: "wsstrip.timeline",
   clouds: "outliner.clouds", sheets: "dialog.sheetsTitle", plugins: "menu.plugins",
   environment: "classictray.environments", location: "app.location", ifc: "entity.ifcType",
@@ -23,7 +24,8 @@ export function skpWarning(report: unknown, tr: Translate): string {
     const lines = Object.entries(counts).flatMap(([key, n]) => {
       if (typeof n !== "number" || n <= 0) return [];
       const label = key === "hdri" ? "HDRI" : labels[key] ? tr(labels[key]) : key;
-      return [`• ${label} × ${n}`];
+      const prefix = ["sceneStyles", "sceneCuts", "scenePhotos"].includes(key) ? tr("wsstrip.scenes") + " · " : "";
+      return [`• ${prefix}${label} × ${n}`];
     });
     if (lines.length) sections.push([tr(`skp.${kind}`), ...lines].join("\n"));
   }

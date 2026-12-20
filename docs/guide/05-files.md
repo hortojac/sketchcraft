@@ -188,13 +188,15 @@ open and your usual Save command still writes the project.
 
 If the exporter detects a loss, it lists affected features and counts before you choose a
 destination. For example, a staircase keeps its geometry but loses its step controls. A saved
-scene is left out entirely. The warning also flags texture mappings that need a fallback.
+scene keeps its camera even when its style is omitted. The warning also flags texture mappings that need a fallback.
 Shared definitions are counted once. Cancel to save the native project first, or continue
 to write the copy. With no known losses, the file picker opens directly on desktop.
 
 The copy includes edges, faces with holes, groups, component placements, tags, colors and
 embedded texture images. Curves become edges. Non-affine UVs can revert to planar mapping.
-Check the copy in SketchUp before sharing it. Scenes, annotations, guides, section planes,
+Saved scenes keep their order, names, cameras and tag and object visibility. A scene that
+shows only a selection stores the result at export time. Scene photos and cuts are omitted.
+Check the copy in SketchUp before sharing it. Annotations, guides, section planes,
 styles, advanced rendering settings, dynamic behavior and extension data are omitted.
 Anything lost on import also stays out of the copy.
 

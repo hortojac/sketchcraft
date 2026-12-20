@@ -13,10 +13,10 @@ describe("SKP copy warning", () => {
   });
 
   it("lists only affected features and recommends keeping the native project", () => {
-    const text = skpWarning({ geometry: { stairs: 2 }, changed: { uv: 1 }, omitted: { scenes: 3 } }, pt);
+    const text = skpWarning({ geometry: { stairs: 2 }, changed: { uv: 1 }, omitted: { sceneStyles: 3 } }, pt);
     expect(text).toContain(pt("build.stairs") + " × 2");
     expect(text).toContain(pt("skp.uv") + " × 1");
-    expect(text).toContain(pt("wsstrip.scenes") + " × 3");
+    expect(text).toContain(pt("wsstrip.scenes") + " · " + pt("classictray.styles") + " × 3");
     expect(text).not.toContain(pt("vp.m.dimensions"));
     expect(text).toContain(".sketchcraft");
     expect(pt("skp.native")).toContain("recomendado");

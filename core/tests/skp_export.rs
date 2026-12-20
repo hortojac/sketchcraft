@@ -189,3 +189,63 @@ fn report_follows_the_exporters_uv_fit_and_counts_definitions_once() {
     e.model.place(def, DVec3::X * 3., 0., None).unwrap();
     assert_eq!(report(&mut e)["changed"], json!({"uv":1}));
 }
+
+#[test]
+fn scene_order_camera_and_visibility_snapshots() {
+    let mut e = Engine::new();
+    let f = rectangle(&mut e);
+    let first = e.model.make_component(&[f], "Panel".into()).unwrap();
+    let def = e.model.instances[&first].def;
+    let second = e.model.place(def, DVec3::X * 4., 0., None).unwrap();
+    e.model.tags.insert("Furniture".into(), true);
+    let r = e.exec_json(
+        r#"{"cmd":"save_view","name":"Cozinha à noite","eye":[0,0,6],"target":[0,0,1],"fov":42,"camera_only":true}"#,
+    );
+    assert_eq!(r["ok"], true, "{r}");
+    let mut v = e.model.views[0].clone();
+    v.name = "All".into();
+    v.hidden = Some(vec![]);
+    v.tags = Some(Default::default());
+    v.style = Some(json!({"parallel":true}));
+    e.model.views.push(v.clone());
+    v.name = "Selected".into();
+    v.only = Some(vec![first]);
+    v.tags.as_mut().unwrap().insert("Furniture".into(), false);
+    e.model.views.push(v.clone());
+    v.name = "Hidden".into();
+    v.only = Some(vec![u32::MAX]);
+    v.hidden = Some(vec![first, u32::MAX]);
+    e.model.views.push(v);
+    assert_eq!(report(&mut e)["omitted"], json!({}));
+    let file = skp::parse(&write(&mut e, "scenes")).unwrap();
+    let scenes = &file.scenes;
+    assert_eq!(
+        scenes.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+        ["Cozinha à noite", "All", "Selected", "Hidden"]
+    );
+    let c = scenes[0].camera.as_ref().unwrap();
+    assert!(c.perspective && c.fov == 42.);
+    assert!((c.eye.z * 0.0254 - 6.).abs() < 1e-8 && (c.target.z * 0.0254 - 1.).abs() < 1e-8);
+    assert_eq!(scenes[0].hidden_tags, None);
+    assert_eq!(scenes[0].hidden_placements, None);
+    assert!(!scenes[1].camera.as_ref().unwrap().perspective);
+    assert_eq!(scenes[1].hidden_tags, Some(vec![]));
+    assert_eq!(scenes[1].hidden_placements, Some(vec![]));
+    let ids = &file.roots[0].instance_ids;
+    assert_eq!(scenes[2].hidden_placements, Some(vec![ids[1]]));
+    assert_eq!(scenes[3].hidden_placements, Some(vec![ids[0]]));
+    let tag = scenes[2].hidden_tags.as_ref().unwrap()[0];
+    assert_eq!(file.layers[&tag].0, "Furniture");
+    assert!(!e.model.instances[&second].hidden);
+    let view = &mut e.model.views[0];
+    view.photo = Some("photo".into());
+    view.section = Some([0., 0., 0., 0., 0., 1.]);
+    view.style = Some(json!({"face":"shaded"}));
+    assert_eq!(
+        report(&mut e)["omitted"],
+        json!({"scenePhotos":1,"sceneCuts":1,"sceneStyles":1})
+    );
+    e.model.views[0].eye = e.model.views[0].target;
+    assert_eq!(report(&mut e)["omitted"], json!({"scenes":1}));
+    assert_eq!(skp::parse(&write(&mut e, "invalid-camera")).unwrap().scenes.len(), 3);
+}
