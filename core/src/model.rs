@@ -414,6 +414,10 @@ pub struct View {
     /// whatever is drawn after the scene was saved (#229). None: `hidden` says what's hidden, as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub only: Option<Vec<Id>>,
+    /// The model's custom drawing axes (origin, red, green) when the scene was saved (#67). None: the scene was
+    /// saved with the model's own axes, or is camera only, so showing it leaves the axes as they are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axes: Option<[[f64; 3]; 3]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -164,7 +164,7 @@ impl Engine {
                 m.apply_view(&v);
                 serde_json::to_value(&v)?
             }
-            Command::SaveView { name, eye, target, fov, photo, style, section, camera_only, only } => {
+            Command::SaveView { name, eye, target, fov, photo, style, section, camera_only, only, axes } => {
                 // an agent or a plugin keeps to a few hundred scenes and lists of what a scene shows that fit a
                 // model; every scene is copied into each undo step
                 if self.untrusted {
@@ -214,7 +214,12 @@ impl Engine {
                     })
                 };
                 let style = if camera_only { None } else { style };
-                m.views.push(crate::model::View { name, eye, target, fov, photo, style, tags, hidden, section, only });
+                // the custom axes it was saved with: the caller's, or the model's own if it has moved them
+                let axes = if camera_only { None } else { axes.or(m.axes) };
+                if axes.is_some_and(|a| a.iter().flatten().any(|c| !c.is_finite())) {
+                    bail!("the axes have to be finite numbers");
+                }
+                m.views.push(crate::model::View { name, eye, target, fov, photo, style, tags, hidden, section, only, axes });
                 json!({})
             }
             Command::MatchPhoto { name, width, height, red, green, blue, origin, distance, photo, known, measure } => {
@@ -255,7 +260,7 @@ impl Engine {
                     measured.push(json!({"dimension": id, "length": round(a.distance(b)), "from": a.to_array().map(round), "to": b.to_array().map(round)}));
                 }
                 m.views.retain(|v| v.name != name);
-                m.views.push(crate::model::View { name: name.clone(), eye: eye.to_array(), target: target.to_array(), fov: cam.fov, photo, style: None, tags: None, hidden: None, section: None, only: None });
+                m.views.push(crate::model::View { name: name.clone(), eye: eye.to_array(), target: target.to_array(), fov: cam.fov, photo, style: None, tags: None, hidden: None, section: None, only: None, axes: None });
                 json!({"view": name, "eye": eye.to_array(), "target": target.to_array(), "fov": cam.fov, "distance": round(distance), "measured": measured, "raised": round(up.z)})
             }
             Command::DeleteView { name } => {
