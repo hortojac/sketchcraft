@@ -33,18 +33,16 @@ pub fn write_obj_report(m: &Model, path: &str) -> Result<ObjReport> {
     }
     let (mtl_path, tex_dir) = obj_siblings(p);
     let mtl_name = mtl_path.file_name().unwrap().to_string_lossy().to_string();
+    let tex_dir_name = tex_dir.file_name().unwrap().to_string_lossy().to_string();
 
-    let mut mtl = String::new();
-    writeln!(mtl, "newmtl default\nKd 0.95 0.94 0.91\n")?;
-    // materials are named by colour: two of one colour share one entry (a file must not name a material twice)
-    let mut written = std::collections::BTreeSet::new();
-    for mat in m.materials.values() {
-        if written.insert(color_id(mat.color)) {
-            writeln!(mtl, "newmtl {}\nKd {} {} {}\n", color_id(mat.color), mat.color[0], mat.color[1], mat.color[2])?;
-        }
+    // Materials are told apart by name, never by their rounded colour. Every model material gets an entry (plain at
+    // first); the pictures of one are written when a face first uses it.
+    let mut mats = Mtls { m, order: vec![], text: Default::default(), ids: Default::default(), taken: Default::default(), full: Default::default(), files: Default::default(), tex_dir, tex_dir_name: tex_dir_name.clone(), images: 0, skipped: vec![] };
+    mats.add_raw("default", "newmtl default\nKd 0.95 0.94 0.91\n".into());
+    for name in m.materials.keys() {
+        mats.entry(name, false)?;
     }
 
-    let mut obj = format!("# SketchCraft export\nmtllib {mtl_name}\n");
     // one object per group / component placement, so Blender gets one object per house
     let mut objects: std::collections::BTreeMap<String, Vec<crate::components::WFace>> = Default::default();
     for f in m.world_faces() {
@@ -55,129 +53,247 @@ pub fn write_obj_report(m: &Model, path: &str) -> Result<ObjReport> {
         };
         objects.entry(name).or_default().push(f);
     }
-    // component materials live in their definitions
-    let mut colors: std::collections::BTreeMap<String, [f32; 3]> = Default::default();
-    for (_, faces) in &objects {
-        for f in faces {
-            if let Some(c) = f.color {
-                colors.insert(color_id(c), c);
-            }
-        }
-    }
-    for (name, c) in &colors {
-        if !m.materials.keys().any(|k| mat_id(k) == *name) && written.insert(name.clone()) {
-            writeln!(mtl, "newmtl {}\nKd {} {} {}\n", name, c[0], c[1], c[2])?;
-        }
-    }
-    // textures: one material per image, the image beside the OBJ
-    let tex_dir_name = tex_dir.file_name().unwrap().to_string_lossy().to_string();
-    let mut tex_mats: std::collections::BTreeMap<String, String> = Default::default();
-    let mut tex_files = crate::texmap::FileNames::default();
-    let mut skipped: Vec<String> = Vec::new();
-    // Three steps, so every core can have its share and the file is the same as one thread would write (#31):
-    // 1. in order, each face's picture is found (files and material lines are written here, as before);
-    // 2. in chunks on every core, each face is triangulated;
-    // 3. the running counts of triangles, normals and texture corners are worked out in order, then each chunk's text is
-    //    written on every core with its own start counts and the text joined in order.
+    // Two steps, so every core can have its share and the file is the same as one thread would write (#31):
+    // 1. in order, each face's material (and picture) is found; files and material lines are written here;
+    // 2. in chunks on every core, each face is triangulated; then the shared vertices are numbered in order.
     struct Item<'a> {
         object: usize,
         face: &'a crate::components::WFace,
-        tex: Option<(String, &'a crate::model::Texture)>,
+        mtl: String,
+        tex: Option<&'a crate::model::Texture>,
     }
     let names: Vec<&String> = objects.keys().collect();
     let mut items: Vec<Item> = Vec::new();
     for (oi, (_, faces)) in objects.iter().enumerate() {
         for f in faces {
-            let tex = match crate::texmap::of_face(m, f) {
-                None => None,
-                Some((mname, t)) => match tex_mats.get(mname) {
-                    Some(id) => Some((id.clone(), t)),
-                    None if skipped.iter().any(|s| s == mname) => None,
-                    None => match crate::texmap::bytes(t) {
-                        // a picture that can't be read: its faces go out in the plain color, and the reply says so
-                        Err(_) => {
-                            skipped.push(mname.to_string());
-                            None
-                        }
-                        Ok((ext, data)) => {
-                            let file = tex_files.name(mname, ext);
-                            let dir = &tex_dir;
-                            // a picture that can't be written fails the export: an .obj naming missing images is the "purple" model
-                            std::fs::create_dir_all(&dir).with_context(|| format!("can't make the textures folder {}", dir.display()))?;
-                            crate::safety::write_output(dir.join(&file), data).with_context(|| format!("can't write the picture {}", dir.join(&file).display()))?;
-                            let id = format!("t_{}", file.rsplit_once('.').map(|x| x.0).unwrap_or(&file));
-                            let c = m.find_material(mname).map(|x| x.color).unwrap_or([1.0; 3]);
-                            writeln!(mtl, "newmtl {id}\nKd {} {} {}\nmap_Kd {tex_dir_name}/{file}\n", c[0], c[1], c[2])?;
-                            tex_mats.insert(mname.to_string(), id.clone());
-                            Some((id, t))
-                        }
-                    },
+            let known = f.material.as_deref().filter(|n| m.find_material(n).is_some());
+            let (mtl, tex) = match known {
+                Some(n) => {
+                    let id = mats.entry(n, true)?;
+                    (id, if mats.has_picture(n) { m.find_material(n).and_then(|x| x.texture.as_ref()) } else { None })
+                }
+                None => match f.color {
+                    Some(c) => (mats.color_entry(c), None),
+                    None => ("default".to_string(), None),
                 },
             };
-            items.push(Item { object: oi, face: f, tex });
+            items.push(Item { object: oi, face: f, mtl, tex });
         }
     }
     const OBJ_CHUNK: usize = 512;
     let tri_lists: Vec<Vec<Vec<[glam::DVec3; 3]>>> = crate::par::map_chunks(&items, OBJ_CHUNK, |_, its| its.iter().map(|it| geom::triangulate(&it.face.outer, &it.face.holes, it.face.normal)).collect());
-    // where each chunk starts: triangles so far, normals so far, texture corners so far
-    let mut starts: Vec<(usize, usize, usize)> = Vec::with_capacity(tri_lists.len());
-    let (mut c0, mut v0, mut t0) = (0usize, 0usize, 0usize);
-    for (ci, list) in tri_lists.iter().enumerate() {
-        starts.push((c0, v0, t0));
-        for (k, tris) in list.iter().enumerate() {
-            c0 += tris.len();
-            v0 += 1;
-            if items[ci * OBJ_CHUNK + k].tex.is_some() {
-                t0 += tris.len() * 3;
+
+    // vertices, texture corners and normals are numbered once each and reused across faces
+    let (mut vs, mut vts, mut vns, mut body) = (String::new(), String::new(), String::new(), String::new());
+    let mut vi: std::collections::HashMap<([i64; 3], [i32; 3]), usize> = Default::default();
+    let mut ti: std::collections::HashMap<[i64; 2], usize> = Default::default();
+    let mut ni: std::collections::HashMap<[i64; 3], usize> = Default::default();
+    let quant = |p: glam::DVec3| [(p.x * WELD).round() as i64, (p.y * WELD).round() as i64, (p.z * WELD).round() as i64];
+    let mut count = 0usize;
+    let mut prev: Option<(usize, &str)> = None;
+    for (gi, it) in items.iter().enumerate() {
+        let tris = &tri_lists[gi / OBJ_CHUNK][gi % OBJ_CHUNK];
+        if prev.map(|(o, _)| o) != Some(it.object) {
+            writeln!(body, "o {}", obj_token(names[it.object]))?;
+            prev = Some((it.object, ""));
+        }
+        if prev.map(|(_, u)| u) != Some(it.mtl.as_str()) {
+            writeln!(body, "usemtl {}", it.mtl)?;
+            prev = Some((it.object, it.mtl.as_str()));
+        }
+        let (f, n) = (it.face, it.face.normal);
+        let nk = [(n.x * WELD).round() as i64, (n.y * WELD).round() as i64, (n.z * WELD).round() as i64];
+        let next = ni.len() + 1;
+        let n_idx = *ni.entry(nk).or_insert_with(|| {
+            writeln!(vns, "vn {:.6} {:.6} {:.6}", n.x, n.y, n.z).ok();
+            next
+        });
+        // vertex colours by corner position (a face with none writes plain vertices)
+        let vcol: std::collections::HashMap<[i64; 3], [f32; 3]> = match &f.vcol {
+            Some((o, h)) => f.outer.iter().zip(o).chain(f.holes.iter().zip(h).flat_map(|(r, c)| r.iter().zip(c))).map(|(p, c)| (quant(*p), [c[0], c[1], c[2]])).collect(),
+            None => Default::default(),
+        };
+        let map = it.tex.map(|t| crate::texmap::FaceMap::of(t, f));
+        for t in tris {
+            let mut corner = [(0usize, 0usize); 3];
+            for (k, p) in t.iter().enumerate() {
+                let pk = quant(*p);
+                let col = vcol.get(&pk).copied();
+                let ck = col.map(|c| [(c[0] * 255.0).round() as i32, (c[1] * 255.0).round() as i32, (c[2] * 255.0).round() as i32]).unwrap_or([-1; 3]);
+                let next = vi.len() + 1;
+                let v_idx = *vi.entry((pk, ck)).or_insert_with(|| {
+                    match col {
+                        Some(c) => writeln!(vs, "v {:.6} {:.6} {:.6} {:.4} {:.4} {:.4}", p.x, p.y, p.z, c[0], c[1], c[2]).ok(),
+                        None => writeln!(vs, "v {:.6} {:.6} {:.6}", p.x, p.y, p.z).ok(),
+                    };
+                    next
+                });
+                let t_idx = map.as_ref().map(|mp| {
+                    let [u, v] = mp.uv(*p);
+                    let next = ti.len() + 1;
+                    *ti.entry([(u * 1e6).round() as i64, (v * 1e6).round() as i64]).or_insert_with(|| {
+                        writeln!(vts, "vt {u:.6} {v:.6}").ok();
+                        next
+                    })
+                });
+                corner[k] = (v_idx, t_idx.unwrap_or(0));
             }
+            count += 1;
+            let c = |k: usize| if map.is_some() { format!("{}/{}/{n_idx}", corner[k].0, corner[k].1) } else { format!("{}//{n_idx}", corner[k].0) };
+            writeln!(body, "f {} {} {}", c(0), c(1), c(2))?;
         }
     }
-    let jobs: Vec<usize> = (0..tri_lists.len()).collect();
-    let texts: Vec<Result<String>> = crate::par::map(&jobs, 1, |&ci| {
-        let mut out = String::new();
-        let (mut count, mut vn, mut vt) = starts[ci];
-        for (k, tris) in tri_lists[ci].iter().enumerate() {
-            let gi = ci * OBJ_CHUNK + k;
-            let it = &items[gi];
-            if gi == 0 || items[gi - 1].object != it.object {
-                writeln!(out, "o {}", obj_token(names[it.object]))?;
+    let obj = format!("# SketchCraft export\nmtllib {mtl_name}\n{vs}{vts}{vns}{body}");
+    crate::safety::write_output_atomic(p, obj)?;
+    let images = mats.images;
+    let (mtl, skipped) = mats.finish();
+    crate::safety::write_output_atomic(&mtl_path, mtl)?;
+    Ok(ObjReport { triangles: count, mtl: mtl_name, textures_dir: (images > 0).then_some(tex_dir_name), images, skipped })
+}
+
+/// Vertices closer than 1/WELD of a unit are one vertex in the OBJ.
+const WELD: f64 = 1e5;
+
+/// The `.mtl` being built: one entry per material by name, its pictures written beside the `.obj` the first time a face uses it.
+struct Mtls<'a> {
+    m: &'a Model,
+    /// entry ids in the order they were first made
+    order: Vec<String>,
+    text: std::collections::HashMap<String, String>,
+    /// material name (or `#rrggbb` colour id) -> entry id
+    ids: std::collections::HashMap<String, String>,
+    taken: std::collections::HashSet<String>,
+    /// entries already written with their pictures
+    full: std::collections::HashSet<String>,
+    files: crate::texmap::FileNames,
+    tex_dir: std::path::PathBuf,
+    tex_dir_name: String,
+    images: usize,
+    skipped: Vec<String>,
+}
+
+impl Mtls<'_> {
+    fn add_raw(&mut self, id: &str, text: String) {
+        self.taken.insert(id.to_string());
+        self.order.push(id.to_string());
+        self.text.insert(id.to_string(), text);
+    }
+
+    /// A material of that colour and nothing else (a face painted without a named material).
+    fn color_entry(&mut self, c: [f32; 3]) -> String {
+        let key = format!("#{}", color_id(c));
+        if let Some(id) = self.ids.get(&key) {
+            return id.clone();
+        }
+        let id = self.unique(&color_id(c));
+        self.ids.insert(key, id.clone());
+        self.add_raw(&id, format!("newmtl {id}\nKd {} {} {}\n", c[0], c[1], c[2]));
+        id
+    }
+
+    fn unique(&self, base: &str) -> String {
+        let mut id = base.to_string();
+        let mut k = 2;
+        while self.taken.contains(&id) {
+            id = format!("{base}_{k}");
+            k += 1;
+        }
+        id
+    }
+
+    /// Whether this material's diffuse picture went out (a picture that can't be read leaves its faces plain).
+    fn has_picture(&self, name: &str) -> bool {
+        self.m.find_material(name).is_some_and(|x| x.texture.is_some()) && !self.skipped.iter().any(|s| s == name)
+    }
+
+    /// The entry id of a model material, made on first ask; `full` writes its pictures too.
+    fn entry(&mut self, name: &str, full: bool) -> Result<String> {
+        let id = match self.ids.get(name) {
+            Some(id) => id.clone(),
+            None => {
+                let id = self.unique(&mat_id(name));
+                self.ids.insert(name.to_string(), id.clone());
+                self.add_raw(&id, String::new());
+                id
             }
-            let (f, n) = (it.face, it.face.normal);
-            match &it.tex {
-                Some((id, _)) => writeln!(out, "usemtl {id}")?,
-                None => writeln!(out, "usemtl {}", f.color.map(color_id).unwrap_or_else(|| "default".into()))?,
-            }
-            writeln!(out, "vn {:.6} {:.6} {:.6}", n.x, n.y, n.z)?;
-            vn += 1;
-            let map = it.tex.as_ref().map(|(_, t)| crate::texmap::FaceMap::of(t, f));
-            for t in tris {
-                for p in t {
-                    writeln!(out, "v {:.6} {:.6} {:.6}", p.x, p.y, p.z)?;
-                    if let Some(mp) = &map {
-                        let [u, v] = mp.uv(*p);
-                        writeln!(out, "vt {u:.6} {v:.6}")?;
+        };
+        if self.full.contains(&id) || (!full && !self.text[&id].is_empty()) {
+            return Ok(id);
+        }
+        let Some(mat) = self.m.find_material(name) else { return Ok(id) };
+        let mut t = format!("newmtl {id}\nKd {} {} {}\n", mat.color[0], mat.color[1], mat.color[2]);
+        // OBJ's `d` is opacity (1 solid); clear glass reads as mostly see-through even when its opacity is left at 1
+        let d = if mat.glass == Some(true) { mat.opacity.min(0.25) } else { mat.opacity };
+        if d < 1.0 {
+            writeln!(t, "d {d}")?;
+        }
+        if mat.glass == Some(true) {
+            writeln!(t, "Ni 1.5")?;
+        }
+        if let Some(r) = mat.roughness {
+            writeln!(t, "Pr {r}")?;
+        }
+        if let Some(k) = mat.metalness {
+            writeln!(t, "Pm {k}")?;
+        }
+        if full {
+            self.full.insert(id.clone());
+            let dir = self.tex_dir.clone();
+            let dir_name = self.tex_dir_name.clone();
+            let write = |this: &mut Self, label: &str, data: &str| -> Result<Option<String>> {
+                let Ok((ext, bytes)) = crate::texmap::data_url_bytes(data) else { return Ok(None) };
+                let file = this.files.name(label, ext);
+                // a picture that can't be written fails the export: an .obj naming missing images is the "purple" model
+                std::fs::create_dir_all(&dir).with_context(|| format!("can't make the textures folder {}", dir.display()))?;
+                crate::safety::write_output(dir.join(&file), bytes).with_context(|| format!("can't write the picture {}", dir.join(&file).display()))?;
+                this.images += 1;
+                Ok(Some(format!("{dir_name}/{file}")))
+            };
+            if let Some(tex) = &mat.texture {
+                match crate::texmap::bytes(tex) {
+                    // a picture that can't be read: its faces go out in the plain color, and the reply says so
+                    Err(_) => self.skipped.push(name.to_string()),
+                    Ok(_) => {
+                        if let Some(f) = write(self, name, &tex.data)? {
+                            writeln!(t, "map_Kd {f}")?;
+                        }
                     }
                 }
-                count += 1;
-                let b = count * 3;
-                if map.is_some() {
-                    vt += 3;
-                    writeln!(out, "f {}/{}/{vn} {}/{}/{vn} {}/{}/{vn}", b - 2, vt - 2, b - 1, vt - 1, b, vt)?;
-                } else {
-                    writeln!(out, "f {}//{vn} {}//{vn} {}//{vn}", b - 2, b - 1, b)?;
+            }
+            if let Some(maps) = &mat.maps {
+                if let Some(f) = maps.roughness.as_deref() {
+                    if let Some(f) = write(self, &format!("{name} roughness"), f)? {
+                        writeln!(t, "map_Pr {f}")?;
+                    }
+                }
+                if let Some(f) = maps.metalness.as_deref() {
+                    if let Some(f) = write(self, &format!("{name} metalness"), f)? {
+                        writeln!(t, "map_Pm {f}")?;
+                    }
+                }
+                if let Some(f) = maps.normal.as_deref() {
+                    if let Some(f) = write(self, &format!("{name} normal"), f)? {
+                        if maps.normal_strength == 1.0 {
+                            writeln!(t, "norm {f}")?;
+                        } else {
+                            writeln!(t, "norm -bm {} {f}", maps.normal_strength)?;
+                        }
+                    }
                 }
             }
         }
-        Ok(out)
-    });
-    let count = c0;
-    for t in texts {
-        obj.push_str(&t?);
+        self.text.insert(id.clone(), t);
+        Ok(id)
     }
-    crate::safety::write_output_atomic(p, obj)?;
-    crate::safety::write_output_atomic(&mtl_path, mtl)?;
-    let images = tex_mats.len();
-    Ok(ObjReport { triangles: count, mtl: mtl_name, textures_dir: (images > 0).then_some(tex_dir_name), images, skipped })
+
+    fn finish(self) -> (String, Vec<String>) {
+        let mut out = String::new();
+        for id in &self.order {
+            out.push_str(&self.text[id]);
+            out.push('\n');
+        }
+        (out, self.skipped)
+    }
 }
 
 /// The material file and the textures folder an OBJ export writes beside `path`.
