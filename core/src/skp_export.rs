@@ -231,7 +231,7 @@ impl Entities {
         if let Some(name) = &f.material {
             paint = doc.paints.get(name).copied();
             if let Some(&tex) = doc.textures.get(name) {
-                attrs = placement(m, f, n, tex)?;
+                attrs = placement(mapping(m, f, n, tex)?);
             }
         }
         let id = doc.alloc();
@@ -317,7 +317,11 @@ impl Entities {
 
 // Fit an affine map from the face plane to image inches, then store its
 // inverse. Non-affine corner UVs fall back to the material placement.
-fn placement(m: &Model, f: &crate::model::Face, n: DVec3, t: &crate::model::Texture) -> Result<Records> {
+struct Mapping {
+    matrix: Option<glam::DMat3>,
+    fallback: bool,
+}
+fn mapping(m: &Model, f: &crate::model::Face, n: DVec3, t: &crate::model::Texture) -> Result<Mapping> {
     use glam::DMat3;
     let y = if n.z.abs() == 1. {
         DVec3::Y
@@ -334,6 +338,7 @@ fn placement(m: &Model, f: &crate::model::Face, n: DVec3, t: &crate::model::Text
     };
     let o = uv(origin);
     let mut to_image = DMat3::from_cols(uv(origin + x * INCH) - o, uv(origin + y * INCH) - o, o);
+    let mut fallback = f.uv.is_some();
     if let Some(coords) = f.uv.as_ref().filter(|c| c.fits(f)) {
         let local = |i: usize| {
             let q = m.p(f.outer[i]) / INCH;
@@ -353,21 +358,42 @@ fn placement(m: &Model, f: &crate::model::Face, n: DVec3, t: &crate::model::Text
                 && (0..f.outer.len()).all(|j| (fit * local(j) - image(j)).length() < 1e-4)
             {
                 to_image = fit;
+                fallback = f.holes.iter().zip(&coords.holes).any(|(ring, uvs)| {
+                    ring.iter().zip(uvs).any(|(&v, &[u, w])| {
+                        let q = m.p(v) / INCH;
+                        let predicted = fit * DVec3::new(x.dot(q), y.dot(q), 1.);
+                        (predicted - DVec3::new(u as f64 * t.width / INCH, w as f64 * t.height / INCH, 1.)).length()
+                            >= 1e-4
+                    })
+                });
             }
             break;
         }
     }
     if to_image.determinant().abs() < 1e-12 {
-        return Ok(Records::default());
+        return Ok(Mapping {
+            matrix: None,
+            fallback: true,
+        });
     }
     let matrix = to_image.inverse();
     ensure!(matrix.is_finite(), "Invalid face texture placement");
+    Ok(Mapping {
+        matrix: Some(matrix),
+        fallback,
+    })
+}
+
+fn placement(mapping: Mapping) -> Records {
+    let Some(matrix) = mapping.matrix else {
+        return Records::default();
+    };
     let mut attrs = Records::default();
     attrs.put(0x2714, [0; 4]);
     attrs.numbers(0x2715, &matrix.to_cols_array());
     attrs.numbers(0x2716, &[0.; 3]);
     attrs.put(0x2717, []);
-    Ok(attrs.wrap(&[0x5dd, 0x36b1, 0x36b2, 0x2710, 0x2711, 0x2713]))
+    attrs.wrap(&[0x5dd, 0x36b1, 0x36b2, 0x2710, 0x2711, 0x2713])
 }
 
 fn behavior() -> Records {
@@ -500,11 +526,7 @@ fn camera(m: &Model) -> Records {
 }
 
 pub(crate) fn encode(m: &Model) -> Result<Bytes> {
-    m.check_sane()?;
-    ensure!(
-        !m.faces.is_empty() || !m.edges.is_empty() || !m.instances.is_empty(),
-        "There is no geometry to export to SketchUp."
-    );
+    validate(m)?;
     let now = crate::clock::system_now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
@@ -551,4 +573,130 @@ pub(crate) fn encode(m: &Model) -> Result<Bytes> {
     }
     meta.put(0x66, doc.guid());
     doc.archive(model.wrap(&[0x1f4]), meta.wrap(&[0x64]))
+}
+
+fn validate(m: &Model) -> Result<()> {
+    m.check_sane()?;
+    ensure!(
+        !m.faces.is_empty() || !m.edges.is_empty() || !m.instances.is_empty(),
+        "There is no geometry to export to SketchUp."
+    );
+    Ok(())
+}
+
+// Count stored objects once per definition, regardless of how many times
+// it is placed. Only emit nonzero counts. No model text or plugin payloads
+// cross the command boundary.
+type Counts = BTreeMap<&'static str, usize>;
+#[derive(Default, serde::Serialize)]
+pub(crate) struct Report {
+    geometry: Counts,
+    changed: Counts,
+    omitted: Counts,
+}
+fn count(bucket: &mut Counts, kind: &'static str, n: usize) {
+    if n != 0 {
+        *bucket.entry(kind).or_default() += n;
+    }
+}
+
+pub(crate) fn report(root: &Model) -> Result<Report> {
+    use crate::model::Annotation;
+    validate(root)?;
+    let mut report = Report::default();
+    let Report {
+        geometry,
+        changed,
+        omitted,
+    } = &mut report;
+    let mut used = HashSet::new();
+    for m in std::iter::once(root).chain(root.definitions.values().map(|d| d.model.as_ref())) {
+        for g in m.groups.values() {
+            if let Some(r) = &g.recipe {
+                count(geometry, r.part.kind(), 1);
+            }
+            count(omitted, "axes", g.axes.is_some() as usize);
+            count(omitted, "cut", g.cut.is_some() as usize);
+        }
+        let curves: HashSet<_> = m.edges.values().filter_map(|e| e.curve).collect();
+        count(geometry, "curves", curves.len());
+        count(omitted, "seams", m.edges.values().filter(|e| e.seam).count());
+        count(geometry, "subdivision", m.cages.len());
+        count(omitted, "styles", (!m.drafting.is_empty()) as usize);
+        count(
+            omitted,
+            "edgeStyles",
+            m.edges.values().filter(|e| e.draft.is_some()).count(),
+        );
+        count(omitted, "cut", (!m.cut_stock.is_default()) as usize);
+        for d in m.definitions.values() {
+            count(omitted, "cut", d.cut.is_some() as usize);
+            count(omitted, "options", (d.cuts || d.face_me) as usize);
+            count(omitted, "attributes", d.attrs.len());
+        }
+        for i in m.instances.values() {
+            count(omitted, "attributes", i.attrs.len());
+        }
+        for (&id, f) in &m.faces {
+            count(omitted, "vertexColors", f.vcol.is_some() as usize);
+            count(omitted, "lightmap", f.uv2.is_some() as usize);
+            let Some(name) = &f.material else {
+                count(omitted, "uv", f.uv.is_some() as usize);
+                continue;
+            };
+            let mat = root.find_material(name).context("Missing face material")?;
+            if used.insert(name) {
+                let advanced = mat.maps.is_some()
+                    || mat.roughness.is_some()
+                    || mat.metalness.is_some()
+                    || mat.emission.is_some()
+                    || mat.glass.is_some();
+                count(omitted, "finish", advanced as usize);
+            }
+            if let Some(t) = &mat.texture {
+                if f.uv.is_some() || t.project.is_some() || f.tex.is_some() {
+                    count(changed, "uv", mapping(m, f, m.normal(id), t)?.fallback as usize);
+                }
+            } else if f.uv.is_some() {
+                count(omitted, "uv", 1);
+            }
+        }
+        for a in &m.annotations {
+            count(
+                omitted,
+                match a {
+                    Annotation::Dimension { .. } => "dimensions",
+                    Annotation::Text { .. } => "text",
+                    Annotation::Swing { .. } => "swings",
+                },
+                1,
+            );
+        }
+        count(omitted, "scenes", m.views.len());
+        count(omitted, "guides", m.guides.len());
+        count(omitted, "sections", m.sections.len());
+        count(omitted, "animation", (!m.anim.is_empty()) as usize);
+        count(omitted, "clips", m.timeline.clips.len());
+        count(omitted, "clouds", m.clouds.len());
+        count(omitted, "sheets", m.sheets.len());
+        count(omitted, "plugins", m.plugin_data.len());
+        count(omitted, "environment", m.environment.is_some() as usize);
+        count(omitted, "hdri", m.hdri.is_some() as usize);
+        count(omitted, "location", m.location.is_some() as usize);
+        count(omitted, "axes", m.axes.is_some() as usize);
+        count(omitted, "ifc", m.classes.len());
+        count(omitted, "lockedTags", m.locked_tags.len());
+        count(
+            omitted,
+            "photo",
+            (!m.photo_points.is_empty() || !m.photo_edges.is_empty() || !m.photo_guides.is_empty()) as usize,
+        );
+    }
+    count(
+        omitted,
+        "unused",
+        root.materials.keys().filter(|name| !used.contains(*name)).count(),
+    );
+    count(omitted, "units", (!root.units.is_empty() && root.units != "m") as usize);
+    Ok(report)
 }

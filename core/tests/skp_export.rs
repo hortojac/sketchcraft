@@ -121,3 +121,71 @@ fn refuses_empty_exports_and_other_extensions() {
         }
     }
 }
+
+fn report(e: &mut Engine) -> serde_json::Value {
+    let r = e.exec_json(r#"{"cmd":"skp_export_report"}"#);
+    assert_eq!(r["ok"], true, "{r}");
+    r["report"].clone()
+}
+
+#[test]
+fn report_only_lists_actual_losses_and_counts_each_part_once() {
+    use sketchcraft::model::{Annotation, Guide};
+    let mut e = Engine::new();
+    let f = rectangle(&mut e);
+    let mat = e.model.color_material([1., 0., 0.]);
+    e.model.faces.get_mut(&f).unwrap().material = Some(mat);
+    let expected = json!({"geometry":{},"changed":{},"omitted":{}});
+    assert_eq!(report(&mut e), expected);
+    for x in [3, 7] {
+        let r = e.exec_json(&json!({"cmd":"stairs","at":[x,0,0],"rise":2.7,"width":1.0}).to_string());
+        assert_eq!(r["ok"], true, "{r}");
+    }
+    e.model
+        .annotations
+        .push(Annotation::dimension(100, DVec3::ZERO, DVec3::X, DVec3::Y));
+    e.model.guides.push(Guide {
+        id: 101,
+        p: DVec3::ZERO,
+        dir: None,
+    });
+    e.model.plugin_data.insert("example".into(), "private".into());
+    let before = serde_json::to_value(&e.model).unwrap();
+    assert_eq!(
+        report(&mut e),
+        json!({"geometry":{"stairs":2},"changed":{},"omitted":{"dimensions":1,"guides":1,"plugins":1}})
+    );
+    assert_eq!(before, serde_json::to_value(&e.model).unwrap());
+}
+
+#[test]
+fn report_follows_the_exporters_uv_fit_and_counts_definitions_once() {
+    use sketchcraft::model::{FaceUv, Texture};
+    let mut e = Engine::new();
+    let f = rectangle(&mut e);
+    let mat = e.model.color_material([1., 0., 0.]);
+    e.model.materials.get_mut(&mat).unwrap().texture = Some(Texture {
+        data: String::new(),
+        width: 1.,
+        height: 1.,
+        project: None,
+        origin: None,
+    });
+    let face = e.model.faces.get_mut(&f).unwrap();
+    face.material = Some(mat);
+    face.uv = Some(FaceUv {
+        outer: vec![[0., 0.], [1., 0.], [1., 1.], [0., 1.]],
+        holes: vec![],
+    });
+    assert_eq!(report(&mut e), json!({"geometry":{},"changed":{},"omitted":{}}));
+    e.model.faces.get_mut(&f).unwrap().uv.as_mut().unwrap().outer[3][0] = 0.4;
+    assert_eq!(report(&mut e)["changed"], json!({"uv":1}));
+    let uv = e.model.faces[&f].uv.clone();
+    let first = e.model.make_component(&[f], "Panel".into()).unwrap();
+    let def = e.model.instances[&first].def;
+    // Creating a component rebuilds its faces, so apply the UVs to the definition itself.
+    let panel = std::sync::Arc::make_mut(&mut e.model.definitions.get_mut(&def).unwrap().model);
+    panel.faces.values_mut().next().unwrap().uv = uv;
+    e.model.place(def, DVec3::X * 3., 0., None).unwrap();
+    assert_eq!(report(&mut e)["changed"], json!({"uv":1}));
+}

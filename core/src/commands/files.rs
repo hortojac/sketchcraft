@@ -249,6 +249,10 @@ impl Engine {
                 json!({"path": path, "elements": crate::ifc::write_ifc(&self.model, &path, &project)?})
             }
             Command::ExportDae { path } => json!({"path": path, "triangles": crate::export2::write_dae(&self.model, &path)?}),
+            Command::SkpExportReport => {
+                if self.ctx.is_some() { bail!("Close the component before exporting a SketchUp copy."); }
+                json!({"report": crate::skp_export::report(&self.model)?})
+            }
             Command::ExportSkp { path } => {
                 if self.ctx.is_some() { bail!("Close the component before exporting a SketchUp copy."); }
                 let dest = std::path::Path::new(&path);

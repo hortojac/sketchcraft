@@ -186,6 +186,12 @@ export targets the SketchUp 2026 file format. The engine refuses to replace an e
 Keep your original and save your work as a `.sketchcraft` file too. Export leaves the project
 open and your usual Save command still writes the project.
 
+If the exporter detects a loss, it lists affected features and counts before you choose a
+destination. For example, a staircase keeps its geometry but loses its step controls. A saved
+scene is left out entirely. The warning also flags texture mappings that need a fallback.
+Shared definitions are counted once. Cancel to save the native project first, or continue
+to write the copy. With no known losses, the file picker opens directly on desktop.
+
 The copy includes edges, faces with holes, groups, component placements, tags, colors and
 embedded texture images. Curves become edges. Non-affine UVs can revert to planar mapping.
 Check the copy in SketchUp before sharing it. Scenes, annotations, guides, section planes,
