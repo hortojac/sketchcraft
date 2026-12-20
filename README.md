@@ -100,7 +100,7 @@ A side-by-side of the tools and shortcuts, and what is different, is in
 | **SketchUp LayOut** (`.layout`) | pages as editable linework, labels, dimensions and pictures |
 | **AutoCAD** (`.dwg`, `.dxf`) | DXF on its own; DWG with a free helper |
 | **Revit, ArchiCAD** (`.ifc`) | with a free helper; SketchCraft shows how to set it up |
-| **3D models** (`.fbx`, `.obj`, `.gltf`, `.glb`) | glTF 2.0 imports static scenes with embedded data |
+| **3D models** (`.fbx`, `.obj`, `.gltf`, `.glb`) | embedded glTF 2.0 scenes retain transform animation for export |
 | **3D scans** (`.ply`, `.las`, `.xyz`, `.pts`) | point clouds you can snap to |
 
 It can export an [experimental SketchUp copy](docs/guide/05-files.md#saving-a-sketchup-copy). It saves glTF, FBX, OBJ, STL and 3MF (3D printing), Collada, DXF, DWG, IFC, PDF, PNG and MP4.

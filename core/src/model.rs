@@ -616,6 +616,9 @@ pub struct Model {
     /// keyframes on groups and components (see `anim`); never applied to the model itself, only to pictures of it
     #[serde(default, skip_serializing_if = "crate::anim::Anim::is_empty")]
     pub anim: crate::anim::Anim,
+    /// Imported glTF tracks on this component's groups, kept for re-export.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gltf_motion: Option<std::sync::Arc<crate::gltf::motion::Motion>>,
     #[serde(default)]
     pub annotations: Vec<Annotation>,
     /// Display units: "m", "cm", "mm", "ft" (feet and inches) or "in". Geometry is always meters.
@@ -4282,6 +4285,7 @@ impl Model {
             + self.photo_guides.len() * 12
             + jsz(&self.timeline)
             + jsz(&self.anim)
+            + self.gltf_motion.as_ref().map_or(0, jsz)
             + self.classes.values().map(|c| jl(c) + 30).sum::<usize>()
             + self.sections.iter().map(|s| 280 + jl(&s.name)).sum::<usize>()
             + self.environment.as_ref().map_or(0, |e| jl(e) + 20)

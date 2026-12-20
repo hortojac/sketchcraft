@@ -112,8 +112,12 @@ You can also drop a **glTF 2.0** file on the view. The selected scene comes in a
 nested groups for the nodes. Meshes keep their placement, base colors, blend opacity, roughness, metalness
 and first UV set with embedded PNG or JPEG base-color textures. For a file with separate images or a
 `.bin` file, export a self-contained GLB or glTF with embedded resources first.
-Animation, skinning, morph targets, lights and cameras are left out. Compressed meshes and sparse accessors
-are not supported.
+The view shows the rest pose. Imported translation, rotation and scale clips stay with the component
+when you save and reopen a SketchCraft file. Use **File › Export › glTF (.gltf)** or **glTF (.glb)** to
+write the edited geometry and those clips together. Choose a new name to keep your original.
+These clips are separate from the Animate timeline. Keep the imported component and its animated groups intact.
+The import notice counts unsupported channels. Skinning, morph targets, lights and cameras are left out.
+Compressed meshes and sparse accessors are not supported.
 
 After importing from SketchUp, glTF, OBJ or FBX, **Tools › Mesh › Merge by distance** joins points that sit on top of each other.
 
@@ -173,7 +177,7 @@ FBX, keep the `<name>_textures` folder beside it.
 
 ## Exporting
 
-**File › Export ▸**: glTF (`.glb`), FBX (`.fbx`), OBJ, STL and 3MF (for 3D printing, in millimetres: see [Print check](03-shaping.md#print-check-ready-for-a-slicer)), Collada
+**File › Export ▸**: glTF (`.glb` or embedded `.gltf`), FBX (`.fbx`), OBJ, STL and 3MF (for 3D printing, in millimetres: see [Print check](03-shaping.md#print-check-ready-for-a-slicer)), Collada
 (`.dae`), 3D DXF, DWG, IFC, a PDF or PNG of the view, **Export texture…**, a scene tour (MP4), a flipbook (GIF or MP4), a web
 page, and section cuts (SVG, DXF). **2D DXF (current view)…** writes the view you are looking at as flat lines for CAD
 (greyed out in the Layout workspace, which has no model view to write). Also on the File menu: **Make blueprint (PDF)**,

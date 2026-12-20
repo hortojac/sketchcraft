@@ -371,6 +371,10 @@ pub fn write_glb(m: &Model, path: &str) -> Result<usize> {
 /// `write_glb` for only what `only` names (groups, placed components and faces, and what is inside them); empty: all.
 /// Something that isn't a face, a group or a component is refused.
 pub fn write_glb_only(m: &Model, path: &str, only: &[crate::model::Id]) -> Result<usize> {
+    write_gltf_only(m, path, only, false)
+}
+
+pub fn write_gltf_only(m: &Model, path: &str, only: &[crate::model::Id], embedded_json: bool) -> Result<usize> {
     use serde_json::json;
     let keep = Keep::of(m, only)?;
     // one primitive per color, or per textured material (with UVs)
@@ -690,6 +694,7 @@ pub fn write_glb_only(m: &Model, path: &str, only: &[crate::model::Id]) -> Resul
     let mut scene_nodes: Vec<usize> = vec![];
     let mut animations_json: Vec<serde_json::Value> = vec![];
     let mut node_index: std::collections::BTreeMap<crate::model::Id, usize> = Default::default();
+    let mut imported = Vec::new();
     match &plan {
         None => {
             let mut objects: std::collections::BTreeMap<(String, crate::model::Id), Vec<crate::components::WFace>> = Default::default();
@@ -704,7 +709,22 @@ pub fn write_glb_only(m: &Model, path: &str, only: &[crate::model::Id]) -> Resul
                 };
                 objects.entry((name, id)).or_default().push(f);
             }
-            for ((name, _), part) in objects {
+            for ((name, id), part) in objects {
+                if let Some(i) = m.instances.get(&id) {
+                    if let Some(d) = m.definitions.get(&i.def) {
+                        if let Some(motion) = &d.model.gltf_motion {
+                            imported.push(motion.place(&d.model, i, &mut nodes_json, &mut scene_nodes, &mut meshes_json,
+                                |fs| {
+                                    // Imported colors are sRGB in the editor, linear in glTF.
+                                    for f in fs.iter_mut() {
+                                        f.color = f.color.map(|c| c.map(crate::pt::srgb_to_linear));
+                                    }
+                                    add_mesh(fs, glam::DVec3::ZERO)
+                                })?);
+                            continue;
+                        }
+                    }
+                }
                 let prims = add_mesh(&part, glam::DVec3::ZERO);
                 if prims.is_empty() {
                     continue;
@@ -715,6 +735,9 @@ pub fn write_glb_only(m: &Model, path: &str, only: &[crate::model::Id]) -> Resul
             }
         }
         Some(plan) => {
+            if faces.iter().any(|f| m.instances.get(&f.owner).and_then(|i| m.definitions.get(&i.def)).is_some_and(|d| d.model.gltf_motion.is_some())) {
+                anyhow::bail!("Exporting SketchCraft object tracks together with imported glTF clips would lose animation. Export them separately.");
+            }
             let animated: std::collections::BTreeSet<crate::model::Id> = plan.nodes.iter().map(|n| n.id).collect();
             // the faces of each animated object, less what is inside the animated objects within it; the rest stay put
             let mut mine: std::collections::BTreeMap<Option<crate::model::Id>, Vec<crate::components::WFace>> = Default::default();
@@ -762,26 +785,30 @@ pub fn write_glb_only(m: &Model, path: &str, only: &[crate::model::Id]) -> Resul
             // the animation is written once the mesh data is (below), after the last of it has gone into the buffer
         }
     }
+    // Each sampler gets a float accessor, with bounds for its time input.
+    let f32s = |bin: &mut Vec<u8>, views: &mut Vec<serde_json::Value>, accessors: &mut Vec<serde_json::Value>, data: &[f32], kind: &str, width: usize, bounds: Option<(Vec<f32>, Vec<f32>)>| -> usize {
+        while bin.len() % 4 != 0 {
+            bin.push(0);
+        }
+        let off = bin.len();
+        for x in data {
+            bin.extend_from_slice(&x.to_le_bytes());
+        }
+        views.push(json!({"buffer": 0, "byteOffset": off, "byteLength": data.len() * 4}));
+        let mut acc = json!({"bufferView": views.len() - 1, "componentType": 5126, "count": data.len() / width, "type": kind});
+        if let Some((lo, hi)) = bounds {
+            acc["min"] = json!(lo);
+            acc["max"] = json!(hi);
+        }
+        accessors.push(acc);
+        accessors.len() - 1
+    };
+    let mut remaining = crate::anim::MAX_GLB_SAMPLES;
+    for placement in imported {
+        placement.write(&mut animations_json, &mut remaining, |data, kind, width, bounds|
+            f32s(&mut bin, &mut views, &mut accessors, data, kind, width, bounds))?;
+    }
     if let Some(plan) = &plan {
-        // one clip: a time accessor shared by every sampler, then translation, rotation and scale per node (linear, a sample
-        // per frame, so stepped keys change within a frame and hidden is a scale of zero)
-        let f32s = |bin: &mut Vec<u8>, views: &mut Vec<serde_json::Value>, accessors: &mut Vec<serde_json::Value>, data: &[f32], kind: &str, width: usize, bounds: Option<(Vec<f32>, Vec<f32>)>| -> usize {
-            while bin.len() % 4 != 0 {
-                bin.push(0);
-            }
-            let off = bin.len();
-            for x in data {
-                bin.extend_from_slice(&x.to_le_bytes());
-            }
-            views.push(json!({"buffer": 0, "byteOffset": off, "byteLength": data.len() * 4}));
-            let mut acc = json!({"bufferView": views.len() - 1, "componentType": 5126, "count": data.len() / width, "type": kind});
-            if let Some((lo, hi)) = bounds {
-                acc["min"] = json!(lo);
-                acc["max"] = json!(hi);
-            }
-            accessors.push(acc);
-            accessors.len() - 1
-        };
         let last = *plan.times.last().unwrap_or(&0.0);
         let input = f32s(&mut bin, &mut views, &mut accessors, &plan.times, "SCALAR", 1, Some((vec![0.0], vec![last])));
         let (mut samplers, mut channels) = (vec![], vec![]);
@@ -854,6 +881,15 @@ pub fn write_glb_only(m: &Model, path: &str, only: &[crate::model::Id]) -> Resul
         doc["textures"] = json!(textures);
         // repeat, smooth
         doc["samplers"] = json!([{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}]);
+    }
+    if embedded_json {
+        use base64::Engine as _;
+        if !bin.is_empty() {
+            doc["buffers"][0]["uri"] = json!(format!("data:application/octet-stream;base64,{}", base64::engine::general_purpose::STANDARD.encode(&bin)));
+        }
+        if let Some(dir) = Path::new(path).parent() { std::fs::create_dir_all(dir).ok(); }
+        crate::safety::write_output_atomic(path, serde_json::to_vec(&doc)?)?;
+        return Ok(tris);
     }
     let mut js = serde_json::to_vec(&doc)?;
     while js.len() % 4 != 0 {
