@@ -1,0 +1,94 @@
+# Homebrew: after a release is published, regenerates the cask (the desktop app) and the formula (the CLI) from
+# that release's assets and pushes them to the tap repo. Nothing is maintained by hand.
+#   brew install --cask jasonsutter87/sketchcraft/sketchcraft
+#   brew install jasonsutter87/sketchcraft/sketchcraft-cli
+#
+# Deliberately NOT part of release.yml's job graph: it runs on its own once the release is published, so a failure
+# here can never hold up or break a release. By hand (Actions > Homebrew > Run workflow, tag e.g. v0.3.24) it
+# republishes for an existing release.
+#
+# One-time setup (until both exist, this workflow does nothing and ends green):
+#   1. a tap repo, jasonsutter87/homebrew-sketchcraft (may be empty)
+#   2. the repo secret HOMEBREW_TAP_TOKEN: a fine-grained personal access token with Contents: read and write on that tap
+name: Homebrew
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish to the tap (e.g. v0.3.24)"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: homebrew-tap
+  cancel-in-progress: false
+
+jobs:
+  tap:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.tag }}
+      TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+      TAP_REPO: jasonsutter87/homebrew-sketchcraft
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: The tag names a release
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::'$TAG' isn't a release tag like v0.3.24."; exit 1; }
+      # Secrets can't be tested in a job-level `if`, so say here whether the rest runs.
+      - name: Is the tap set up?
+        id: gate
+        run: |
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "::notice::HOMEBREW_TAP_TOKEN isn't set, so the Homebrew tap isn't updated. Nothing to do."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.gate.outputs.skip != 'true'
+        with:
+          # the templates and render script, not the tagged code (the release may predate them)
+          ref: develop
+          persist-credentials: false
+      - name: Download the release assets
+        if: steps.gate.outputs.skip != 'true'
+        run: |
+          version="${TAG#v}"
+          mkdir assets
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir assets \
+            -p "SketchCraft_${version}_universal.dmg" -p "sketchcraft-cli-macos-arm64.zip"
+          ls -l assets
+          [ -s "assets/SketchCraft_${version}_universal.dmg" ] || { echo "::error::the DMG is missing from $TAG"; exit 1; }
+          [ -s assets/sketchcraft-cli-macos-arm64.zip ] || { echo "::error::the macOS CLI zip is missing from $TAG"; exit 1; }
+          echo "DMG_SHA=$(sha256sum "assets/SketchCraft_${version}_universal.dmg" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          echo "CLI_SHA=$(sha256sum assets/sketchcraft-cli-macos-arm64.zip | cut -d' ' -f1)" >> "$GITHUB_ENV"
+      - name: Render the cask and formula
+        if: steps.gate.outputs.skip != 'true'
+        run: node tools/release/homebrew.mjs . "$TAG" "$GITHUB_REPOSITORY" "$DMG_SHA" "$CLI_SHA" rendered
+      - name: Push to the tap
+        if: steps.gate.outputs.skip != 'true'
+        run: |
+          version="${TAG#v}"
+          git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/${TAP_REPO}.git" tap
+          mkdir -p tap/Casks tap/Formula
+          cp rendered/Casks/sketchcraft.rb tap/Casks/
+          cp rendered/Formula/sketchcraft-cli.rb tap/Formula/
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks Formula
+          if git diff --cached --quiet; then
+            echo "The tap already has $version."
+            exit 0
+          fi
+          git commit -q -m "sketchcraft ${version}"
+          git push origin HEAD
