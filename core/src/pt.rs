@@ -135,6 +135,97 @@ pub(crate) struct Tri {
     pub(crate) e2: Vec3,
     pub(crate) n: Vec3,
     pub(crate) mat: u32,
+    /// the shading normal at each corner (the face's own where its edges are hard), blended across the face
+    pub(crate) ns: [Vec3; 3],
+    /// the vertex-colour tint at each corner (white where the face is not painted)
+    pub(crate) tint: [Vec3; 3],
+}
+
+impl Tri {
+    /// A triangle shaded flat and untinted.
+    pub(crate) fn flat(a: Vec3, e1: Vec3, e2: Vec3, n: Vec3, mat: u32) -> Tri {
+        Tri { a, e1, e2, n, mat, ns: [n; 3], tint: [Vec3::ONE; 3] }
+    }
+
+    /// The weights of corners b and c (u, v) of the point `p` on the triangle's plane; a's is 1 - u - v.
+    #[inline]
+    pub(crate) fn bary(&self, p: Vec3) -> (f32, f32) {
+        let w = p - self.a;
+        let (d11, d12, d22) = (self.e1.dot(self.e1), self.e1.dot(self.e2), self.e2.dot(self.e2));
+        let (dw1, dw2) = (w.dot(self.e1), w.dot(self.e2));
+        let den = (d11 * d22 - d12 * d12).max(1e-30);
+        (((d22 * dw1 - d12 * dw2) / den).clamp(0.0, 1.0), ((d11 * dw2 - d12 * dw1) / den).clamp(0.0, 1.0))
+    }
+
+    /// The corners' shading normal and tint at `p`, with the normal on the same side of the face as the geometric
+    /// normal `n` the ray sees (`n` is `self.n` or its opposite).
+    #[inline]
+    pub(crate) fn shading_at(&self, p: Vec3, n: Vec3) -> (Vec3, Vec3) {
+        let (u, v) = self.bary(p);
+        let w = 1.0 - u - v;
+        let mut s = (self.ns[0] * w + self.ns[1] * u + self.ns[2] * v).normalize_or_zero();
+        if n.dot(self.n) < 0.0 {
+            s = -s;
+        }
+        // a blend that points away from the face (a steep soft join seen at a graze) is not trusted
+        if s == Vec3::ZERO || s.dot(n) <= 0.05 {
+            s = n;
+        }
+        (s, self.tint[0] * w + self.tint[1] * u + self.tint[2] * v)
+    }
+}
+
+/// Smooth the corner normals the way the viewport does (`smoothNormals`): corners at the same place (0.1 mm) share an
+/// area-weighted average of the faces that meet them at under 35 degrees; sharper corners keep their face's own.
+fn smooth_normals(tris: &mut [Tri]) {
+    const COS: f32 = 0.819_152_04; // cos 35 degrees
+    let key = |p: Vec3| [(p.x * 1e4).round() as i64, (p.y * 1e4).round() as i64, (p.z * 1e4).round() as i64];
+    let mut at: HashMap<[i64; 3], Vec<(u32, u8)>> = HashMap::new();
+    for (i, t) in tris.iter().enumerate() {
+        if i % 4096 == 0 {
+            crate::deadline::poll();
+        }
+        for (c, p) in [t.a, t.a + t.e1, t.a + t.e2].into_iter().enumerate() {
+            at.entry(key(p)).or_default().push((i as u32, c as u8));
+        }
+    }
+    let area: Vec<Vec3> = tris.iter().map(|t| t.e1.cross(t.e2)).collect();
+    for group in at.into_values() {
+        if group.len() < 2 {
+            continue;
+        }
+        // the distinct directions meeting here, each with the summed (area-weighted) face normals pointing that way
+        let mut kinds: Vec<(Vec3, Vec3)> = Vec::new();
+        let mut of = Vec::with_capacity(group.len());
+        for &(t, _) in &group {
+            let u = tris[t as usize].n;
+            let j = match kinds.iter().position(|(d, _)| (*d - u).abs().max_element() < 1e-4) {
+                Some(j) => j,
+                None => {
+                    kinds.push((u, Vec3::ZERO));
+                    kinds.len() - 1
+                }
+            };
+            kinds[j].1 += area[t as usize];
+            of.push(j);
+        }
+        if kinds.len() == 1 {
+            continue;
+        }
+        let blended: Vec<Vec3> = kinds
+            .iter()
+            .map(|(d, own)| {
+                let sum: Vec3 = kinds.iter().filter(|(e, _)| e.dot(*d) > COS).map(|(_, s)| *s).sum();
+                let s = if sum.length_squared() < 1e-30 { *own } else { sum };
+                s.normalize_or_zero()
+            })
+            .collect();
+        for (&(t, c), j) in group.iter().zip(of) {
+            if blended[j] != Vec3::ZERO {
+                tris[t as usize].ns[c as usize] = blended[j];
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -532,6 +623,7 @@ fn build_scene(m: &Model, o: &PtOpts) -> Scene {
             mats.push(Mat { kind, color: lin, rough, metal, tex, maps });
             (mats.len() - 1) as u32
         });
+        let vc = crate::vertex_paint::CornerColors::of(&f);
         for t in crate::geom::triangulate(&f.outer, &f.holes, f.normal) {
             let (a, b, c) = (t[0].as_vec3(), t[1].as_vec3(), t[2].as_vec3());
             zmin = zmin.min(a.z).min(b.z).min(c.z);
@@ -539,9 +631,14 @@ fn build_scene(m: &Model, o: &PtOpts) -> Scene {
             if n == Vec3::ZERO {
                 continue;
             }
-            tris.push(Tri { a, e1: b - a, e2: c - a, n, mat });
+            let mut tri = Tri::flat(a, b - a, c - a, n, mat);
+            if vc.any() {
+                tri.tint = [vc.tint(t[0]), vc.tint(t[1]), vc.tint(t[2])].map(Vec3::from);
+            }
+            tris.push(tri);
         }
     }
+    smooth_normals(&mut tris);
     Scene {
         studio: m.environment.as_deref() == Some("studio"),
         bvh: Bvh::build(tris),
@@ -746,7 +843,10 @@ impl Scene {
                     if self.mats[tr.mat as usize].kind != Kind::Glass && n.dot(d) > 0.0 {
                         n = -n; // shade the side we see
                     }
-                    let s = self.material_at(ti, p, n);
+                    // the soft-edged normal and the vertex tint at the hit; rays still start from the face's own `n`
+                    let (sn, tint) = tr.shading_at(p, n);
+                    let mut s = self.material_at(ti, p, sn);
+                    s.albedo *= tint;
                     (t, n, s.normal, s.kind, s.albedo, s.rough, s.metal)
                 }
                 _ if tg > 1e-4 && tg < f32::MAX => (tg, Vec3::Z, Vec3::Z, Kind::Paint, self.ground_color, 0.9, 0.0),
@@ -1176,6 +1276,7 @@ pub fn sun_dir(azimuth: f64, altitude: f64) -> DVec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::CameraSpec;
 
     #[test]
     fn a_pass_is_cleaned_when_it_is_worth_the_wait() {
@@ -1200,5 +1301,116 @@ mod tests {
                 assert!(corr.abs() < 0.08, "draw {draw}, pixels {apart} apart: {corr}");
             }
         }
+    }
+
+    fn run(e: &mut crate::Engine, v: serde_json::Value) -> serde_json::Value {
+        let r = e.exec_json(&v.to_string());
+        assert_eq!(r["ok"], true, "{v} -> {r}");
+        r
+    }
+
+    fn top_view(w: u32, h: u32, eye: [f64; 3], target: [f64; 3]) -> PtOpts {
+        PtOpts { width: w, height: h, samples: 1, bounces: 2, ground: false, camera: CameraSpec { eye, target, fov: 50.0 }, ..Default::default() }
+    }
+
+    /// A 12-sided cylinder, standing on the floor.
+    fn cylinder() -> crate::Engine {
+        let mut e = crate::Engine::new();
+        let f = run(&mut e, serde_json::json!({"cmd": "circle", "center": [0, 0, 0], "radius": 1, "segments": 12}))["face"].as_u64().unwrap();
+        run(&mut e, serde_json::json!({"cmd": "pushpull", "face": f, "distance": 2}));
+        e
+    }
+
+    /// Soft edges (#45): the sides of a many-sided cylinder meet at 30 degrees, so each corner takes the blend of its two
+    /// sides; the caps meet them at 90 and keep their own; the blend runs across a face.
+    #[test]
+    fn corners_between_gentle_faces_share_a_normal_and_sharp_ones_do_not() {
+        let e = cylinder();
+        let o = top_view(8, 8, [4.0, -4.0, 3.0], [0.0, 0.0, 1.0]);
+        let s = build_scene(&e.model, &o);
+        let (mut sides, mut caps) = (0, 0);
+        for t in &s.bvh.tris {
+            if t.n.z.abs() > 0.99 {
+                caps += 1;
+                assert!(t.ns.iter().all(|n| (*n - t.n).length() < 1e-4), "a cap stays flat");
+            } else {
+                sides += 1;
+                assert!(t.ns.iter().all(|n| n.z.abs() < 1e-3 && n.dot(t.n) > 0.8 && n.dot(t.n) < 0.9999), "a side leans toward its neighbours: {:?} vs {:?}", t.ns, t.n);
+                // across the face the shading normal turns: it is not one vector
+                let (m, _) = t.shading_at(t.a + t.e1 * 0.5 + t.e2 * 0.25, t.n);
+                assert!((m - t.n).length() > 0.0 || (t.ns[0] - t.ns[1]).length() > 0.1);
+                let (p, _) = t.shading_at(t.a, t.n);
+                let (q, _) = t.shading_at(t.a + t.e1, t.n);
+                assert!((p - q).length() > 0.1 || (t.ns[0] - t.ns[1]).length() < 0.1);
+            }
+        }
+        assert!(sides >= 24 && caps >= 2, "{sides} {caps}");
+    }
+
+    /// The normal a camera sees across a smoothed cylinder takes many values (it turns along a facet); flat it takes one
+    /// per facet.
+    #[test]
+    fn a_smoothed_cylinder_shades_smoothly() {
+        let e = cylinder();
+        let (w, h) = (160usize, 64usize);
+        let o = top_view(w as u32, h as u32, [0.0, -6.0, 1.0], [0.0, 0.0, 1.0]);
+        let smooth = build_scene(&e.model, &o);
+        let mut flat = build_scene(&e.model, &o);
+        for t in flat.bvh.tris.iter_mut() {
+            t.ns = [t.n; 3];
+        }
+        let v = View::of(&o, w, h);
+        let row = |s: &Scene| {
+            let (_, _, n, sky) = pass_on_processor(s, &v, &o, w, h, 1, 1);
+            (0..w).filter(|x| sky[(h / 2) * w + x] < 0.5).map(|x| n[(h / 2) * w + x]).collect::<Vec<_>>()
+        };
+        let (a, b) = (row(&smooth), row(&flat));
+        assert!(a.len() > 20 && a.len() == b.len(), "{} {}", a.len(), b.len());
+        let kinds = |r: &[Vec3]| {
+            let mut k: Vec<[i32; 2]> = r.iter().map(|n| [(n.x * 100.0).round() as i32, (n.y * 100.0).round() as i32]).collect();
+            k.sort_unstable();
+            k.dedup();
+            k.len()
+        };
+        assert!(kinds(&b) <= 8, "flat: one normal a facet ({})", kinds(&b));
+        assert!(kinds(&a) > kinds(&b) * 3, "smooth {} flat {}", kinds(&a), kinds(&b));
+        // the picture differs measurably, and no step is as big as a flat one's 30 degrees
+        let diff: f32 = a.iter().zip(&b).map(|(x, y)| (*x - *y).length()).sum::<f32>() / a.len() as f32;
+        assert!(diff > 0.02, "{diff}");
+        let step = |r: &[Vec3]| r.windows(2).map(|p| (p[0] - p[1]).length()).fold(0.0f32, f32::max);
+        assert!(step(&a) < step(&b) * 0.75, "smooth {} flat {}", step(&a), step(&b));
+    }
+
+    /// A flat model's corner normals all equal the face normal, and nothing is tinted: nothing changes for it.
+    #[test]
+    fn a_plain_box_is_shaded_as_before() {
+        let mut e = crate::Engine::new();
+        let f = run(&mut e, serde_json::json!({"cmd": "rect", "from": [0, 0, 0], "to": [2, 2, 0]}))["face"].as_u64().unwrap();
+        run(&mut e, serde_json::json!({"cmd": "pushpull", "face": f, "distance": 2}));
+        let s = build_scene(&e.model, &top_view(4, 4, [5.0, -5.0, 4.0], [1.0, 1.0, 1.0]));
+        for t in &s.bvh.tris {
+            assert!(t.ns.iter().all(|n| (*n - t.n).length() < 1e-5));
+            assert!(t.tint.iter().all(|c| *c == Vec3::ONE));
+        }
+    }
+
+    /// Vertex colours (#45): the corner painted red tints the face red there, fading to the plain colour across it.
+    #[test]
+    fn a_vertex_coloured_face_shows_the_interpolated_colour() {
+        let mut e = crate::Engine::new();
+        let f = run(&mut e, serde_json::json!({"cmd": "rect", "from": [0, 0, 0], "to": [2, 2, 0]}))["face"].as_u64().unwrap();
+        run(&mut e, serde_json::json!({"cmd": "vertex_paint", "faces": [f], "color": [1, 0, 0], "points": [[0, 0, 0]], "radius": 0.5, "falloff": "hard"}));
+        let (w, h) = (48usize, 48usize);
+        let o = top_view(w as u32, h as u32, [1.0, 1.0, 4.0], [1.0, 1.0, 0.0]);
+        let s = build_scene(&e.model, &o);
+        let reds = s.bvh.tris.iter().flat_map(|t| t.tint).filter(|c| *c == Vec3::new(1.0, 0.0, 0.0)).count();
+        assert!(reds >= 1, "a corner is red");
+        assert!(s.bvh.tris.iter().flat_map(|t| t.tint).any(|c| c == Vec3::ONE), "the other corners stay plain");
+        let (_, albedo, _, sky) = pass_on_processor(&s, &View::of(&o, w, h), &o, w, h, 1, 1);
+        let redness: Vec<f32> = (0..w * h).filter(|i| sky[*i] < 0.5).map(|i| albedo[i].x - albedo[i].y).collect();
+        let (hi, lo) = (redness.iter().cloned().fold(f32::MIN, f32::max), redness.iter().cloned().fold(f32::MAX, f32::min));
+        assert!(hi > 0.3, "red where the corner is: {hi}");
+        assert!(lo.abs() < 0.03, "plain where it is not: {lo}");
+        assert!(redness.iter().filter(|r| **r > 0.1 * hi && **r < 0.9 * hi).count() > 20, "it fades across the face");
     }
 }

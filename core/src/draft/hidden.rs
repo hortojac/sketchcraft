@@ -281,7 +281,7 @@ impl View<'_> {
                     for p in [a, b, c] {
                         far = far.max(p.abs().max_element() as f64);
                     }
-                    tris.push(Tri { a, e1, e2, n: e1.cross(e2).normalize_or_zero(), mat: 0 });
+                    tris.push(Tri::flat(a, e1, e2, e1.cross(e2).normalize_or_zero(), 0));
                 }
             }
         });
