@@ -6,6 +6,7 @@ use crate::components::WFace;
 use crate::geom;
 use crate::model::Model;
 use anyhow::Result;
+use glam::DVec3;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -223,6 +224,79 @@ pub fn write_dae(m: &Model, path: &str) -> Result<usize> {
     Ok(tris)
 }
 
+/// One DXF layer per object. DXF layer names ignore case and allow few characters, so two objects can sanitize to the
+/// same name; later ones get a `_2`, `_3`... suffix. Returns the table (starting with "0") and each object's layer.
+fn dxf_layers<'a>(names: impl Iterator<Item = &'a String>) -> (Vec<String>, BTreeMap<String, String>) {
+    let mut layers: Vec<String> = vec!["0".into()];
+    let mut taken: std::collections::BTreeSet<String> = ["0".to_string()].into();
+    let mut by_object = BTreeMap::new();
+    for name in names {
+        let base: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
+        let mut layer = base.clone();
+        let mut n = 1;
+        while taken.contains(&layer.to_ascii_uppercase()) {
+            n += 1;
+            layer = format!("{base}_{n}");
+        }
+        taken.insert(layer.to_ascii_uppercase());
+        layers.push(layer.clone());
+        by_object.insert(name.clone(), layer);
+    }
+    (layers, by_object)
+}
+
+/// The nearest AutoCAD colour index (the nine basic hues and the grey ramp) to an RGB colour.
+fn aci_of(c: [f32; 3]) -> u32 {
+    const BASIC: [(u32, [f32; 3]); 15] = [
+        (1, [1.0, 0.0, 0.0]),
+        (2, [1.0, 1.0, 0.0]),
+        (3, [0.0, 1.0, 0.0]),
+        (4, [0.0, 1.0, 1.0]),
+        (5, [0.0, 0.0, 1.0]),
+        (6, [1.0, 0.0, 1.0]),
+        (7, [1.0, 1.0, 1.0]),
+        (8, [0.5, 0.5, 0.5]),
+        (9, [0.75, 0.75, 0.75]),
+        (250, [0.2, 0.2, 0.2]),
+        (251, [0.36, 0.36, 0.36]),
+        (252, [0.5, 0.5, 0.5]),
+        (253, [0.65, 0.65, 0.65]),
+        (254, [0.8, 0.8, 0.8]),
+        (255, [1.0, 1.0, 1.0]),
+    ];
+    let d = |a: [f32; 3]| (0..3).map(|k| (a[k] - c[k]).powi(2)).sum::<f32>();
+    BASIC.iter().min_by(|a, b| d(a.1).total_cmp(&d(b.1))).map(|x| x.0).unwrap_or(7)
+}
+
+/// A face's outline segments (outer ring and holes), to tell real edges from triangulation diagonals.
+struct RingEdges(Vec<(DVec3, DVec3)>);
+
+impl RingEdges {
+    fn of(f: &WFace) -> RingEdges {
+        let mut v = Vec::new();
+        for ring in std::iter::once(&f.outer).chain(f.holes.iter()) {
+            for i in 0..ring.len() {
+                v.push((ring[i], ring[(i + 1) % ring.len()]));
+            }
+        }
+        RingEdges(v)
+    }
+
+    /// Does the segment a-b lie along the outline (it may span several collinear outline segments)?
+    fn is_outline(&self, a: DVec3, b: DVec3) -> bool {
+        const EPS: f64 = 1e-7;
+        let on_outline = |p: DVec3| {
+            self.0.iter().any(|(s, e)| {
+                let d = *e - *s;
+                let l2 = d.length_squared();
+                let t = if l2 > 0.0 { ((p - *s).dot(d) / l2).clamp(0.0, 1.0) } else { 0.0 };
+                (p - (*s + d * t)).length() < EPS
+            })
+        };
+        on_outline(a) && on_outline(b) && on_outline((a + b) * 0.5)
+    }
+}
+
 /// 3D DXF (AutoCAD 2000): every face as 3DFACE triangles, in millimeters,
 /// one layer per object. Written with the tables, block records, handles and
 /// owners a full drawing has, so DWG converters (LibreDWG, ODA) keep the faces.
@@ -251,14 +325,7 @@ pub fn write_dxf(m: &Model, path: &str) -> Result<usize> {
         let _ = writeln!(s, "{code}\n{v}");
     };
     let objs = objects(m);
-    let layer_of = |name: &str| -> String { name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect() };
-    let mut layers: Vec<String> = vec!["0".into()];
-    for name in objs.keys() {
-        let l = layer_of(name);
-        if !layers.contains(&l) {
-            layers.push(l);
-        }
-    }
+    let (layers, layer_for) = dxf_layers(objs.keys());
 
     for (c, v) in [(0, "SECTION"), (2, "HEADER"), (9, "$ACADVER"), (1, "AC1015"), (9, "$INSUNITS"), (70, "4"), (9, "$HANDSEED"), (5, "FFFFF"), (0, "ENDSEC")] {
         g(&mut s, c, v);
@@ -338,16 +405,35 @@ pub fn write_dxf(m: &Model, path: &str) -> Result<usize> {
     g(&mut s, 2, "ENTITIES");
     let mut tris = 0;
     for (name, faces) in &objs {
-        let layer = layer_of(name);
+        let layer = layer_for[name].as_str();
         for f in faces {
+            let edges = RingEdges::of(f);
+            let color = f.color.map(|c| {
+                let b = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u32;
+                ((b(c[0]) << 16) | (b(c[1]) << 8) | b(c[2]), aci_of(c))
+            });
             for t in geom::triangulate(&f.outer, &f.holes, f.normal) {
                 let h = handle();
-                for (c, v) in [(0, "3DFACE"), (5, h.as_str()), (330, MODEL[0]), (100, "AcDbEntity"), (8, layer.as_str()), (100, "AcDbFace")] {
+                for (c, v) in [(0, "3DFACE"), (5, h.as_str()), (330, MODEL[0]), (100, "AcDbEntity"), (8, layer)] {
                     g(&mut s, c, v);
                 }
+                if let Some((rgb, aci)) = color {
+                    g(&mut s, 62, &aci.to_string());
+                    g(&mut s, 420, &rgb.to_string());
+                }
+                g(&mut s, 100, "AcDbFace");
                 for (k, p) in [t[0], t[1], t[2], t[2]].iter().enumerate() {
                     write!(s, "1{k}\n{:.3}\n2{k}\n{:.3}\n3{k}\n{:.3}\n", p.x * 1000.0, p.y * 1000.0, p.z * 1000.0)?;
                 }
+                // code 70: bit 1/2/4/8 hide edges 1-4 (p0p1, p1p2, p2p3, p3p0); the 4th corner repeats the 3rd, so edge 3 is a point.
+                // An edge that is not part of the face's own outline is a triangulation diagonal: hidden.
+                let mut flags = 4;
+                for (bit, a, b) in [(1, t[0], t[1]), (2, t[1], t[2]), (8, t[2], t[0])] {
+                    if !edges.is_outline(a, b) {
+                        flags |= bit;
+                    }
+                }
+                g(&mut s, 70, &flags.to_string());
                 tris += 1;
             }
         }
