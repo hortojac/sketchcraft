@@ -197,7 +197,7 @@ impl Command {
                 | Command::ExportFbx { .. }
                 | Command::ExportStl { .. }
                 | Command::Export3mf { .. }
-                | Command::ExportDae { .. }
+                | Command::ExportDae { .. } | Command::ExportSkp { .. }
                 | Command::ExportIfc { .. }
                 | Command::ExportSheets { .. }
                 | Command::SheetsInfo { .. }
@@ -1497,7 +1497,7 @@ impl Engine {
             c @ (
                 Command::Save { .. } | Command::FileStatus { .. } | Command::ModelText | Command::Open { .. } | Command::ExportGlb { .. } | Command::ExportWeb { .. } | Command::ExportFbx { .. } | Command::ExportStl { .. } | Command::Export3mf { .. } |
                 Command::ImportDxf { .. } | Command::ImportDwg { .. } | Command::ExportDwg { .. } |
-                Command::ExportIfc { .. } | Command::ExportDae { .. } | Command::ExportDxf { .. } | Command::ExportViewDxf { .. } |
+                Command::ExportIfc { .. } | Command::ExportDae { .. } | Command::ExportSkp { .. } | Command::ExportDxf { .. } | Command::ExportViewDxf { .. } |
                 Command::ExportPdf { .. } | Command::ImportObj { .. } | Command::ImportSkp { .. } | Command::ImportLayout { .. } | Command::ImportSketchcraft { .. } |
                 Command::ImportCloud { .. } | Command::CloudData { .. } | Command::Cloud { .. } |
                 Command::ImportIfc { .. } | Command::ImportFbx { .. } | Command::ImportGltf { .. } | Command::ExportObj { .. }

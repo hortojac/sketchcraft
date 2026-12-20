@@ -5,6 +5,8 @@ export default {
   "menu.welcome": "시작 화면…",
   "menu.open": "열기…",
   "menu.save": "저장",
+  "skp.copy": "SKP 사본 저장",
+  "skp.limits": "SketchUp 2026 실험적 내보내기입니다. 새 이름을 선택하고 .sketchcraft 파일을 보관하세요. 장면, 주석, 확장 프로그램 데이터는 제외됩니다. 복잡한 텍스처 매핑이 달라질 수 있습니다.",
   "menu.saveAs": "다른 이름으로 저장…",
   "menu.restore": "백업에서 복원…",
   "menu.import": "SketchCraft, SketchUp, glTF/GLB, CAD 또는 OBJ 가져오기…",

@@ -5,6 +5,8 @@ export default {
   "menu.welcome": "Selamat datang…",
   "menu.open": "Buka…",
   "menu.save": "Simpan",
+  "skp.copy": "Simpan salinan SKP",
+  "skp.limits": "Ekspor eksperimental untuk SketchUp 2026. Pilih nama baru dan simpan file .sketchcraft Anda. Adegan, anotasi, dan data ekstensi tidak disertakan. Pemetaan tekstur kompleks dapat berubah.",
   "menu.saveAs": "Simpan sebagai…",
   "menu.restore": "Pulihkan dari cadangan…",
   "menu.import": "Impor SketchCraft, SketchUp, glTF/GLB, CAD, atau OBJ…",

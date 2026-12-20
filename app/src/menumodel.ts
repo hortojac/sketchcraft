@@ -38,6 +38,7 @@ export const EXPORT_FORMATS: [string, string][] = [
   ["obj", "OBJ…"],
   ["stl", "STL (mm)…"],
   ["3mf", "3MF (mm)…"],
+  ["skp", "SketchUp (.skp)…"],
   ["dae", "Collada (.dae)…"],
   ["dxf", "3D DXF (mm)…"],
   ["dwg", "DWG (AutoCAD)…"],

@@ -3955,6 +3955,7 @@ version = "0.3.23"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "crc32fast",
  "delaunator",
  "earcutr",
  "flate2",

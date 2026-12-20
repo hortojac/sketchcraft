@@ -5,6 +5,8 @@ export default {
   "menu.welcome": "ยินดีต้อนรับ…",
   "menu.open": "เปิด…",
   "menu.save": "บันทึก",
+  "skp.copy": "บันทึกสำเนา SKP",
+  "skp.limits": "การส่งออก SketchUp 2026 รุ่นทดลอง เลือกชื่อใหม่และเก็บไฟล์ .sketchcraft ไว้ สำเนาจะไม่มีฉาก คำอธิบายประกอบ และข้อมูลส่วนขยาย การแมปพื้นผิวที่ซับซ้อนอาจเปลี่ยนไป",
   "menu.saveAs": "บันทึกเป็น…",
   "menu.restore": "กู้คืนจากข้อมูลสำรอง…",
   "menu.import": "นำเข้า SketchCraft, SketchUp, glTF/GLB, CAD หรือ OBJ…",

@@ -5,6 +5,8 @@ export default {
   "menu.welcome": "欢迎…",
   "menu.open": "打开…",
   "menu.save": "保存",
+  "skp.copy": "保存 SKP 副本",
+  "skp.limits": "实验性 SketchUp 2026 导出。请选择新文件名并保留 .sketchcraft 文件。副本不包含场景、注释和扩展数据。复杂的纹理映射可能会改变。",
   "menu.saveAs": "另存为…",
   "menu.restore": "从备份恢复…",
   "menu.import": "导入 SketchCraft、SketchUp、glTF/GLB、CAD 或 OBJ…",

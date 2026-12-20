@@ -5,6 +5,8 @@ export default {
   "menu.welcome": "Hoş geldiniz…",
   "menu.open": "Aç…",
   "menu.save": "Kaydet",
+  "skp.copy": "SKP kopyası kaydet",
+  "skp.limits": "Deneysel SketchUp 2026 aktarımı. Yeni bir ad seçin ve .sketchcraft dosyasını saklayın. Sahneler, açıklamalar ve eklenti verileri aktarılmaz. Karmaşık doku eşlemeleri değişebilir.",
   "menu.saveAs": "Farklı kaydet…",
   "menu.restore": "Yedekten geri yükle…",
   "menu.import": "SketchCraft, SketchUp, glTF/GLB, CAD veya OBJ içe aktar…",

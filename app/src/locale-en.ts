@@ -4,6 +4,8 @@ export default {
   "menu.welcome": "Welcome…",
   "menu.open": "Open…",
   "menu.save": "Save",
+  "skp.copy": "Save SKP copy",
+  "skp.limits": "Experimental SketchUp 2026 export. Choose a new name and keep your .sketchcraft file. Scenes, annotations and extension data are omitted. Complex texture mapping may change.",
   "menu.saveAs": "Save As…",
   "menu.restore": "Restore from backup…",
   "menu.import": "Import SketchCraft, SketchUp, glTF/GLB, LayOut, CAD or OBJ…",

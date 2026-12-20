@@ -5,6 +5,8 @@ export default {
   "menu.welcome": "Chào mừng…",
   "menu.open": "Mở…",
   "menu.save": "Lưu",
+  "skp.copy": "Lưu bản sao SKP",
+  "skp.limits": "Xuất thử nghiệm sang SketchUp 2026. Chọn tên mới và giữ tệp .sketchcraft. Bản sao bỏ qua cảnh, chú thích và dữ liệu tiện ích mở rộng. Ánh xạ kết cấu phức tạp có thể thay đổi.",
   "menu.saveAs": "Lưu thành…",
   "menu.restore": "Khôi phục từ bản sao lưu…",
   "menu.import": "Nhập SketchCraft, SketchUp, glTF/GLB, CAD hoặc OBJ…",

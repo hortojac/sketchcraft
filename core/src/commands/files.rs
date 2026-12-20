@@ -249,6 +249,12 @@ impl Engine {
                 json!({"path": path, "elements": crate::ifc::write_ifc(&self.model, &path, &project)?})
             }
             Command::ExportDae { path } => json!({"path": path, "triangles": crate::export2::write_dae(&self.model, &path)?}),
+            Command::ExportSkp { path } => {
+                if self.ctx.is_some() { bail!("Close the component before exporting a SketchUp copy."); }
+                let bytes = crate::skp_export::encode(&self.model)?;
+                save_checked(std::path::Path::new(&path), &bytes, Expect::Missing)?;
+                json!({"path": path, "bytes": bytes.len()})
+            }
             Command::ExportDxf { path } => json!({"path": path, "triangles": crate::export2::write_dxf(&self.model, &path)?}),
             Command::ExportViewDxf { path, view, camera, beyond } => {
                 let spec = crate::layout::ViewportSpec { view: view.unwrap_or_else(|| "iso".into()), camera, beyond, ..Default::default() };

@@ -179,6 +179,21 @@ page, and section cuts (SVG, DXF). **2D DXF (current view)…** writes the view 
 (greyed out in the Layout workspace, which has no model view to write). Also on the File menu: **Make blueprint (PDF)**,
 **Drawing sheets (PDF)** at true scale, **Timeline (video)…**, **Add location…**, **3D Text…** and **Generate report (CSV)**.
 
+### Saving a SketchUp copy
+
+Choose **File › Export › SketchUp (.skp)** and give the copy a new name. This experimental
+export targets the SketchUp 2026 file format. The engine refuses to replace an existing file.
+Keep your original and save your work as a `.sketchcraft` file too. Export leaves the project
+open and your usual Save command still writes the project.
+
+The copy includes edges, faces with holes, groups, component placements, tags, colors and
+embedded texture images. Curves become edges. Non-affine UVs can revert to planar mapping.
+Check the copy in SketchUp before sharing it. Scenes, annotations, guides, section planes,
+styles, advanced rendering settings, dynamic behavior and extension data are omitted.
+Anything lost on import also stays out of the copy.
+
+### Other formats
+
 **FBX** is for game engines and 3D tools (Unity, Unreal, Blender, Maya). Every group and
 component becomes its own object, nested the way it is nested in your model and
 keeping its name. Faces come out as triangles with normals, texture coordinates and

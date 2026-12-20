@@ -5,6 +5,8 @@ export default {
   "menu.welcome": "Welkom…",
   "menu.open": "Openen…",
   "menu.save": "Opslaan",
+  "skp.copy": "SKP-kopie opslaan",
+  "skp.limits": "Experimentele export voor SketchUp 2026. Kies een nieuwe naam en bewaar het .sketchcraft-bestand. Scènes, annotaties en extensiegegevens ontbreken. Complexe textuurmapping kan veranderen.",
   "menu.saveAs": "Opslaan als…",
   "menu.restore": "Herstellen vanuit back-up…",
   "menu.import": "SketchCraft, SketchUp, glTF/GLB, CAD of OBJ importeren…",

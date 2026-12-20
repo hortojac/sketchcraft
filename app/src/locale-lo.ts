@@ -4,6 +4,8 @@ export default {
   "menu.welcome": "ຍິນດີຕ້ອນຮັບ…",
   "menu.open": "ເປີດ…",
   "menu.save": "ບັນທຶກ",
+  "skp.copy": "ບັນທຶກສຳເນົາ SKP",
+  "skp.limits": "ການສົ່ງອອກ SketchUp 2026 ແບບທົດລອງ. ເລືອກຊື່ໃໝ່ ແລະ ເກັບໄຟລ໌ .sketchcraft ໄວ້. ບໍ່ລວມສາກ, ຄຳອະທິບາຍ ແລະ ຂໍ້ມູນສ່ວນຂະຫຍາຍ. ການວາງພື້ນຜິວທີ່ຊັບຊ້ອນອາດປ່ຽນໄປ.",
   "menu.saveAs": "ບັນທຶກເປັນ…",
   "menu.restore": "ກູ້ຄືນຈາກໄຟລ໌ສຳຮອງ…",
   "menu.import": "ນຳເຂົ້າ SketchCraft, SketchUp, glTF/GLB, CAD ຫຼື OBJ…",

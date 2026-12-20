@@ -477,9 +477,10 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
       const path = await pickOpen();
       if (path) await importPath(path);
     },
-    export: async (kind: "obj" | "glb" | "fbx" | "stl" | "3mf" | "dae" | "dxf" | "dwg" | "pdf" | "ifc") => {
+    export: async (kind: "obj" | "glb" | "fbx" | "stl" | "3mf" | "skp" | "dae" | "dxf" | "dwg" | "pdf" | "ifc") => {
+      if (kind === "skp" && !(await confirm(tr("skp.copy"), tr("skp.limits"), tr("skp.copy")))) return;
       const base = modelBase(currentFile);
-      const path = await pickSave(`${base}.${kind}`, kind, kind.toUpperCase());
+      const path = await pickSave(kind === "skp" ? `${base}-copy.skp` : `${base}.${kind}`, kind, kind.toUpperCase());
       if (!path) return;
       const cmd =
         kind === "stl"
