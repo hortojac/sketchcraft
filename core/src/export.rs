@@ -379,6 +379,10 @@ pub fn write_glb_only(m: &Model, path: &str, only: &[crate::model::Id]) -> Resul
         tex: Option<(&'a str, &'a crate::model::Texture)>,
         /// the PBR set's roughness, metalness and normal pictures (they ride on the picture's UVs)
         maps: Option<&'a crate::model::PbrMaps>,
+        /// the material's name (its PBR pictures are found by it)
+        name: Option<&'a str>,
+        /// 1 solid .. 0 clear (the material's opacity; glass is left to transmission)
+        alpha: f32,
         /// roughness, metalness
         pbr: (f32, f32),
         /// clear glass, and how strongly it glows (0: not), as renders see it
@@ -402,29 +406,42 @@ pub fn write_glb_only(m: &Model, path: &str, only: &[crate::model::Id]) -> Resul
     let (mut images, mut textures) = (vec![], vec![]);
     let mut used: std::collections::BTreeSet<&str> = Default::default();
     let mut tris = 0usize;
+    // pictures and materials already written, so a part of the model that looks the same shares them
+    let mut picture_cache: std::collections::BTreeMap<String, usize> = Default::default();
+    let mut mat_cache: std::collections::BTreeMap<String, usize> = Default::default();
     // The geometry of one part of the model as glTF primitives, made around `shift` (the origin, or an animated object's
     // centre, so that it turns and scales about itself); what it writes goes into the one shared buffer.
     let mut add_mesh = |faces: &[crate::components::WFace], shift: glam::DVec3| -> Vec<serde_json::Value> {
     let chunks = crate::par::map_chunks(faces, 256, |_, fs| {
         let mut by_key: std::collections::BTreeMap<String, Prim> = Default::default();
         let mut tris = 0usize;
+        let unit_tile = crate::model::Texture { data: String::new(), width: 1.0, height: 1.0, project: None, origin: None };
         for f in fs {
             let c = f.color.unwrap_or([0.95, 0.94, 0.91]);
             let tex = crate::texmap::of_face(m, f);
-            let mat = f.material.as_deref().and_then(|n| m.find_material(n).map(|mm| (n, mm)));
-            let maps = mat.and_then(|(_, mm)| mm.maps.as_ref()).filter(|k| tex.is_some() && !k.is_empty());
+            // the name as the model keeps it (the face's own copy doesn't live as long as the model)
+            let mat = f.material.as_deref().and_then(|n| m.find_material(n).and_then(|mm| m.materials.get_key_value(n).or_else(|| m.definitions.values().find_map(|d| d.model.materials.get_key_value(n))).map(|(k, _)| (k.as_str(), mm))));
+            // a PBR set counts with or without a base-colour picture
+            let maps = mat.and_then(|(_, mm)| mm.maps.as_ref()).filter(|k| !k.is_empty());
             let pbr = mat.map(|(n, mm)| mm.pbr(n)).unwrap_or((0.85, 0.0));
             let (glass, glow) = f.material.as_deref().map(|n| crate::pt::looks(m, n)).unwrap_or((false, 0.0));
             // glass and lights are their own primitives (other models export exactly as before)
-            let look = if glass { "|glass".to_string() } else if glow > 0.0 { format!("|glow{glow:.2}") } else { String::new() };
-            let key = match tex {
-                Some((name, _)) => format!("t:{name}|{:.2},{:.2}{look}", pbr.0, pbr.1),
-                None => format!("{}|{:.2},{:.2}{look}", color_id(c), pbr.0, pbr.1),
+            let alpha = if glass { 1.0 } else { mat.map(|(_, mm)| mm.opacity).unwrap_or(1.0).clamp(0.0, 1.0) };
+            let look = if glass { "|glass".to_string() } else if glow > 0.0 { format!("|glow{glow:.2}") } else if alpha < 1.0 { format!("|a{alpha:.3}") } else { String::new() };
+            let key = match (tex, maps, mat) {
+                (Some((name, _)), _, _) => format!("t:{name}|{:.2},{:.2}{look}", pbr.0, pbr.1),
+                (None, Some(_), Some((name, _))) => format!("p:{name}|{:.2},{:.2}{look}", pbr.0, pbr.1),
+                _ => format!("{}|{:.2},{:.2}{look}", color_id(c), pbr.0, pbr.1),
             };
-            let e = by_key.entry(key).or_insert(Prim { color: c, tex, maps, pbr, glass, glow, pos: vec![], nor: vec![], uv: vec![], vcol: vec![], any_vcol: false, uv2: vec![], any_uv2: false });
+            let e = by_key.entry(key).or_insert(Prim { color: c, tex, maps, name: mat.map(|(n, _)| n), alpha, pbr, glass, glow, pos: vec![], nor: vec![], uv: vec![], vcol: vec![], any_vcol: false, uv2: vec![], any_uv2: false });
             let n = f.normal;
             let ny = [n.x as f32, n.z as f32, -n.y as f32];
-            let map = tex.map(|(_, t)| crate::texmap::FaceMap::of(t, f));
+            // pictures with no base-colour picture are laid out as a one-metre tile
+            let map = match tex {
+                Some((_, t)) => Some(crate::texmap::FaceMap::of(t, f)),
+                None if maps.is_some() => Some(crate::texmap::FaceMap::of(&unit_tile, f)),
+                None => None,
+            };
             let vc = crate::vertex_paint::CornerColors::of(f);
             e.any_vcol |= vc.any();
             let lm = crate::texmap::Lightmap::of(f);
@@ -473,16 +490,48 @@ pub fn write_glb_only(m: &Model, path: &str, only: &[crate::model::Id]) -> Resul
     }
     let mut prims = vec![];
     for (_, pr) in by_key.iter() {
-        let (c, pos, nor) = (&pr.color, &pr.pos, &pr.nor);
+        let c = &pr.color;
+        // Weld identical vertices (same position, normal, picture and vertex colours, bit for bit): the triangles keep their
+        // order, so winding and normals are as they were; the first of each kind in face order is the one kept (#31).
+        let mut seen: std::collections::HashMap<[u32; 14], u32> = Default::default();
+        let mut first: Vec<usize> = Vec::new();
+        let mut index: Vec<u32> = Vec::with_capacity(pr.pos.len());
+        for i in 0..pr.pos.len() {
+            let mut k = [0u32; 14];
+            for j in 0..3 {
+                k[j] = pr.pos[i][j].to_bits();
+                k[3 + j] = pr.nor[i][j].to_bits();
+            }
+            if let Some(t) = pr.uv.get(i) {
+                k[6] = t[0].to_bits();
+                k[7] = t[1].to_bits();
+            }
+            for j in 0..4 {
+                k[8 + j] = pr.vcol[i][j].to_bits();
+            }
+            k[12] = pr.uv2[i][0].to_bits();
+            k[13] = pr.uv2[i][1].to_bits();
+            let next = first.len() as u32;
+            let id = *seen.entry(k).or_insert_with(|| {
+                first.push(i);
+                next
+            });
+            index.push(id);
+        }
+        let pos: Vec<[f32; 3]> = first.iter().map(|&i| pr.pos[i]).collect();
+        let nor: Vec<[f32; 3]> = first.iter().map(|&i| pr.nor[i]).collect();
+        let uv: Vec<[f32; 2]> = if pr.uv.is_empty() { vec![] } else { first.iter().map(|&i| pr.uv[i]).collect() };
+        let vcol: Vec<[f32; 4]> = first.iter().map(|&i| pr.vcol[i]).collect();
+        let uv2: Vec<[f32; 2]> = first.iter().map(|&i| pr.uv2[i]).collect();
         let mut lo = [f32::MAX; 3];
         let mut hi = [f32::MIN; 3];
-        for p in pos {
+        for p in &pos {
             for k in 0..3 {
                 lo[k] = lo[k].min(p[k]);
                 hi[k] = hi[k].max(p[k]);
             }
         }
-        for (arr, is_pos) in [(pos, true), (nor, false)] {
+        for (arr, is_pos) in [(&pos, true), (&nor, false)] {
             let off = bin.len();
             for v in arr {
                 for x in v {
@@ -498,7 +547,12 @@ pub fn write_glb_only(m: &Model, path: &str, only: &[crate::model::Id]) -> Resul
             accessors.push(acc);
         }
         let mut attrs = json!({"POSITION": accessors.len() - 2, "NORMAL": accessors.len() - 1});
-        let mut mat = json!({"pbrMetallicRoughness": {"baseColorFactor": [c[0], c[1], c[2], 1.0], "metallicFactor": pr.pbr.1, "roughnessFactor": pr.pbr.0}, "doubleSided": false});
+        let alpha = pr.alpha;
+        let mut mat = json!({"pbrMetallicRoughness": {"baseColorFactor": [c[0], c[1], c[2], alpha], "metallicFactor": pr.pbr.1, "roughnessFactor": pr.pbr.0}, "doubleSided": false});
+        if alpha < 1.0 {
+            mat["alphaMode"] = json!("BLEND");
+            mat["doubleSided"] = json!(true);
+        }
         if pr.glass {
             // clear glass: Blender, three.js and other glTF readers see through it
             mat["pbrMetallicRoughness"]["roughnessFactor"] = json!(0.02);
@@ -515,92 +569,113 @@ pub fn write_glb_only(m: &Model, path: &str, only: &[crate::model::Id]) -> Resul
         if pr.any_vcol {
             // vertex colours: glTF multiplies COLOR_0 with the material's base colour (and its picture)
             let off = bin.len();
-            for v in &pr.vcol {
+            for v in &vcol {
                 for x in v {
                     bin.extend_from_slice(&x.to_le_bytes());
                 }
             }
-            views.push(json!({"buffer": 0, "byteOffset": off, "byteLength": pr.vcol.len() * 16, "target": 34962}));
-            accessors.push(json!({"bufferView": views.len() - 1, "componentType": 5126, "count": pr.vcol.len(), "type": "VEC4"}));
+            views.push(json!({"buffer": 0, "byteOffset": off, "byteLength": vcol.len() * 16, "target": 34962}));
+            accessors.push(json!({"bufferView": views.len() - 1, "componentType": 5126, "count": vcol.len(), "type": "VEC4"}));
             attrs["COLOR_0"] = json!(accessors.len() - 1);
-            if pr.vcol.iter().any(|c| c[3] < 1.0) {
+            if vcol.iter().any(|c| c[3] < 1.0) {
                 mat["alphaMode"] = json!("BLEND");
             }
         }
         if pr.any_uv2 {
             let off = bin.len();
-            for v in &pr.uv2 {
+            for v in &uv2 {
                 for x in v {
                     bin.extend_from_slice(&x.to_le_bytes());
                 }
             }
-            views.push(json!({"buffer": 0, "byteOffset": off, "byteLength": pr.uv2.len() * 8, "target": 34962}));
-            accessors.push(json!({"bufferView": views.len() - 1, "componentType": 5126, "count": pr.uv2.len(), "type": "VEC2"}));
+            views.push(json!({"buffer": 0, "byteOffset": off, "byteLength": uv2.len() * 8, "target": 34962}));
+            accessors.push(json!({"bufferView": views.len() - 1, "componentType": 5126, "count": uv2.len(), "type": "VEC2"}));
             attrs["TEXCOORD_1"] = json!(accessors.len() - 1);
         }
-        if let (Some((name, t)), false) = (pr.tex, pr.uv.is_empty()) {
+        if !uv.is_empty() {
             let off = bin.len();
-            for v in &pr.uv {
+            for v in &uv {
                 for x in v {
                     bin.extend_from_slice(&x.to_le_bytes());
                 }
             }
-            views.push(json!({"buffer": 0, "byteOffset": off, "byteLength": pr.uv.len() * 8, "target": 34962}));
-            accessors.push(json!({"bufferView": views.len() - 1, "componentType": 5126, "count": pr.uv.len(), "type": "VEC2"}));
+            views.push(json!({"buffer": 0, "byteOffset": off, "byteLength": uv.len() * 8, "target": 34962}));
+            accessors.push(json!({"bufferView": views.len() - 1, "componentType": 5126, "count": uv.len(), "type": "VEC2"}));
             attrs["TEXCOORD_0"] = json!(accessors.len() - 1);
+        }
+        // the triangles: every three indices
+        let off = bin.len();
+        for i in &index {
+            bin.extend_from_slice(&i.to_le_bytes());
+        }
+        views.push(json!({"buffer": 0, "byteOffset": off, "byteLength": index.len() * 4, "target": 34963}));
+        accessors.push(json!({"bufferView": views.len() - 1, "componentType": 5125, "count": index.len(), "type": "SCALAR"}));
+        let indices = accessors.len() - 1;
+        // the pictures follow (each is written once, however many parts of the model use it)
+        let mut add_picture = |bin: &mut Vec<u8>, bytes: Vec<u8>, mime: &str, what: String| -> usize {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            bytes.hash(&mut h);
+            let key = format!("{what}|{}|{:x}", bytes.len(), h.finish());
+            if let Some(&t) = picture_cache.get(&key) {
+                return t;
+            }
+            while bin.len() % 4 != 0 {
+                bin.push(0);
+            }
+            let off = bin.len();
+            bin.extend_from_slice(&bytes);
+            views.push(json!({"buffer": 0, "byteOffset": off, "byteLength": bytes.len()}));
+            images.push(json!({"bufferView": views.len() - 1, "mimeType": mime, "name": what}));
+            textures.push(json!({"source": images.len() - 1, "sampler": 0}));
+            picture_cache.insert(key, textures.len() - 1);
+            textures.len() - 1
+        };
+        if let Some((name, t)) = pr.tex {
             if let Ok((ext, data)) = crate::texmap::bytes(t) {
-                while bin.len() % 4 != 0 {
-                    bin.push(0);
-                }
-                let off = bin.len();
-                bin.extend_from_slice(&data);
-                views.push(json!({"buffer": 0, "byteOffset": off, "byteLength": data.len()}));
-                images.push(json!({"bufferView": views.len() - 1, "mimeType": if ext == "jpg" { "image/jpeg" } else { "image/png" }, "name": name}));
-                textures.push(json!({"source": images.len() - 1, "sampler": 0}));
+                let ti = add_picture(&mut bin, data, if ext == "jpg" { "image/jpeg" } else { "image/png" }, name.to_string());
                 // the image shows as it is (not tinted by the material color)
-                mat["pbrMetallicRoughness"]["baseColorFactor"] = json!([1.0, 1.0, 1.0, 1.0]);
-                mat["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index": textures.len() - 1});
+                mat["pbrMetallicRoughness"]["baseColorFactor"] = json!([1.0, 1.0, 1.0, alpha]);
+                mat["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index": ti});
                 mat["name"] = json!(name);
-                if let Some(maps) = pr.maps {
-                    // a roughness or metalness picture is multiplied by the material's own number (none: 1)
-                    let own = m.find_material(name);
-                    let mut add_picture = |bytes: Vec<u8>, what: &str| -> serde_json::Value {
-                        while bin.len() % 4 != 0 {
-                            bin.push(0);
-                        }
-                        let off = bin.len();
-                        bin.extend_from_slice(&bytes);
-                        views.push(json!({"buffer": 0, "byteOffset": off, "byteLength": bytes.len()}));
-                        images.push(json!({"bufferView": views.len() - 1, "mimeType": "image/png", "name": format!("{name} {what}")}));
-                        textures.push(json!({"source": images.len() - 1, "sampler": 0}));
-                        json!({"index": textures.len() - 1})
-                    };
-                    if maps.roughness.is_some() || maps.metalness.is_some() {
-                        if let Ok(png) = crate::texmap::pack_metal_rough(maps) {
-                            mat["pbrMetallicRoughness"]["metallicRoughnessTexture"] = add_picture(png, "roughness-metalness");
-                            if maps.roughness.is_some() {
-                                mat["pbrMetallicRoughness"]["roughnessFactor"] = json!(own.and_then(|x| x.roughness).unwrap_or(1.0));
-                            }
-                            if maps.metalness.is_some() {
-                                mat["pbrMetallicRoughness"]["metallicFactor"] = json!(own.and_then(|x| x.metalness).unwrap_or(1.0));
-                            }
-                        }
+            }
+        }
+        // the PBR set rides on the UVs, with or without a base-colour picture
+        if let (Some(maps), Some(name)) = (pr.maps, pr.name) {
+            // a roughness or metalness picture is multiplied by the material's own number (none: 1)
+            let own = m.find_material(name);
+            if maps.roughness.is_some() || maps.metalness.is_some() {
+                if let Ok(png) = crate::texmap::pack_metal_rough(maps) {
+                    let ti = add_picture(&mut bin, png, "image/png", format!("{name} roughness-metalness"));
+                    mat["pbrMetallicRoughness"]["metallicRoughnessTexture"] = json!({"index": ti});
+                    if maps.roughness.is_some() {
+                        mat["pbrMetallicRoughness"]["roughnessFactor"] = json!(own.and_then(|x| x.roughness).unwrap_or(1.0));
                     }
-                    if let Some(n) = maps.normal.as_deref() {
-                        if let Ok(img) = crate::texmap::decode_capped(n) {
-                            let mut png = Vec::new();
-                            if img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).is_ok() {
-                                let mut t = add_picture(png, "normal");
-                                t["scale"] = json!(maps.normal_strength);
-                                mat["normalTexture"] = t;
-                            }
-                        }
+                    if maps.metalness.is_some() {
+                        mat["pbrMetallicRoughness"]["metallicFactor"] = json!(own.and_then(|x| x.metalness).unwrap_or(1.0));
                     }
                 }
             }
+            if let Some(n) = maps.normal.as_deref() {
+                if let Ok(img) = crate::texmap::decode_capped(n) {
+                    let mut png = Vec::new();
+                    if img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).is_ok() {
+                        let ti = add_picture(&mut bin, png, "image/png", format!("{name} normal"));
+                        mat["normalTexture"] = json!({"index": ti, "scale": maps.normal_strength});
+                    }
+                }
+            }
+            if mat.get("name").is_none() {
+                mat["name"] = json!(name);
+            }
         }
-        mats.push(mat);
-        prims.push(json!({"attributes": attrs, "material": mats.len() - 1}));
+        // the same look on another part of the model is one material
+        let mkey = mat.to_string();
+        let mi = *mat_cache.entry(mkey).or_insert_with(|| {
+            mats.push(mat);
+            mats.len() - 1
+        });
+        prims.push(json!({"attributes": attrs, "indices": indices, "mode": 4, "material": mi}));
         while bin.len() % 4 != 0 {
             bin.push(0);
         }
@@ -608,7 +683,7 @@ pub fn write_glb_only(m: &Model, path: &str, only: &[crate::model::Id]) -> Resul
     tris += part_tris;
     prims
     };
-    // no animation: the whole model is one mesh on one node, as it always was
+    // no animation: one node per group and per placed component (as the OBJ export's objects are), each with its own mesh
     let plan = crate::anim::glb_plan(m).filter(|_| !m.anim.tracks.is_empty());
     let mut nodes_json: Vec<serde_json::Value> = vec![];
     let mut meshes_json: Vec<serde_json::Value> = vec![];
@@ -617,10 +692,27 @@ pub fn write_glb_only(m: &Model, path: &str, only: &[crate::model::Id]) -> Resul
     let mut node_index: std::collections::BTreeMap<crate::model::Id, usize> = Default::default();
     match &plan {
         None => {
-            let prims = add_mesh(&faces, glam::DVec3::ZERO);
-            nodes_json.push(json!({"mesh": 0, "name": "SketchCraft model"}));
-            meshes_json.push(json!({"primitives": prims}));
-            scene_nodes.push(0);
+            let mut objects: std::collections::BTreeMap<(String, crate::model::Id), Vec<crate::components::WFace>> = Default::default();
+            for f in faces {
+                let (name, id) = if let Some(i) = m.instances.get(&f.owner) {
+                    (format!("{}_{}", i.name, f.owner), f.owner)
+                } else {
+                    match f.group.and_then(|g| m.groups.get(&g).map(|x| (x.name.clone(), g))) {
+                        Some(x) => x,
+                        None => ("Ungrouped".to_string(), 0),
+                    }
+                };
+                objects.entry((name, id)).or_default().push(f);
+            }
+            for ((name, _), part) in objects {
+                let prims = add_mesh(&part, glam::DVec3::ZERO);
+                if prims.is_empty() {
+                    continue;
+                }
+                meshes_json.push(json!({"primitives": prims}));
+                nodes_json.push(json!({"mesh": meshes_json.len() - 1, "name": name}));
+                scene_nodes.push(nodes_json.len() - 1);
+            }
         }
         Some(plan) => {
             let animated: std::collections::BTreeSet<crate::model::Id> = plan.nodes.iter().map(|n| n.id).collect();
@@ -706,6 +798,27 @@ pub fn write_glb_only(m: &Model, path: &str, only: &[crate::model::Id]) -> Resul
         }
         animations_json.push(json!({"name": "SketchCraft animation", "samplers": samplers, "channels": channels}));
     }
+    // the saved views (scenes) as cameras, each on its own node; Z-up turned to Y-up like the geometry
+    let mut cameras_json: Vec<serde_json::Value> = vec![];
+    if keep.all {
+        for v in &m.views {
+            let y = |p: [f64; 3]| glam::DVec3::new(p[0], p[2], -p[1]);
+            let (eye, target) = (y(v.eye), y(v.target));
+            let fwd = target - eye;
+            if !(fwd.length() > 1e-9) || !eye.is_finite() || !v.fov.is_finite() || v.fov <= 0.0 || v.fov >= 179.0 {
+                continue;
+            }
+            let fwd = fwd.normalize();
+            // a camera looks down -Z with +Y up; straight up or down needs another "up" to turn about
+            let up = if fwd.y.abs() > 0.999 { glam::DVec3::NEG_Z } else { glam::DVec3::Y };
+            let right = fwd.cross(up).normalize();
+            let top = right.cross(fwd);
+            let q = glam::DQuat::from_mat3(&glam::DMat3::from_cols(right, top, -fwd)).normalize();
+            cameras_json.push(json!({"type": "perspective", "name": v.name, "perspective": {"yfov": v.fov.to_radians(), "znear": 0.01}}));
+            nodes_json.push(json!({"camera": cameras_json.len() - 1, "name": v.name, "translation": [eye.x, eye.y, eye.z], "rotation": [q.x, q.y, q.z, q.w]}));
+            scene_nodes.push(nodes_json.len() - 1);
+        }
+    }
     let doc = json!({
         "asset": {"version": "2.0", "generator": "SketchCraft"},
         "scene": 0,
@@ -718,6 +831,18 @@ pub fn write_glb_only(m: &Model, path: &str, only: &[crate::model::Id]) -> Resul
         "buffers": [{"byteLength": bin.len()}],
     });
     let mut doc = doc;
+    // glTF wants no empty lists (an empty model has no meshes, materials or buffer)
+    for key in ["nodes", "meshes", "materials", "accessors", "bufferViews"] {
+        if doc[key].as_array().is_some_and(|a| a.is_empty()) {
+            doc.as_object_mut().unwrap().remove(key);
+        }
+    }
+    if bin.is_empty() {
+        doc.as_object_mut().unwrap().remove("buffers");
+    }
+    if !cameras_json.is_empty() {
+        doc["cameras"] = json!(cameras_json);
+    }
     if !animations_json.is_empty() {
         doc["animations"] = json!(animations_json);
     }
