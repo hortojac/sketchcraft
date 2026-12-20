@@ -194,7 +194,7 @@ pub fn pack_metal_rough(maps: &crate::model::PbrMaps) -> Result<Vec<u8>> {
     Ok(png)
 }
 
-fn data_url_bytes(data: &str) -> Result<(&'static str, Vec<u8>)> {
+pub(crate) fn data_url_bytes(data: &str) -> Result<(&'static str, Vec<u8>)> {
     use base64::Engine as _;
     let Some((head, b64)) = data.split_once(',') else { bail!("texture isn't a data URL") };
     if !head.contains(";base64") {
