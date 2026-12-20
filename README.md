@@ -28,6 +28,10 @@ because SketchCraft isn't signed by Apple or Microsoft yet:
 - **Mac:** System Settings › Privacy & Security › **Open Anyway**.
 - **Windows:** **More info › Run anyway**.
 
+**Homebrew** (Mac): `brew install --cask jasonsutter87/sketchcraft/sketchcraft` for the app, and
+`brew install jasonsutter87/sketchcraft/sketchcraft-cli` for the command-line version (Apple silicon only). Both are
+rebuilt from each release automatically.
+
 After that it **updates itself**: when a new version is out, it offers to
 update when you open it.
 
