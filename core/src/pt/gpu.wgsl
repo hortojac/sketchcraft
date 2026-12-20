@@ -364,7 +364,9 @@ fn trace(o0: vec3f, d0: vec3f) -> Path {
       }
     }
     var wi: vec3f;
-    if (rnd() < p_spec) {
+    // one coin, reused for the `specular` flag below, so the two can't disagree (#846/#43)
+    let took_spec = rnd() < p_spec;
+    if (took_spec) {
       let u1 = rnd();
       let ph = TAU * rnd();
       let th = atan(a * sqrt(u1 / max(1.0 - u1, 1e-6)));
@@ -383,7 +385,7 @@ fn trace(o0: vec3f, d0: vec3f) -> Path {
     if (f.w < 1e-8) { break; }
     beta *= f.xyz * (ci / f.w);
     bounce_pdf = f.w;
-    specular = rough < 0.15 && rnd() < p_spec;
+    specular = rough < 0.15 && took_spec;
     if (depth >= 3u) {
       let q = min(max(beta.x, max(beta.y, beta.z)), 0.95);
       if (rnd() > q) { break; }
