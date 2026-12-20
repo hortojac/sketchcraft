@@ -836,8 +836,11 @@ impl Scene {
                     }
                 }
             }
-            // next direction: diffuse or specular lobe
-            let wi = if r.f() < p_spec {
+            // next direction: diffuse or specular lobe. One coin, reused for the `specular` flag below, so the
+            // two can't disagree: a second independent draw double-counts the sun on the next bounce and
+            // throws fireflies (#846/#43).
+            let took_spec = r.f() < p_spec;
+            let wi = if took_spec {
                 // sample a GGX microfacet normal
                 let (u1, u2) = (r.f(), r.f());
                 let th = (a * (u1 / (1.0 - u1).max(1e-6)).sqrt()).atan();
@@ -858,7 +861,7 @@ impl Scene {
             }
             beta *= f * ci / pdf;
             bounce_pdf = Some(pdf);
-            specular = rough < 0.15 && r.f() < p_spec;
+            specular = rough < 0.15 && took_spec;
             // Russian roulette
             if depth >= 3 {
                 let q = beta.max_element().min(0.95);
