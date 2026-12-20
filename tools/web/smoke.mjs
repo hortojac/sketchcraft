@@ -34,10 +34,20 @@ check(pic.ok !== false, 'a small render (the clock and the work split)', JSON.st
 const save = await e.exec({ cmd: 'save', path: '/downloads/Box.sketchcraft' });
 const saved = save.downloads?.find((f) => f.name === 'Box.sketchcraft');
 check(save.ok && saved && saved.data.length > 100, 'Save writes the model, handed back to download', `${save.error ?? ''} ${saved?.data.length} bytes`);
-for (const [cmd, name] of [['export_glb', 'Box.glb'], ['export_stl', 'Box.stl'], ['export_obj', 'Box.obj'], ['export_dxf', 'Box.dxf']]) {
+for (const [cmd, name] of [['export_glb', 'Box.glb'], ['export_stl', 'Box.stl'], ['export_obj', 'Box.obj'], ['export_dxf', 'Box.dxf'], ['export_skp', 'Box.skp']]) {
   const x = await e.exec({ cmd, path: `/downloads/${name}` });
   const got = x.downloads?.find((f) => f.name === name);
   check(x.ok && got && got.data.length > 50, `${cmd} gives ${name}`, `${x.error ?? ''} ${got?.data.length} bytes, ${x.downloads?.length} file(s)`);
+  if (cmd === 'export_skp' && got) {
+    const clean = await e.exec({ cmd: 'skp_export_report' });
+    check(clean.ok && Object.values(clean.report).every((group) => !Object.keys(group).length), 'plain box needs no SKP warning');
+    const copy = await WasmEngine.create(await WebAssembly.compile(fs.readFileSync(file)));
+    const opened = await copy.exec({ cmd: 'import_skp', name: 'Box', top_level: true, data: Buffer.from(got.data).toString('base64') });
+    check(opened.ok && opened.faces === 6, 'SKP reopens as six editable faces', opened.error);
+    await copy.exec({ cmd: 'stairs', at: [6, 0, 0], rise: 2.7, width: 1 });
+    const warning = await copy.exec({ cmd: 'skp_export_report' });
+    check(warning.ok && warning.report.geometry.stairs === 1 && !warning.downloads, 'SKP preview counts a staircase without writing');
+  }
   if (cmd === 'export_glb' && got) {
     const imported = await e.exec({ cmd: 'import_gltf', name: 'Box', data: Buffer.from(got.data).toString('base64') });
     check(imported.ok && imported.faces === 12, 'GLB opens as twelve triangles', imported.error);

@@ -179,6 +179,29 @@ page, and section cuts (SVG, DXF). **2D DXF (current view)…** writes the view 
 (greyed out in the Layout workspace, which has no model view to write). Also on the File menu: **Make blueprint (PDF)**,
 **Drawing sheets (PDF)** at true scale, **Timeline (video)…**, **Add location…**, **3D Text…** and **Generate report (CSV)**.
 
+### Saving a SketchUp copy
+
+Choose **File › Export › SketchUp (.skp)** and give the copy a new name. This experimental
+export targets the SketchUp 2026 file format. The engine refuses to replace an existing file.
+Keep your original and save your work as a `.sketchcraft` file too. Export leaves the project
+open and your usual Save command still writes the project.
+
+If the exporter detects a loss, it lists affected features and counts before you choose a
+destination. For example, a staircase keeps its geometry but loses its step controls. A saved
+scene keeps its camera even when its style is omitted. The warning also flags texture mappings that need a fallback.
+Shared definitions are counted once. Cancel to save the native project first, or continue
+to write the copy. With no known losses, the file picker opens directly on desktop.
+
+The copy includes edges, faces with holes, groups, component placements, tags, colors and
+embedded texture images. Curves become edges. Non-affine UVs can revert to planar mapping.
+Saved scenes keep their order, names, cameras and tag and object visibility. A scene that
+shows only a selection stores the result at export time. Scene photos and cuts are omitted.
+Check the copy in SketchUp before sharing it. Annotations, guides, section planes,
+styles, advanced rendering settings, dynamic behavior and extension data are omitted.
+Anything lost on import also stays out of the copy.
+
+### Other formats
+
 **FBX** is for game engines and 3D tools (Unity, Unreal, Blender, Maya). Every group and
 component becomes its own object, nested the way it is nested in your model and
 keeping its name. Faces come out as triangles with normals, texture coordinates and

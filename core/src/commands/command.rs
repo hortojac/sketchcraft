@@ -1116,6 +1116,10 @@ pub enum Command {
     Levels,
     /// Collada (.dae), Z up, meters: one object per group / component.
     ExportDae { path: String },
+    /// Count features that would change or be omitted, without writing a file.
+    SkpExportReport,
+    /// Write an experimental SketchUp copy to a new file.
+    ExportSkp { path: String },
     /// 3D DXF: 3DFACE triangles in millimeters, a layer per object.
     ExportDxf { path: String },
     /// 2D DXF of one view (SketchUp's "Export 2D graphic"): the visible lines with hidden ones removed, flat in the

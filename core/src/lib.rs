@@ -111,6 +111,7 @@ pub mod section;
 pub mod shapes;
 pub mod sketchup_layout;
 pub mod skp;
+mod skp_export;
 pub mod subd;
 pub mod texmap;
 pub mod texposition;

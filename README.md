@@ -99,7 +99,7 @@ A side-by-side of the tools and shortcuts, and what is different, is in
 | **3D models** (`.fbx`, `.obj`, `.gltf`, `.glb`) | glTF 2.0 imports static scenes with embedded data |
 | **3D scans** (`.ply`, `.las`, `.xyz`, `.pts`) | point clouds you can snap to |
 
-It saves glTF, FBX, OBJ, STL and 3MF (3D printing), Collada, DXF, DWG, IFC, PDF, PNG and MP4.
+It can export an [experimental SketchUp copy](docs/guide/05-files.md#saving-a-sketchup-copy). It saves glTF, FBX, OBJ, STL and 3MF (3D printing), Collada, DXF, DWG, IFC, PDF, PNG and MP4.
 
 ## New to SketchCraft?
 

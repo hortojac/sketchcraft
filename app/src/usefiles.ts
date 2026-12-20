@@ -12,6 +12,7 @@ import type { Reply, Scene } from "./engine";
 import { exec, inTauri, onMobileApp, type Vec3 } from "./engine";
 import { choose, confirm } from "./ask";
 import { type DocFile, fileName, replyStamp, samePath, saveOutcome } from "./filestamp";
+import { skpWarning } from "./skpexport";
 import { useLocale } from "./locale";
 import { padSaved, writePadToModel } from "./scratchpad/store";
 
@@ -401,7 +402,7 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
       // a remembered path is checked again here: it only ever names a .sketchcraft file
       let path = isModelPath(doc.path) ? doc.path : null;
       if (!path || as) {
-        path = await pickSave(doc.path ? fileName(doc.path) : "Untitled.sketchcraft", "sketchcraft", "SketchCraft model");
+        path = await pickSave(doc.path ? fileName(doc.path) : "Untitled.sketchcraft", "sketchcraft", tr("skp.native"));
         if (!path || stale()) return;
         if (!path.toLowerCase().endsWith(".sketchcraft")) path += ".sketchcraft";
       }
@@ -477,10 +478,20 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
       const path = await pickOpen();
       if (path) await importPath(path);
     },
-    export: async (kind: "obj" | "glb" | "fbx" | "stl" | "3mf" | "dae" | "dxf" | "dwg" | "pdf" | "ifc") => {
+    export: async (kind: "obj" | "glb" | "fbx" | "stl" | "3mf" | "skp" | "dae" | "dxf" | "dwg" | "pdf" | "ifc") => {
+      const gen = doc.gen;
+      if (kind === "skp") {
+        // A read-only check should not reload the viewport or trigger a live export.
+        const check = await exec({ cmd: "skp_export_report" });
+        if (gen !== doc.gen) return;
+        if (!check.ok) return say(check.error ?? tr("app.didntWork"), true);
+        const warning = skpWarning(check.report, tr);
+        if (warning && !(await confirm(tr("skp.title"), warning, tr("skp.copy")))) return;
+        if (gen !== doc.gen) return;
+      }
       const base = modelBase(currentFile);
-      const path = await pickSave(`${base}.${kind}`, kind, kind.toUpperCase());
-      if (!path) return;
+      const path = await pickSave(kind === "skp" ? `${base}-copy.skp` : `${base}.${kind}`, kind, kind.toUpperCase());
+      if (!path || (kind === "skp" && gen !== doc.gen)) return;
       const cmd =
         kind === "stl"
           ? { cmd: "export_stl", path, scale: 1000 }
