@@ -10,7 +10,7 @@ import { hasFilePath, MAX_CMD_BYTES, OP_FRAME_BYTES, type Cmd } from "./wire";
 
 /** The commands that do not change the model (the complement of `mutates()`, which tests/group-filter.test.ts keeps in step). */
 export const NON_MODEL: ReadonlySet<string> = new Set([
-  "faces", "triangles", "volume", "check_solid", "print_check", "photoreal", "blender_info", "render_blender", "blender_status", "blender_stop", "photo_scan_info", "photo_scan", "photo_scan_status", "photo_scan_stop", "save_image", "sun", "library", "thumbnail",
+  "faces", "triangles", "volume", "check_solid", "lint_clearance", "print_check", "photoreal", "blender_info", "render_blender", "blender_status", "blender_stop", "photo_scan_info", "photo_scan", "photo_scan_status", "photo_scan_stop", "save_image", "sun", "library", "thumbnail",
   "save_to_library", "library_add", "reveal", "skins", "save_skin", "report", "options", "cloud_data", "connected", "select_loop", "select_ring", "select_grow", "same_as", "entities", "section",
   "info", "parts", "quantities", "parts_layout", "cut_plan", "export_cut_diagrams", "export_cut_labels", "export_cut_list", "export_cnc", "lay_out_parts", "room_info", "plugins", "plugin_enable", "plugin_network",
   "plugin_fetch", "map_tile", "install_plugin", "pack_plugin", "community_preview", "community_pack", "curve_points", "plugin_sample", "remove_plugin", "plugin_library", "plugin_library_install", "plugin_library_picture", "warehouse", "warehouse_get", "warehouse_picture", "save_text", "components", "pick",

@@ -267,6 +267,11 @@ impl Engine {
                 }
                 v
             }
+            Command::MakeGear { module, teeth, pressure_angle, width, bore, at, name } => {
+                let spec = crate::assembly::GearSpec { module, teeth, pressure_angle_deg: pressure_angle, width, bore };
+                crate::assembly::make_gear(m, &spec, v3(at), name)?
+            }
+            Command::LintClearance { ids, min_clearance } => crate::assembly::lint_clearance(m, &ids, min_clearance)?,
             Command::CheckSolid { ids } => {
                 let scope = m.fix_scope(&ids)?;
                 serde_json::to_value(m.solid_check(&scope))?

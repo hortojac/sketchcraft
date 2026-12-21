@@ -70,6 +70,7 @@ pub mod meshedit;
 pub mod thicken;
 pub mod blender;
 pub mod model;
+pub mod assembly;
 pub mod nesting;
 pub mod openings;
 pub mod decimate;
