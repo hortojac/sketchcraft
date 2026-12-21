@@ -8,7 +8,7 @@ What changed in each SketchCraft release, newest first. The format follows
 
 ## [0.3.24] - 2026-12-21
 
-The SketchUp parity version: send a model back to SketchUp or out to Google Earth, open STL, 3MF and glTF files,
+The parity version: send a model back to SketchUp or out to Google Earth, open STL, 3MF and glTF files,
 cut with several section planes at once, and draw text in any alphabet.
 
 ### Added
