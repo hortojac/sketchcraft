@@ -300,11 +300,7 @@ const TYPED: [&str; 10] = ["vertices", "edges", "faces", "groups", "materials", 
 /// The model with the big maps left empty (what is left is small, or at least rarely changes).
 fn skeleton(m: &Model) -> Model {
     // every field is named, so a field added to the model is a compile error here until it is placed
-<<<<<<< HEAD
-    let Model { next_id, vertices: _, edges: _, faces: _, groups: _, materials: _, active_group, tags, environment, hdri, tag_colors, locked_tags, definitions: _, instances: _, guides, photo_points, cages, photo_edges, photo_guides, views, timeline, anim, gltf_motion, annotations, units, classes, location, clouds: _, sections, active_section, axes, drafting, cut_stock, plugin_data, sheets: _, sheet_items: _, title_blocks, deadline: _, remaps: _ } = m;
-=======
-    let Model { next_id, vertices: _, edges: _, faces: _, groups: _, materials: _, active_group, tags, environment, hdri, tag_colors, locked_tags, definitions: _, instances: _, guides, photo_points, cages, photo_edges, photo_guides, views, timeline, anim, annotations, units, classes, location, clouds: _, sections, active_sections, axes, drafting, cut_stock, plugin_data, sheets: _, sheet_items: _, title_blocks, deadline: _, remaps: _ } = m;
->>>>>>> 4725e9b9 (Several section planes can cut at once (#62))
+    let Model { next_id, vertices: _, edges: _, faces: _, groups: _, materials: _, active_group, tags, environment, hdri, tag_colors, locked_tags, definitions: _, instances: _, guides, photo_points, cages, photo_edges, photo_guides, views, timeline, anim, gltf_motion, annotations, units, classes, location, clouds: _, sections, active_sections, axes, drafting, cut_stock, plugin_data, sheets: _, sheet_items: _, title_blocks, deadline: _, remaps: _ } = m;
     Model {
         next_id: *next_id,
         vertices: Default::default(),
