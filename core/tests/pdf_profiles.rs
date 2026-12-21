@@ -170,7 +170,7 @@ fn a_picture_with_opacity_gets_a_soft_mask() {
 }
 
 fn dim(end: DimEnd) -> Vec<Prim> {
-    let d = DimDraw { pts: vec![Some([20.0, 50.0]), Some([120.0, 50.0])], last: vec![[20.0, 50.0], [120.0, 50.0]], spans: vec![(0, 1, Some(5.0))], mode: DimMode::Horizontal, offset_mm: 8.0, text_override: None, units: "m".into(), end };
+    let d = DimDraw { pts: vec![Some([20.0, 50.0]), Some([120.0, 50.0])], last: vec![[20.0, 50.0], [120.0, 50.0]], spans: vec![(0, 1, Some(5.0))], mode: DimMode::Horizontal, offset_mm: 8.0, text_override: None, units: "m".into(), end, radius_mm: 0.0 };
     let mut cv = Cv::new(200.0);
     dims::draw(&mut cv, &Pens::new(false), &d);
     cv.out

@@ -860,7 +860,10 @@ pub enum Command {
     SheetDim {
         sheet: Id,
         anchors: Vec<AnchorArg>,
-        /// aligned (default), horizontal, vertical or baseline (every segment from the first anchor)
+        /// aligned (default), horizontal, vertical or baseline (every segment from the first anchor); or `angular`
+        /// (3 anchors: the vertex, then a point on each ray; degrees; `offset_mm` is the arc's radius, negative for
+        /// the reflex side), `radial` or `diameter` (a `{"curve": id}` anchor for an arc or circle, then optionally
+        /// a point that sets the leader's direction; `offset_mm` is how far a radius leader runs past the curve)
         #[serde(default)]
         mode: Option<crate::drafting::DimMode>,
         /// millimetres from the measured line on paper (default 8)
