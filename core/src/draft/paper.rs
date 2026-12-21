@@ -9,7 +9,8 @@ const SIZES: &[(&[&str], f64, f64)] = &[
     (&["a2"], 594.0, 420.0),
     (&["a1"], 841.0, 594.0),
     (&["a0"], 1189.0, 841.0),
-    (&["letter"], 279.4, 215.9),
+    (&["letter", "ansia", "usletter"], 279.4, 215.9),
+    (&["legal", "uslegal"], 355.6, 215.9),
     (&["tabloid", "11x17", "ansib"], 431.8, 279.4),
     (&["archa", "9x12"], 304.8, 228.6),
     (&["archb", "12x18"], 457.2, 304.8),
@@ -21,7 +22,7 @@ const SIZES: &[(&[&str], f64, f64)] = &[
     (&["ansie", "34x44"], 1117.6, 863.6),
 ];
 
-pub const SIZE_NAMES: &str = "a4, a3, a2, a1, a0, letter, tabloid, arch a to e, ansi c to e";
+pub const SIZE_NAMES: &str = "a4, a3, a2, a1, a0, letter, legal, tabloid, arch a to e, ansi c to e (add \"portrait\" or \"landscape\", e.g. \"a3 portrait\")";
 
 /// The name of a standard size that is this big (in millimetres), if one is: a sheet of a size the names cover
 /// keeps its name, one they don't is drawn as big as it is.
@@ -32,11 +33,21 @@ pub fn name_of_size(w_mm: f64, h_mm: f64) -> Option<&'static str> {
         .map(|(names, ..)| names[0])
 }
 
-/// Sheet sizes, landscape, in millimeters. "ARCH D", "arch-d" and "archd" all work.
+/// Sheet sizes in millimeters (landscape unless the name says "portrait"): "ARCH D", "arch-d" and "archd" all work,
+/// and so do "a3 portrait", "a3-p", "a3p" and "a3 landscape" (a trailing orientation word).
 pub fn sheet_mm(name: &str) -> Result<(f64, f64)> {
     let key: String = name.to_ascii_lowercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect();
-    match SIZES.iter().find(|(names, ..)| names.contains(&key.as_str())) {
-        Some((_, w, h)) => Ok((*w, *h)),
+    let (base, portrait) = if let Some(b) = key.strip_suffix("portrait") {
+        (b, true)
+    } else if let Some(b) = key.strip_suffix("landscape") {
+        (b, false)
+    } else if let Some(b) = key.strip_suffix('p').filter(|b| SIZES.iter().any(|(n, ..)| n.contains(b))) {
+        (b, true)
+    } else {
+        (key.as_str(), false)
+    };
+    match SIZES.iter().find(|(names, ..)| names.contains(&base)) {
+        Some((_, w, h)) => Ok(if portrait { (*h, *w) } else { (*w, *h) }),
         None => bail!("sheet is one of: {SIZE_NAMES}"),
     }
 }
