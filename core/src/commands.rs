@@ -1147,7 +1147,7 @@ impl Engine {
         // else (repeat commands such as `array`, and anything an agent or a plugin runs) is held to MAX_GROWTH
         let grow_cap = if self.untrusted {
             crate::model::MAX_GROWTH
-        } else if matches!(cmd, Command::ImportObj { .. } | Command::ImportSkp { .. } | Command::ImportLayout { .. } | Command::ImportSketchcraft { .. } | Command::ImportDxf { .. } | Command::ImportDwg { .. } | Command::ImportFbx { .. } | Command::ImportGltf { .. } | Command::ImportIfc { .. } | Command::ImportCloud { .. } | Command::ImportScan { .. } | Command::TerrainGrid { .. } | Command::TerrainFromContours { .. } | Command::Open { .. }) {
+        } else if matches!(cmd, Command::ImportObj { .. } | Command::ImportStl { .. } | Command::Import3mf { .. } | Command::ImportSkp { .. } | Command::ImportLayout { .. } | Command::ImportSketchcraft { .. } | Command::ImportDxf { .. } | Command::ImportDwg { .. } | Command::ImportFbx { .. } | Command::ImportGltf { .. } | Command::ImportIfc { .. } | Command::ImportCloud { .. } | Command::ImportScan { .. } | Command::TerrainGrid { .. } | Command::TerrainFromContours { .. } | Command::Open { .. }) {
             crate::model::MAX_ENTITIES
         } else {
             crate::model::MAX_GROWTH
@@ -1498,7 +1498,7 @@ impl Engine {
                 Command::Save { .. } | Command::FileStatus { .. } | Command::ModelText | Command::Open { .. } | Command::ExportGlb { .. } | Command::ExportGltf { .. } | Command::ExportWeb { .. } | Command::ExportFbx { .. } | Command::ExportStl { .. } | Command::Export3mf { .. } |
                 Command::ImportDxf { .. } | Command::ImportDwg { .. } | Command::ExportDwg { .. } |
                 Command::ExportIfc { .. } | Command::ExportDae { .. } | Command::SkpExportReport | Command::ExportSkp { .. } | Command::ExportDxf { .. } | Command::ExportViewDxf { .. } |
-                Command::ExportPdf { .. } | Command::ImportObj { .. } | Command::ImportSkp { .. } | Command::ImportLayout { .. } | Command::ImportSketchcraft { .. } |
+                Command::ExportPdf { .. } | Command::ImportObj { .. } | Command::ImportStl { .. } | Command::Import3mf { .. } | Command::ImportSkp { .. } | Command::ImportLayout { .. } | Command::ImportSketchcraft { .. } |
                 Command::ImportCloud { .. } | Command::CloudData { .. } | Command::Cloud { .. } |
                 Command::ImportIfc { .. } | Command::ImportFbx { .. } | Command::ImportGltf { .. } | Command::ExportObj { .. }
             ) => self.run_files(c),

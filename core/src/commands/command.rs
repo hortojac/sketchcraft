@@ -1162,6 +1162,37 @@ pub enum Command {
         #[serde(default)]
         name: Option<String>,
     },
+    /// Import an STL file (binary or ASCII), by `path` or base64 `data`. STL has no units: `units` (default millimeter)
+    /// says what its numbers mean. `merge_coplanar` (default true) joins neighbouring triangles in one plane into polygon faces.
+    ImportStl {
+        #[serde(default)]
+        path: Option<String>,
+        #[serde(default)]
+        data: Option<String>,
+        #[serde(default)]
+        units: Option<String>,
+        #[serde(default = "yes")]
+        merge_coplanar: bool,
+        #[serde(default)]
+        at: [f64; 3],
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// Import a 3MF file (the file names its own unit), by `path` or base64 `data`: one group per build item, with its
+    /// transforms and colors. `merge_coplanar` (default true) joins neighbouring triangles in one plane into polygon faces.
+    #[serde(rename = "import_3mf")]
+    Import3mf {
+        #[serde(default)]
+        path: Option<String>,
+        #[serde(default)]
+        data: Option<String>,
+        #[serde(default = "yes")]
+        merge_coplanar: bool,
+        #[serde(default)]
+        at: [f64; 3],
+        #[serde(default)]
+        name: Option<String>,
+    },
     /// Import a SketchUp file (SketchUp 6-8 era). `path`, or the file as base64 in `data`.
     ImportSkp {
         #[serde(default)]

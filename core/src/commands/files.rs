@@ -295,6 +295,19 @@ impl Engine {
                 let r = crate::import::import_obj(m, &text, p.and_then(|p| p.parent()), &label, up.eq_ignore_ascii_case("y"), scale, v3(at))?;
                 json!({"instance": r.instance, "component": r.component, "groups": r.groups, "faces": r.faces, "skipped": r.skipped})
             }
+            Command::ImportStl { path, data, units, merge_coplanar, at, name } => {
+                let bytes = mesh_file_bytes("import_stl", "STL", data, &path)?;
+                let (_, per_metre) = crate::threemf::unit_scale(units.as_deref().unwrap_or("millimeter"), &m.units)?;
+                let label = name.or_else(|| path.as_deref().and_then(|p| std::path::Path::new(p).file_stem()).map(|s| tidy_name(&s.to_string_lossy()))).unwrap_or_else(|| "STL model".into());
+                let r = crate::importmesh::import_stl(m, &bytes, &label, 1.0 / per_metre, v3(at), merge_coplanar)?;
+                json!({"instance": r.instance, "component": r.component, "groups": r.groups, "faces": r.faces, "skipped": r.skipped})
+            }
+            Command::Import3mf { path, data, merge_coplanar, at, name } => {
+                let bytes = mesh_file_bytes("import_3mf", "3MF", data, &path)?;
+                let label = name.or_else(|| path.as_deref().and_then(|p| std::path::Path::new(p).file_stem()).map(|s| tidy_name(&s.to_string_lossy()))).unwrap_or_else(|| "3MF model".into());
+                let r = crate::importmesh::import_3mf(m, &bytes, &label, v3(at), merge_coplanar)?;
+                json!({"instance": r.instance, "component": r.component, "groups": r.groups, "faces": r.faces, "skipped": r.skipped})
+            }
             Command::ImportSkp { path, data, at, name, top_level } => {
                 // its components would land in the open component's own table, under ids that can match the model's: close it first
                 if self.ctx.is_some() {
@@ -565,3 +578,20 @@ fn skp_report(r: &crate::skp::ImportSummary) -> Value {
         "skipped": skipped,
     })
 }
+
+/// The bytes of an STL or 3MF file: base64 `data`, or the file at `path` (refused over the size an import holds).
+fn mesh_file_bytes(cmd: &str, what: &str, data: Option<String>, path: &Option<String>) -> Result<Vec<u8>> {
+        use base64::Engine as _;
+        Ok(match (data, path) {
+            (Some(b64), _) if b64.len() as u64 > MAX_OBJ_BYTES / 3 * 4 + 4 => bail!("{what} file exceeds {} MB", MAX_OBJ_BYTES >> 20),
+            (Some(b64), _) => base64::engine::general_purpose::STANDARD.decode(b64.trim())?,
+            (None, Some(p)) => {
+                let len = std::fs::metadata(p)?.len();
+                if len > MAX_OBJ_BYTES {
+                    bail!("{p} is {} MB; SketchCraft imports {what} files up to {} MB", len >> 20, MAX_OBJ_BYTES >> 20);
+                }
+                std::fs::read(p)?
+            }
+            _ => bail!("{cmd} needs a path or data"),
+        })
+    }

@@ -58,6 +58,7 @@ pub mod http;
 pub mod ifc;
 pub mod ifcin;
 pub mod import;
+pub mod importmesh;
 pub mod intersect;
 pub mod layout;
 pub mod library;
