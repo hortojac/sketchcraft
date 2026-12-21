@@ -3980,8 +3980,14 @@ pub fn sane3(v: DVec3) -> bool {
 /// 140 MB, which is about a second to save and a few to reload on an ordinary disk; the old 8 million
 /// meant a 470 MB file, 4 s per command and 1.2 GB of memory (measured in the round-4 tests). Real
 /// models are far below it (a 360,000-line site plan is under 1 million).
+///
+/// #71: raised from 2 million to 3 million. At about 70 bytes per entity 3 million is some 210 MB of JSON, still well
+/// under the byte budget below (`MAX_MODEL_BYTES`, 512 MiB), which stays as the guard that counts everything
+/// (textures, photos, text), so memory is still bounded whatever the count says. The count stays a hard number (not
+/// derived from free memory) so a file opens the same on every machine. `nesting::MAX_EXPANDED` does not follow it up:
+/// it is pinned at 4 million, so what the viewport may be asked to draw is unchanged.
 pub const MAX_GROWTH: usize = 500_000;
-pub const MAX_ENTITIES: usize = 2_000_000;
+pub const MAX_ENTITIES: usize = 3_000_000;
 /// The most corners one face (its outer ring and holes) may have in a model that is opened or imported.
 pub const MAX_FACE_CORNERS: usize = 100_000;
 /// The most bulk data (textures, photos on views, scan points) a model may hold, and the most one command may add:
