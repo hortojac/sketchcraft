@@ -14,7 +14,7 @@ import { PLUGINS_UI } from "./pluginsui";
 export type MenuItem =
   | { sep: true }
   /** runs an action. `label` is a message id (locale-en.ts), `text` a name that is the same in every language. */
-  | { id: string; label?: string; text?: string; kind?: "check" | "radio"; tool?: boolean; /** a key shown beside it when the shortcuts list has none (the Key menu's, which the animation handles itself) */ hint?: string }
+  | { id: string; label?: string; text?: string; title?: string; kind?: "check" | "radio"; tool?: boolean; /** a key shown beside it when the shortcuts list has none (the Key menu's, which the animation handles itself) */ hint?: string }
   | { label: string; items: MenuItem[] }
   /** items that come and go: the commands of the plugins that are on */
   | { slot: "plugins" };

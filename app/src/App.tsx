@@ -81,7 +81,8 @@ import { EMPTY, isEmpty, selIds, type Sel } from "./selection";
 import { formatLength, parseLength, UNIT_OPTIONS } from "./units";
 import { parseThickness, thickenCommand, thickenTargets } from "./thicken";
 import { pickSave, rememberedFile, rememberFile } from "./files";
-import { recentFiles } from "./recent";
+import { recentFiles, recentHistory, type RecentFile } from "./recent";
+import { withRecent } from "./recentmenu";
 import Viewport, { type Backdrop, type BuildSettings, type FaceStyle, type Styles, type Tool, type ViewportApi } from "./Viewport";
 import { MatchPhoto, type PhotoMatch } from "./matchphoto";
 import { prepareImage } from "./textures";
@@ -564,10 +565,20 @@ function ModelingApp() {
 
   const refresh = useCallback(async () => (setScene(await loadScene()), liveLinkRef.current?.notify()), []);
 
+  const desktopFiles = inTauri && !onMobileApp;
+  const [recent, setRecent] = useState<RecentFile[]>([]);
+  const [recents] = useState(() => recentHistory(
+    desktopFiles ? (files) => invoke<RecentFile[] | null>("recent_files", { files: files ?? null }) : undefined,
+    setRecent
+  ));
+  useEffect(() => { if (desktopFiles) void recents.load(); }, [desktopFiles, recents]);
+
   const runInner = useCallback(
     async (cmd: Record<string, unknown>): Promise<Reply> => {
       const started = performance.now();
       const r = await exec(cmd);
+      // A large scene can take seconds to redraw. Record a successful file operation first.
+      if (!onMobileApp && !inWasm && r.ok && (cmd.cmd === "open" || cmd.cmd === "save") && typeof cmd.path === "string") await recents.add(cmd.path);
       const stepping = cmd.cmd === "undo" || cmd.cmd === "redo";
       // (a save refused because the file changed on disk is not an error to show: the caller asks what to do)
       if (!r.ok && !r.conflict) say(r.error ?? trRef.current("app.didntWork"), true);
@@ -580,7 +591,7 @@ function ModelingApp() {
       if (r.ok && stepping && !r.save_error && (typeof r.origin !== "string" || r.origin === "you") && performance.now() - started > BUSY_AFTER_MS) say(trRef.current(cmd.cmd === "undo" ? "app.undone" : "app.redone"));
       return r;
     },
-    [refresh, say]
+    [refresh, say, recents]
   );
 
   // a command that takes more than a moment (a big model's undo, a group opened, a tag turned off) shows a small sign that it is working (#559)
@@ -1768,6 +1779,15 @@ function ModelingApp() {
     };
   }
   const menuActions = buildMenuActions(menuCtx);
+  const openRecent = async (path: string) => {
+    setShowWelcome(false);
+    if (!(await openPath(path))) say(tr("app.cantOpen").replace("{name}", () => fileName(path)), true);
+  };
+  const clearRecent = async () => {
+    if (await askYesNo(tr("menu.clearRecent"), tr("menu.clearRecentHint"), tr("menu.clearRecent"))) await recents.clear();
+  };
+  const baseMenus = menusFor(wsId);
+  const menus = desktopFiles ? withRecent(baseMenus, menuActions, recent, openRecent, clearRecent) : baseMenus;
   const pluginEntries: PluginEntry[] = [
     ...livePlugins.flatMap((pl) => pl.commands.map((c) => ({ key: `${pl.id}:${c.id}`, label: c.label, title: c.hint ?? pl.description, run: () => void runPluginCommand(pl, c.id) }))),
     ...plugins.problems.map((p) => ({ key: `x${p.id}`, label: `${p.id}: ${p.error}`, title: p.error, disabled: true, run: () => {} })),
@@ -1776,7 +1796,7 @@ function ModelingApp() {
   const inWindowMenus = useInWindowMenus();
   const nativeMenus = usesSystemMenuBar(hasNativeMenus(), inWindowMenus);
   useHeaderFit(topbar, `${layout} ${nativeMenus} ${tr("menu.file")}`);
-  useNativeMenus(nativeMenus, menusFor(wsId), menuActions, pluginEntries, tr);
+  useNativeMenus(nativeMenus, menus, menuActions, pluginEntries, tr);
 
   const learnCtx = useLearnCtx(scene, wsId, section, !!styles.byTag, { theme: skin.id, layout, pluginRuns, figure });
   const docName = currentFile ? currentFile.split("/").pop()!.replace(/\.sketchcraft$/, "") : tr("app.untitled");
@@ -2363,7 +2383,7 @@ function ModelingApp() {
           </div>
           {!nativeMenus && (
             <div className="su-menus">
-              <MenuBar menus={menusFor(wsId)} actions={menuActions} plugins={pluginEntries} onOpenPlugins={() => void loadPlugins().then(setPlugins, () => {})} />
+              <MenuBar menus={menus} actions={menuActions} plugins={pluginEntries} onOpenPlugins={() => void loadPlugins().then(setPlugins, () => {})} />
             </div>
           )}
           <input ref={fileRef} type="file" accept=".obj,.skp,.layout,.gltf,.glb,.fbx,.dxf,.stl,.3mf" hidden onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} />
@@ -2374,7 +2394,7 @@ function ModelingApp() {
             <Logo />
             <span className="brand-name">SketchCraft</span>
             <span className="sep">/</span>
-            {!nativeMenus && <MenuBar menus={menusFor(wsId)} actions={menuActions} plugins={pluginEntries} onOpenPlugins={() => void loadPlugins().then(setPlugins, () => {})} />}
+            {!nativeMenus && <MenuBar menus={menus} actions={menuActions} plugins={pluginEntries} onOpenPlugins={() => void loadPlugins().then(setPlugins, () => {})} />}
             <span className="doc">{docName}</span>
             {linkStatus.on && (
               <button className="linklive" data-state={linkStatus.error ? "error" : linkStatus.busy ? "busy" : "ok"} onClick={() => setShowLiveLink(true)} title={`${baseName(linkStatus.path ?? "")}: ${linkLine(linkStatus, tr, clock)}`}>
@@ -2727,7 +2747,7 @@ function ModelingApp() {
         )}
         {showWelcome && (
           <Welcome
-            recent={recentFiles()}
+            recent={desktopFiles ? recent : recentFiles()}
             copy={browserCopy}
             onCopy={(c) => void restoreBrowserCopy(c)}
             onForgetCopy={() => {
@@ -2756,10 +2776,7 @@ function ModelingApp() {
               setShowWelcome(false);
               void file.open();
             }}
-            onRecent={async (path) => {
-              setShowWelcome(false);
-              if (!(await openPath(path))) say(tr("app.cantOpen").replace("{name}", () => String(path.split(/[\\/]/).pop() ?? path)), true);
-            }}
+            onRecent={openRecent}
             onLearn={() => {
               setShowWelcome(false);
               setShowLearn(true);
