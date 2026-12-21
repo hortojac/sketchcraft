@@ -1228,7 +1228,8 @@ export default function Viewport(props: Props) {
     // the cut follows the scene's active section plane
     {
       const ids = s.activeSections ?? (s.activeSection != null ? [s.activeSection] : []);
-      const acts = ids.map((id) => s.sections?.find((x) => x.id === id)).filter((x): x is NonNullable<typeof x> => !!x);
+      // the engine allows 12 cutting planes (MAX_ACTIVE_SECTIONS); never hand the card more
+      const acts = ids.slice(0, 12).map((id) => s.sections?.find((x) => x.id === id)).filter((x): x is NonNullable<typeof x> => !!x);
       const key = acts.map((a) => `${a.id}:${a.origin}:${a.normal}`).join("|");
       if (key !== secKey.current) {
         secKey.current = key;

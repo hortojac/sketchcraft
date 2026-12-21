@@ -963,6 +963,7 @@ impl Engine {
         let repair = model.repair_group_nesting();
         model.vet_pictures();
         model.vet_face_data();
+        model.vet_scene_state();
         model.vet_sheets();
         // a model over the size limits is restored for viewing and cutting down, like Open: the limits never block getting work back
         model.check_sane_with(false)?;
@@ -1626,6 +1627,10 @@ fn sun_at(model: &Model, date: Option<&str>, time: Option<&str>, utc_offset: Opt
 
 /// A scene's or the model's shadow date and time must be ones `sun` can read.
 pub(crate) fn check_sun_when(w: &crate::model::SunWhen) -> Result<()> {
+    // the reader stops at the first parts it needs, so anything after them would otherwise ride along unchecked
+    if w.date.len() > 32 || w.time.len() > 16 {
+        bail!("date is year-month-day, like 2026-06-21, and time is hours:minutes, like 15:30");
+    }
     sun_at(&Model::default(), Some(&w.date), Some(&w.time), None).map(|_| ())
 }
 

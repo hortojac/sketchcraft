@@ -306,6 +306,8 @@ fn relate(a: &Solid, b: &Solid, clearance: f64) -> Relation {
     let mut best = f64::MAX;
     for (i, ta) in a.tris.iter().enumerate() {
         let (alo, ahi) = boxes_a[i];
+        // an agent's or a plugin's call has a time limit: the pair loop is where a model of long slivers spends it
+        crate::deadline::poll();
         for (j, tb) in b.tris.iter().enumerate() {
             let (blo, bhi) = boxes_b[j];
             let bound = clearance.min(best);
@@ -313,6 +315,7 @@ fn relate(a: &Solid, b: &Solid, clearance: f64) -> Relation {
             if gap.length() > bound {
                 continue;
             }
+            crate::deadline::poll();
             let cross = (0..3).any(|k| segment_crosses(ta[k], ta[(k + 1) % 3], tb)) || (0..3).any(|k| segment_crosses(tb[k], tb[(k + 1) % 3], ta));
             if cross {
                 return Relation::Crossing;
@@ -337,6 +340,7 @@ pub fn lint_clearance(m: &Model, only: &[Id], min_clearance_mm: f64) -> Result<V
     let (mut interferences, mut too_close, mut approx) = (vec![], vec![], vec![]);
     for i in 0..solids.len() {
         for j in (i + 1)..solids.len() {
+            crate::deadline::poll();
             let (a, b) = (&solids[i], &solids[j]);
             let pad = DVec3::splat(clearance);
             if (a.lo - pad).cmpgt(b.hi).any() || (b.lo - pad).cmpgt(a.hi).any() {

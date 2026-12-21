@@ -443,6 +443,13 @@ pub struct ShadowFlags {
     pub receive: bool,
 }
 
+/// The longest tag name a scene's active tag may carry (the same bound `scene_state` uses).
+pub const MAX_TAG_NAME: usize = 200;
+
+/// The most section planes that may cut at once (the web export page lists the same number): each is a clipping plane
+/// on every material in the viewport.
+pub const MAX_ACTIVE_SECTIONS: usize = 12;
+
 fn yes() -> bool {
     true
 }
@@ -2862,16 +2869,18 @@ impl Model {
     /// Drop references to ids that no longer exist from `classes` (IFC classes) and from every scene's
     /// hide/isolate lists, so a deleted entity's id can't linger there or be reused by a later id (#846/#25).
     fn prune_dead_refs(&mut self) {
-        if self.classes.is_empty() && self.views.iter().all(|v| v.hidden.is_none() && v.only.is_none()) {
+        if self.classes.is_empty() && self.shadows.is_empty() && self.views.iter().all(|v| v.hidden.is_none() && v.only.is_none()) {
             return;
         }
         // Take the collections out so `alive` may borrow the rest of the model.
         let mut classes = std::mem::take(&mut self.classes);
         let mut views = std::mem::take(&mut self.views);
+        let mut shadows = std::mem::take(&mut self.shadows);
         let alive = |id: &Id| {
             self.faces.contains_key(id) || self.edges.contains_key(id) || self.vertices.contains_key(id) || self.groups.contains_key(id) || self.instances.contains_key(id)
         };
         classes.retain(|id, _| alive(id));
+        shadows.retain(|id, _| alive(id));
         for v in &mut views {
             if let Some(h) = &mut v.hidden {
                 h.retain(&alive);
@@ -2883,6 +2892,44 @@ impl Model {
         drop(alive);
         self.classes = classes;
         self.views = views;
+        self.shadows = shadows;
+    }
+
+    /// Settle what a file or a restored model says about sections, scene axes and scene sun/tag text: the active list
+    /// keeps each plane that exists once, up to `MAX_ACTIVE_SECTIONS`; axes that are not a frame, a sun that can't be
+    /// read and an over-long tag name are dropped (a scene without them leaves the model's own as they are).
+    pub fn vet_scene_state(&mut self) {
+        if !self.active_sections.is_empty() {
+            let planes: std::collections::HashSet<Id> = self.sections.iter().map(|s| s.id).collect();
+            let mut seen = std::collections::HashSet::new();
+            self.active_sections.retain(|id| planes.contains(id) && seen.insert(*id));
+            self.active_sections.truncate(MAX_ACTIVE_SECTIONS);
+        }
+        if self.axes.is_some_and(|a| axes_frame(a[0], a[1], a[2]).is_err()) {
+            self.axes = None;
+        }
+        if self.sun_when.as_ref().is_some_and(|w| crate::commands::check_sun_when(w).is_err()) {
+            self.sun_when = None;
+        }
+        if self.active_tag.as_ref().is_some_and(|t| t.is_empty() || t.len() > MAX_TAG_NAME) {
+            self.active_tag = None;
+        }
+        for v in &mut self.views {
+            if v.axes.is_some_and(|a| axes_frame(a[0], a[1], a[2]).is_err()) {
+                v.axes = None;
+            }
+            if v.sun.as_ref().is_some_and(|w| crate::commands::check_sun_when(w).is_err()) {
+                v.sun = None;
+            }
+            if v.active_tag.as_ref().is_some_and(|t| t.is_empty() || t.len() > MAX_TAG_NAME) {
+                v.active_tag = None;
+            }
+        }
+        for d in self.definitions.values_mut() {
+            if d.model.active_sections.len() > 0 || !d.model.views.is_empty() {
+                std::sync::Arc::make_mut(&mut d.model).vet_scene_state();
+            }
+        }
     }
 
     /// Merge faces `a` and `b` into one when they lie flat together: the same plane, the same side out, the same group
@@ -4297,7 +4344,7 @@ impl Model {
     /// toward the undo budget and capped so they can't be used to exhaust memory).
     pub fn text_bytes(&self) -> usize {
         let notes: usize = self.annotations.iter().map(|a| if let Annotation::Text { text, .. } = a { text.len() } else { 0 }).sum();
-        let views: usize = self.views.iter().map(|v| v.name.len() + v.style.as_ref().map_or(0, |s| s.to_string().len()) + v.tags.as_ref().map_or(0, |t| t.keys().map(|k| k.len() + 8).sum())).sum();
+        let views: usize = self.views.iter().map(|v| v.name.len() + v.sun.as_ref().map_or(0, |w| w.date.len() + w.time.len()) + v.active_tag.as_ref().map_or(0, String::len) + v.style.as_ref().map_or(0, |s| s.to_string().len()) + v.tags.as_ref().map_or(0, |t| t.keys().map(|k| k.len() + 8).sum())).sum();
         self.materials.keys().map(|k| k.len() + 16).sum::<usize>()
             + self.tags.keys().map(|k| k.len() + 16).sum::<usize>()
             + self.tag_colors.keys().map(|k| k.len() + 16).sum::<usize>()
@@ -4315,6 +4362,8 @@ impl Model {
             + self.title_blocks.values().map(|t| t.text_bytes()).sum::<usize>()
             + self.drafting.text_bytes()
             + self.photo_points.iter().map(|p| p.name.len() + p.marks.keys().map(|k| k.len() + 8).sum::<usize>()).sum::<usize>()
+            + self.active_tag.as_ref().map_or(0, String::len)
+            + self.sun_when.as_ref().map_or(0, |w| w.date.len() + w.time.len())
             + notes
             + views
     }
@@ -4325,10 +4374,10 @@ impl Model {
     /// which is why every command can afford it. The constants are on the high side of what the writer produces (a
     /// test compares them with real files), so the open limit has room over this limit.
     pub fn size_estimate(&self) -> usize {
-        let faces: usize = self.faces.values().map(|f| 80 + 10 * f.outer.len() + f.holes.iter().map(|h| 10 * h.len() + 4).sum::<usize>() + f.material.as_ref().map_or(0, |m| jl(m) + 4) + f.data_estimate()).sum();
+        let faces: usize = self.faces.values().map(|f| 80 + 10 * f.outer.len() + f.holes.iter().map(|h| 10 * h.len() + 4).sum::<usize>() + f.material.as_ref().map_or(0, |m| jl(m) + 4) + f.back_material.as_ref().map_or(0, |m| jl(m) + 4) + f.data_estimate()).sum();
         let mats: usize = self.materials.iter().map(|(k, m)| jl(k) + 200 + m.texture.as_ref().map_or(0, |t| jl(&t.data) + 200) + m.maps.as_ref().map_or(0, |k| [&k.roughness, &k.metalness, &k.normal].into_iter().flatten().map(|d| jl(d) + 20).sum::<usize>())).sum();
         let clouds: usize = self.clouds.values().map(|c| jl(&c.name) + 128 + (4 * c.points.len() + c.colors.len()) * 4 / 3 + 8).sum();
-        let views: usize = self.views.iter().map(|v| 320 + jl(&v.name) + v.photo.as_ref().map_or(0, |p| jl(p)) + v.style.as_ref().map_or(0, jsz) + v.tags.as_ref().map_or(0, |t| t.keys().map(|k| jl(k) + 12).sum()) + v.hidden.as_ref().map_or(0, |h| 12 * h.len()) + v.only.as_ref().map_or(0, |o| 12 * o.len())).sum();
+        let views: usize = self.views.iter().map(|v| 320 + jl(&v.name) + v.photo.as_ref().map_or(0, |p| jl(p)) + v.style.as_ref().map_or(0, jsz) + v.tags.as_ref().map_or(0, |t| t.keys().map(|k| jl(k) + 12).sum()) + v.hidden.as_ref().map_or(0, |h| 12 * h.len()) + v.only.as_ref().map_or(0, |o| 12 * o.len()) + v.sun.as_ref().map_or(0, |w| jl(&w.date) + jl(&w.time) + 30) + v.active_tag.as_ref().map_or(0, |t| jl(t) + 20) + if v.axes.is_some() { 120 } else { 0 }).sum();
         let anns: usize = self.annotations.iter().map(|a| 260 + if let Annotation::Text { text, .. } = a { jl(text) } else { 0 }).sum();
         let groups: usize = self.groups.values().map(|g| 110 + jl(&g.name) + g.tag.as_ref().map_or(0, |t| jl(t))).sum();
         let insts: usize = self.instances.values().map(|i| 420 + jl(&i.name) + i.tag.as_ref().map_or(0, |t| jl(t)) + attr_json(&i.attrs)).sum();
@@ -4345,6 +4394,10 @@ impl Model {
             + self.gltf_motion.as_ref().map_or(0, jsz)
             + self.classes.values().map(|c| jl(c) + 30).sum::<usize>()
             + self.sections.iter().map(|s| 280 + jl(&s.name)).sum::<usize>()
+            + self.active_sections.len() * 12
+            + self.shadows.len() * 40
+            + self.sun_when.as_ref().map_or(0, |w| jl(&w.date) + jl(&w.time) + 30)
+            + self.active_tag.as_ref().map_or(0, |t| jl(t) + 20)
             + self.environment.as_ref().map_or(0, |e| jl(e) + 20)
             + self.hdri.as_ref().map_or(0, |h| jl(&h.data) + 80)
             + jl(&self.units)

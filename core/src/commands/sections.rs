@@ -164,6 +164,9 @@ impl Engine {
                 if !(n.length() > 1e-9) || !crate::model::finite3(&origin) {
                     bail!("a section plane needs a point and a direction");
                 }
+                if add && m.active_sections.len() >= crate::model::MAX_ACTIVE_SECTIONS {
+                    bail!("{} section planes are already cutting; the most is {}. Turn one off first", m.active_sections.len(), crate::model::MAX_ACTIVE_SECTIONS);
+                }
                 let id = m.new_id();
                 let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("Section {}", m.sections.len() + 1));
                 m.sections.push(crate::model::SectionPlane { id, name, origin, normal: n.normalize().to_array() });
@@ -196,6 +199,9 @@ impl Engine {
                             m.active_sections.clear();
                         }
                         if !m.active_sections.contains(&id) {
+                            if m.active_sections.len() >= crate::model::MAX_ACTIVE_SECTIONS {
+                                bail!("{} section planes are already cutting; the most is {}. Turn one off first", m.active_sections.len(), crate::model::MAX_ACTIVE_SECTIONS);
+                            }
                             m.active_sections.push(id);
                         }
                     }
