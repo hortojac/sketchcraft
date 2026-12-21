@@ -48,6 +48,10 @@ cut with several section planes at once, and draw text in any alphabet.
 - **Install with Homebrew on a Mac.** `brew install --cask jasonsutter87/sketchcraft/sketchcraft` for the app, and
   `brew install jasonsutter87/sketchcraft/sketchcraft-cli` for the command-line version (Apple silicon only). Both
   update with each release. Thanks to vesavlad for the request. (Refs #878)
+- **File › Open Recent.** The desktop app lists your last 30 models under File › Open Recent, newest first, with
+  their folders to tell apart files of the same name, and the same list shows on the Welcome screen. The list
+  survives an update or a restart, a file that is out of reach for now (an unplugged drive) stays on it to try again,
+  and clearing it asks first and never touches the models themselves. Thanks to rsiqueira. (Refs #902)
 - **Set a location without importing terrain.** Add location (File › Add location…) now sets just the latitude and
   longitude by default, so the sun is real for your place without downloading ground or map tiles — handy when you
   only want correct light and shadows. Importing real terrain and map imagery is still there, one checkbox away.
@@ -109,6 +113,22 @@ from an AI agent over MCP.
 - **Remote paths and the MCP server.** A Windows network path (`\\server\share`) or a drive-relative path (`c:file`)
   is now recognised as remote before it is resolved, and the MCP server caps each incoming message at 64 MB, so a
   client can't make it run out of memory. (Refs #846)
+- **A small 3MF file can't blow up into a huge model.** Opening a 3MF now counts everything its components expand to
+  — objects, points, triangles and build items — before building any of it, and refuses a file that would go past
+  the limits, instead of a 47 KB file growing to a million groups and more than a gigabyte of memory, or a few hundred
+  bytes of nested components running for hours. The model inside the file is also capped at 128 MB unpacked.
+- **The program's own hidden files are never written through a link.** A folder that came from an archive or a shared
+  drive could hold a link named like SketchCraft's hidden backup list beside a model; opening a damaged model there
+  then wrote the list through the link, over whatever file it pointed to. Those files now replace a link instead of
+  following it, and a link is never read as the list.
+- **Agents and files stay inside their limits.** What a face's back material, the shadow settings, the active
+  section planes and a scene's sun time, tag and axes take up now counts toward the limits an agent, a plugin or an
+  opened file must stay within; at most 12 section planes cut at once (a file listing more, or planes that aren't
+  there, is trimmed as it opens); a scene's drawing axes are checked the way Set axes checks them; shadow settings
+  respect locks; and the clearance check stops at an agent's time limit.
+- **Homebrew publishing is tightened.** The tap's token is only given to the steps that push, the formula is made
+  from the tagged release itself, downloads are checked against the release's published checksums, and a
+  prerelease or an older tag can never replace the current formula.
 
 ## [0.3.23] - 2026-12-18
 
