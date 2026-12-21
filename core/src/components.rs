@@ -782,14 +782,15 @@ impl Model {
             }
         }
         // the custom axes the scene was saved with; a scene that remembers none leaves them as they are
-        if let Some(axes) = v.axes {
-            self.axes = Some(axes);
+        // (a bad frame from a file is ignored, as `set_axes` would refuse it)
+        if let Some(frame) = v.axes.and_then(|[o, x, y]| crate::model::axes_frame(o, x, y).ok()) {
+            self.axes = Some(frame);
         }
         // the shadow date and time and the active tag the scene was saved with; one that remembers none leaves them
-        if let Some(sun) = &v.sun {
+        if let Some(sun) = v.sun.as_ref().filter(|w| crate::commands::check_sun_when(w).is_ok()) {
             self.sun_when = Some(sun.clone());
         }
-        if let Some(tag) = &v.active_tag {
+        if let Some(tag) = v.active_tag.as_ref().filter(|t| !t.is_empty() && t.len() <= crate::model::MAX_TAG_NAME) {
             self.active_tag = Some(tag.clone());
         }
         // the section cut the scene was saved with: reuse a matching section plane, or add one, and make it active;

@@ -171,6 +171,7 @@ impl Engine {
                 let group_repair = opened.repair_group_nesting();
                 opened.vet_pictures();
                 opened.vet_face_data();
+                opened.vet_scene_state();
                 let sheets_clamped = opened.vet_sheets();
                 if self.untrusted && opened.size_estimate() > crate::model::MAX_MODEL_BYTES_UNTRUSTED {
                     bail!("{path} is a model of about {} MB; an agent or a plugin can open models up to {} MB (the person can open larger ones)", opened.size_estimate() >> 20, crate::model::MAX_MODEL_BYTES_UNTRUSTED >> 20);

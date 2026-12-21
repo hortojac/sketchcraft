@@ -183,6 +183,7 @@ impl Engine {
                 json!({"sun": m.sun_when, "active_tag": m.active_tag})
             }
             Command::ShadowFlags { ids, cast, receive } => {
+                m.check_unlocked(&ids)?;
                 for id in &ids {
                     if !(m.faces.contains_key(id) || m.edges.contains_key(id) || m.groups.contains_key(id) || m.instances.contains_key(id)) {
                         bail!("no entity {id}");
@@ -252,8 +253,10 @@ impl Engine {
                 let style = if camera_only { None } else { style };
                 // the custom axes it was saved with: the caller's, or the model's own if it has moved them
                 let axes = if camera_only { None } else { axes.or(m.axes) };
-                if axes.is_some_and(|a| a.iter().flatten().any(|c| !c.is_finite())) {
-                    bail!("the axes have to be finite numbers");
+                // the same check `set_axes` makes (finite, two different directions)
+                let axes = axes.map(|[o, x, y]| crate::model::axes_frame(o, x, y)).transpose()?;
+                if active_tag.as_ref().is_some_and(|t| t.is_empty() || t.len() > crate::model::MAX_TAG_NAME) {
+                    bail!("a tag name is 1 to {} characters", crate::model::MAX_TAG_NAME);
                 }
                 // the shadow date and time and the active tag it was saved with: the caller's, or the model's own
                 let sun = match (sun_date, sun_time) {

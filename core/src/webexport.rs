@@ -38,7 +38,7 @@ const MAX_BASE_PICTURE_BYTES: usize = 192 << 20;
 const MAX_TITLE_CHARS: usize = 120;
 const FOV_RANGE: std::ops::RangeInclusive<f64> = 5.0..=120.0;
 /// The most section planes a page carries (each holds its cut's triangles).
-const MAX_SECTIONS: usize = 12;
+const MAX_SECTIONS: usize = crate::model::MAX_ACTIVE_SECTIONS;
 /// The most a section's cut may weigh as text: a plane whose cut is bigger is still listed, but without its fills.
 const MAX_CUT_BYTES: usize = 1 << 20;
 /// Decimals a cut's numbers keep: a hundredth of a millimetre, far under what shows.
