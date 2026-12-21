@@ -628,6 +628,36 @@ pub enum Command {
         /// The drawing axes (origin, red, green) the scene remembers (#67); none: the model's custom axes now, if it has any.
         #[serde(default)]
         axes: Option<[[f64; 3]; 3]>,
+        /// The shadow date ("2026-06-21") and time ("15:30") the scene remembers (#67); both none: the model's own, if set.
+        #[serde(default)]
+        sun_date: Option<String>,
+        #[serde(default)]
+        sun_time: Option<String>,
+        /// The active tag the scene remembers; none: the model's own, if set.
+        #[serde(default)]
+        active_tag: Option<String>,
+    },
+    /// Set the date and time the shadows are cast for (what a scene saves), or both none to clear it; and the
+    /// active tag (`set_tag` true: `active_tag` none clears it). Returns what is set.
+    SceneState {
+        #[serde(default)]
+        sun_date: Option<String>,
+        #[serde(default)]
+        sun_time: Option<String>,
+        #[serde(default)]
+        active_tag: Option<String>,
+        /// change the active tag too (none: leave it as it is)
+        #[serde(default)]
+        set_tag: bool,
+    },
+    /// Turn throwing or taking shadows on or off for groups, placements, faces or lines (both on by default);
+    /// none: leave that one as it is.
+    ShadowFlags {
+        ids: Vec<Id>,
+        #[serde(default)]
+        cast: Option<bool>,
+        #[serde(default)]
+        receive: Option<bool>,
     },
     /// Go to a saved view's state: tags shown / hidden and what's hidden as
     /// they were. Returns the view (camera, style, section) for the app.

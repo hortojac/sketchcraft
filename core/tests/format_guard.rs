@@ -60,6 +60,9 @@ fn full_model() -> Engine {
     v["active_section"] = json!(99);
     v["cut_stock"] = json!({"kerf": 0.004, "materials": {"Birch ply": {"sheet_price": 52.5}}});
     v["axes"] = json!([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+    v["sun_when"] = json!({"date": "2026-06-21", "time": "15:30"});
+    v["active_tag"] = json!("Roof");
+    v["shadows"] = json!({"3": {"cast": false, "receive": true}});
     v["plugin_data"] = json!({"quantities": "{\"by\":\"tag\"}"});
     v["locked_tags"] = json!(["Walls"]);
     // next_id stays above every id used
