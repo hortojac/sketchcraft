@@ -474,6 +474,23 @@ pub fn write_atomic(path: impl AsRef<Path>, bytes: &[u8]) -> std::io::Result<()>
     write_atomic_guarded(path, bytes, || true).map(|_| ())
 }
 
+/// Write one of the program's own side files (an index, a note, a backup copy) so the NAME is replaced and a link at it
+/// is never followed. `write_atomic` writes through a link when the person is the caller, which is right for the model
+/// they chose to save but wrong for a hidden file whose name a hostile folder (an unzipped archive, a shared drive)
+/// can predict and plant as a link to something else. A link there is removed (the link, not its target) first.
+/// A folder or other non-file at the name is refused.
+pub fn write_atomic_own(path: impl AsRef<Path>, bytes: &[u8]) -> std::io::Result<()> {
+    let path = path.as_ref();
+    if let Ok(m) = std::fs::symlink_metadata(path) {
+        if m.file_type().is_symlink() {
+            std::fs::remove_file(path)?;
+        } else if !m.is_file() {
+            return Err(std::io::Error::other(format!("{} is not a plain file", path.display())));
+        }
+    }
+    write_atomic(path, bytes)
+}
+
 /// `write_atomic`, but `guard` is asked as the very last step before the rename: false leaves the old file as it was.
 pub fn write_atomic_guarded(path: impl AsRef<Path>, bytes: &[u8], guard: impl FnOnce() -> bool) -> std::io::Result<Written> {
     let path = path.as_ref();

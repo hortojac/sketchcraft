@@ -3,6 +3,11 @@
 #   brew install --cask jasonsutter87/sketchcraft/sketchcraft
 #   brew install jasonsutter87/sketchcraft/sketchcraft-cli
 #
+# The tap token is only in the environment of the two steps that need it (the gate and the push), never of the
+# checkout, the download or the render. The render script comes from the tag being published, not a moving branch.
+# Prereleases and drafts are skipped, the downloads are checked against the release's SHA256SUMS.txt, and a tag older
+# than the cask's current version is refused (no rollback).
+#
 # Deliberately NOT part of release.yml's job graph: it runs on its own once the release is published, so a failure
 # here can never hold up or break a release. By hand (Actions > Homebrew > Run workflow, tag e.g. v0.3.24) it
 # republishes for an existing release.
@@ -36,7 +41,6 @@ jobs:
       contents: read
     env:
       TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.tag }}
-      TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
       TAP_REPO: jasonsutter87/homebrew-sketchcraft
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -44,20 +48,28 @@ jobs:
         run: |
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::'$TAG' isn't a release tag like v0.3.24."; exit 1; }
       # Secrets can't be tested in a job-level `if`, so say here whether the rest runs.
-      - name: Is the tap set up?
+      - name: Is the tap set up, and is this a stable release?
         id: gate
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
           if [ -z "$TAP_TOKEN" ]; then
             echo "::notice::HOMEBREW_TAP_TOKEN isn't set, so the Homebrew tap isn't updated. Nothing to do."
             echo "skip=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          flags=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease,isDraft --jq '"\(.isPrerelease) \(.isDraft)"')
+          if [ "$flags" != "false false" ]; then
+            echo "::notice::$TAG is a prerelease or a draft (isPrerelease isDraft: $flags), so the tap isn't updated."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.gate.outputs.skip != 'true'
         with:
-          # the templates and render script, not the tagged code (the release may predate them)
-          ref: develop
+          # the templates and render script of the release being published, not a moving branch
+          ref: refs/tags/${{ github.event_name == 'release' && github.event.release.tag_name || inputs.tag }}
           persist-credentials: false
       - name: Download the release assets
         if: steps.gate.outputs.skip != 'true'
@@ -69,6 +81,17 @@ jobs:
           ls -l assets
           [ -s "assets/SketchCraft_${version}_universal.dmg" ] || { echo "::error::the DMG is missing from $TAG"; exit 1; }
           [ -s assets/sketchcraft-cli-macos-arm64.zip ] || { echo "::error::the macOS CLI zip is missing from $TAG"; exit 1; }
+          # what the release itself published (release.yml's SHA256SUMS.txt) must agree with what was downloaded
+          if gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir assets -p SHA256SUMS.txt 2>/dev/null; then
+            for f in "SketchCraft_${version}_universal.dmg" sketchcraft-cli-macos-arm64.zip; do
+              want=$(awk -v n="$f" '$2 == n || $2 == "*" n {print $1}' assets/SHA256SUMS.txt)
+              have=$(sha256sum "assets/$f" | cut -d' ' -f1)
+              [ -n "$want" ] || { echo "::error::SHA256SUMS.txt of $TAG doesn't list $f"; exit 1; }
+              [ "$want" = "$have" ] || { echo "::error::$f doesn't match SHA256SUMS.txt of $TAG"; exit 1; }
+            done
+          else
+            echo "::warning::$TAG has no SHA256SUMS.txt, so the downloads weren't cross-checked."
+          fi
           echo "DMG_SHA=$(sha256sum "assets/SketchCraft_${version}_universal.dmg" | cut -d' ' -f1)" >> "$GITHUB_ENV"
           echo "CLI_SHA=$(sha256sum assets/sketchcraft-cli-macos-arm64.zip | cut -d' ' -f1)" >> "$GITHUB_ENV"
       - name: Render the cask and formula
@@ -76,9 +99,22 @@ jobs:
         run: node tools/release/homebrew.mjs . "$TAG" "$GITHUB_REPOSITORY" "$DMG_SHA" "$CLI_SHA" rendered
       - name: Push to the tap
         if: steps.gate.outputs.skip != 'true'
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
           version="${TAG#v}"
-          git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/${TAP_REPO}.git" tap
+          # the token goes in a header for the clone and the push, not into the URL or the repo's config
+          auth="Authorization: Basic $(printf 'x-access-token:%s' "$TAP_TOKEN" | base64 -w0)"
+          echo "::add-mask::$(printf 'x-access-token:%s' "$TAP_TOKEN" | base64 -w0)"
+          git -c "http.extraheader=$auth" clone --depth 1 "https://github.com/${TAP_REPO}.git" tap
+          # no rollback: a tag older than the cask's current version is refused
+          if [ -f tap/Casks/sketchcraft.rb ]; then
+            current=$(sed -n 's/^ *version "\([0-9][0-9.]*\)".*/\1/p' tap/Casks/sketchcraft.rb | head -n1)
+            if [ -n "$current" ] && [ "$(printf '%s\n%s\n' "$current" "$version" | sort -V | head -n1)" != "$current" ]; then
+              echo "::error::$TAG is older than the cask's current version $current; the tap isn't rolled back."
+              exit 1
+            fi
+          fi
           mkdir -p tap/Casks tap/Formula
           cp rendered/Casks/sketchcraft.rb tap/Casks/
           cp rendered/Formula/sketchcraft-cli.rb tap/Formula/
@@ -91,4 +127,4 @@ jobs:
             exit 0
           fi
           git commit -q -m "sketchcraft ${version}"
-          git push origin HEAD
+          git -c "http.extraheader=$auth" push origin HEAD

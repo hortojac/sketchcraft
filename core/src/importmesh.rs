@@ -20,8 +20,16 @@ const DEFAULT: &str = "mesh:Imported";
 const MAX_DEPTH: usize = 16;
 /// Most triangles one import builds from a file (the model has its own, larger, limit; this keeps a hostile count from reserving memory).
 const MAX_TRIANGLES: usize = 20_000_000;
-/// Most the model part of a 3MF may inflate to.
-const MAX_MODEL_BYTES: u64 = 1 << 30;
+/// Most the model part of a 3MF may inflate to (about 1.5 M triangles with their points; a zip can say 1000:1, and the
+/// whole part is held in memory and then parsed).
+const MAX_MODEL_BYTES: u64 = 128 << 20;
+/// Most build items one 3MF may list. Each makes its own group, so this bounds the groups too.
+const MAX_ITEMS: usize = 10_000;
+/// Most object visits (the build items and every component reached from them) one 3MF import makes. A leaf with no
+/// triangles counts nothing else, so without this a few hundred bytes of nested components run for hours.
+const MAX_VISITS: usize = 1_000_000;
+/// Most points all the flattened objects may hold together (components copy their object's points per use).
+const MAX_EMITTED_POINTS: usize = MAX_TRIANGLES;
 
 /// One object's triangles, points in metres. `class` per triangle: 0 is unpainted, k is `palette[k - 1]`.
 #[derive(Default)]
@@ -320,14 +328,17 @@ pub fn parse_3mf(bytes: &[u8]) -> Result<Parsed> {
     }
     let mut palette: Vec<[f32; 3]> = Vec::new();
     let mut soups: Vec<Soup> = Vec::new();
-    let mut total = 0usize;
+    if build.len() > MAX_ITEMS {
+        bail!("this 3MF file lists {} build items; at most {MAX_ITEMS} are read", build.len());
+    }
+    let mut budget = Budget::default();
     for (id, m) in build {
         let Some(root) = objects.get(&id) else { continue };
         if root.skip {
             continue;
         }
         let mut soup = Soup { name: root.name.clone(), ..Default::default() };
-        flatten(&objects, &colors, id, DMat4::from_scale(DVec3::splat(unit)) * m, 0, &mut soup, &mut palette, &mut total)?;
+        flatten(&objects, &colors, id, DMat4::from_scale(DVec3::splat(unit)) * m, 0, &mut soup, &mut palette, &mut budget)?;
         if !soup.tris.is_empty() {
             soups.push(soup);
         }
@@ -338,14 +349,35 @@ pub fn parse_3mf(bytes: &[u8]) -> Result<Parsed> {
     Ok(Parsed { soups, palette })
 }
 
+/// What one 3MF's flatten has used so far (counted before anything is allocated, across all build items).
+#[derive(Default)]
+struct Budget {
+    triangles: usize,
+    points: usize,
+    visits: usize,
+}
+
 /// Add object `id`'s triangles (and its components') to `soup`, moved by `m`.
 #[allow(clippy::too_many_arguments)]
-fn flatten(objects: &HashMap<u32, Obj>, colors: &HashMap<u32, Vec<Option<[f32; 3]>>>, id: u32, m: DMat4, depth: usize, soup: &mut Soup, palette: &mut Vec<[f32; 3]>, total: &mut usize) -> Result<()> {
+fn flatten(objects: &HashMap<u32, Obj>, colors: &HashMap<u32, Vec<Option<[f32; 3]>>>, id: u32, m: DMat4, depth: usize, soup: &mut Soup, palette: &mut Vec<[f32; 3]>, budget: &mut Budget) -> Result<()> {
     if depth > MAX_DEPTH {
         bail!("the components in this 3MF file are nested too deeply");
     }
+    crate::deadline::poll();
+    budget.visits += 1;
+    if budget.visits > MAX_VISITS {
+        bail!("this 3MF file reaches more than {MAX_VISITS} objects through its build items and components");
+    }
     let Some(o) = objects.get(&id) else { return Ok(()) };
     if !o.verts.is_empty() {
+        budget.points += o.verts.len();
+        if budget.points > MAX_EMITTED_POINTS {
+            bail!("this 3MF file expands to more than {MAX_EMITTED_POINTS} points");
+        }
+        budget.triangles += o.tris.len();
+        if budget.triangles > MAX_TRIANGLES {
+            bail!("this 3MF file expands to more than {MAX_TRIANGLES} triangles");
+        }
         let base = soup.pos.len() as u32;
         soup.pos.extend(o.verts.iter().map(|v| m.transform_point3(*v)));
         // a mirrored placement turns every triangle inside out: wind them back
@@ -353,10 +385,6 @@ fn flatten(objects: &HashMap<u32, Obj>, colors: &HashMap<u32, Vec<Option<[f32; 3
         for (t, paint) in &o.tris {
             if t.iter().any(|&i| i as usize >= o.verts.len()) {
                 continue;
-            }
-            *total += 1;
-            if *total > MAX_TRIANGLES {
-                bail!("this 3MF file has more than {MAX_TRIANGLES} triangles");
             }
             let (pid, idx) = paint.map(|(p, i)| (Some(p), i)).unwrap_or((o.pid, o.pindex));
             let col = pid.and_then(|p| colors.get(&p)).and_then(|l| l.get(idx).copied().flatten());
@@ -373,7 +401,7 @@ fn flatten(objects: &HashMap<u32, Obj>, colors: &HashMap<u32, Vec<Option<[f32; 3
         }
     }
     for (child, t) in &o.comps {
-        flatten(objects, colors, *child, m * *t, depth + 1, soup, palette, total)?;
+        flatten(objects, colors, *child, m * *t, depth + 1, soup, palette, budget)?;
     }
     if soup.name.is_empty() {
         soup.name = o.name.clone();
@@ -402,6 +430,7 @@ pub fn build(m: &mut Model, parsed: Parsed, name: &str, at: DVec3, merge: bool) 
         let mut tm = TriMesh::default();
         let mut remap: Vec<u32> = Vec::with_capacity(soup.pos.len());
         for p in &soup.pos {
+            crate::deadline::poll();
             let key = ((p.x / cell).round() as i64, (p.y / cell).round() as i64, (p.z / cell).round() as i64);
             let id = *index.entry(key).or_insert_with(|| {
                 tm.pos.push(*p);
@@ -410,6 +439,7 @@ pub fn build(m: &mut Model, parsed: Parsed, name: &str, at: DVec3, merge: bool) 
             remap.push(id);
         }
         for (t, &class) in soup.tris.iter().zip(&soup.class) {
+            crate::deadline::poll();
             let r = [remap[t[0] as usize], remap[t[1] as usize], remap[t[2] as usize]];
             if r[0] == r[1] || r[1] == r[2] || r[0] == r[2] {
                 skipped += 1;
