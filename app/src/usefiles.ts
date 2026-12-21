@@ -487,7 +487,7 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
       const path = await pickOpen();
       if (path) await importPath(path);
     },
-    export: async (kind: "obj" | "glb" | "gltf" | "fbx" | "stl" | "3mf" | "skp" | "dae" | "dxf" | "dwg" | "pdf" | "ifc") => {
+    export: async (kind: "obj" | "glb" | "gltf" | "fbx" | "stl" | "3mf" | "skp" | "dae" | "kmz" | "3ds" | "usdz" | "dxf" | "dwg" | "pdf" | "ifc") => {
       const gen = doc.gen;
       if (kind === "skp") {
         // A read-only check should not reload the viewport or trigger a live export.

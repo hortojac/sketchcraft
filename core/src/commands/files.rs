@@ -250,6 +250,12 @@ impl Engine {
                 json!({"path": path, "elements": crate::ifc::write_ifc(&self.model, &path, &project)?})
             }
             Command::ExportDae { path } => json!({"path": path, "triangles": crate::export2::write_dae(&self.model, &path)?}),
+            Command::ExportKmz { path } => json!({"path": path, "triangles": crate::export3::write_kmz(&self.model, &path)?}),
+            Command::Export3ds { path } => {
+                let (tris, parts, notes) = crate::export3::write_3ds(&self.model, &path)?;
+                json!({"path": path, "triangles": tris, "meshes": parts, "notes": notes})
+            }
+            Command::ExportUsdz { path } => json!({"path": path, "triangles": crate::export3::write_usdz(&self.model, &path)?}),
             Command::SkpExportReport => {
                 if self.ctx.is_some() { bail!("Close the component before exporting a SketchUp copy."); }
                 json!({"report": crate::skp_export::report(&self.model)?})

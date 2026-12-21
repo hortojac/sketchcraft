@@ -171,6 +171,9 @@ const WRITES: &[(&str, &str, &[&str])] = &[
     ("export_cut_list", "path", &["csv"]),
     ("export_cnc", "path", &["zip", "dxf"]),
     ("export_dae", "path", &["dae"]),
+    ("export_kmz", "path", &["kmz"]),
+    ("export_3ds", "path", &["3ds"]),
+    ("export_usdz", "path", &["usdz"]),
     ("export_skp", "path", &["skp"]),
     ("export_dxf", "path", &["dxf"]),
     ("export_view_dxf", "path", &["dxf"]),
@@ -208,7 +211,7 @@ const MODEL: &[&str] = &[
 /// other network-reaching commands are the person's alone. An agent that wants a real site asks the person to add the
 /// location (Model > Add location), or imports terrain it already has as a file (`import_obj`, `terrain_from_contours`).
 const FILES: &[&str] = &[
-    "save", "open", "new", "export_obj", "export_glb", "export_gltf", "export_fbx", "export_stl", "export_3mf", "export_cut_diagrams", "export_cut_labels", "export_cut_list", "export_cnc", "export_dae", "export_skp", "export_dxf", "export_view_dxf", "export_pdf", "export_ifc", "import_obj", "import_stl", "import_3mf", "import_skp", "import_layout", "import_cloud", "import_dxf", "import_fbx", "import_gltf", "export_sheets", "sheet_render", "blueprint", "photoreal", "thumbnail", "insert_file", "save_to_library", "library_add", "library", "save_image",
+    "save", "open", "new", "export_obj", "export_glb", "export_gltf", "export_fbx", "export_stl", "export_3mf", "export_cut_diagrams", "export_cut_labels", "export_cut_list", "export_cnc", "export_dae", "export_kmz", "export_3ds", "export_usdz", "export_skp", "export_dxf", "export_view_dxf", "export_pdf", "export_ifc", "import_obj", "import_stl", "import_3mf", "import_skp", "import_layout", "import_cloud", "import_dxf", "import_fbx", "import_gltf", "export_sheets", "sheet_render", "blueprint", "photoreal", "thumbnail", "insert_file", "save_to_library", "library_add", "library", "save_image",
 ];
 
 /// Commands only an agent may add to `MODEL`. `undo`/`redo` are not a plugin's: a plugin run is already one undo step
