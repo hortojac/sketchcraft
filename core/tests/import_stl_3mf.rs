@@ -11,7 +11,14 @@ fn run(e: &mut Engine, v: Value) -> Value {
 }
 
 fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("sketchcraft-stl3mf-{name}-{}", std::process::id()));
+    // Unique per call: several tests share a `name` (e.g. "box.stl") and run in
+    // parallel in one binary, so keying only on (name, pid) let one test's
+    // remove_dir_all wipe another's file mid-read (ENOENT). A per-call counter
+    // gives each its own directory.
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let d = std::env::temp_dir().join(format!("sketchcraft-stl3mf-{name}-{}-{seq}", std::process::id()));
     std::fs::remove_dir_all(&d).ok();
     std::fs::create_dir_all(&d).unwrap();
     d
