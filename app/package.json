@@ -2,7 +2,7 @@
   "name": "sketchcraft-app",
   "private": true,
   "license": "MIT",
-  "version": "0.3.23",
+  "version": "0.3.24",
   "type": "module",
   "scripts": {
     "dev": "vite",
