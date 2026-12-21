@@ -1462,7 +1462,7 @@ impl Live {
             n += 1;
         };
         // whole or not at all: a crash or a full disk must not leave a half file that counts as a slot
-        if write_atomic(&target, &bytes).is_ok() {
+        if crate::safety::write_atomic_own(&target, &bytes).is_ok() {
             // a backup is as private as the model's own side files
             #[cfg(unix)]
             {
@@ -1558,7 +1558,7 @@ impl Live {
         let now = epoch(crate::clock::system_now());
         let n = old["saves"].as_u64().unwrap_or(0).saturating_add(1);
         let first = old["first"].as_u64().unwrap_or(now);
-        let _ = crate::safety::write_atomic(&p, json!({"saves": n, "first": first, "last": now}).to_string().as_bytes());
+        let _ = crate::safety::write_atomic_own(&p, json!({"saves": n, "first": first, "last": now}).to_string().as_bytes());
     }
 
     /// This is the person's own window: it tells them about agent changes (once), including ones made while

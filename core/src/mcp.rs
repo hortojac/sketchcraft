@@ -148,30 +148,42 @@ pub struct Options {
 /// but a hard ceiling so a client that never sends a newline can't make the server buffer without bound.
 const MAX_MSG: u64 = 64 << 20; // 64 MiB
 
-/// Read one newline-terminated message, capped at `max` bytes so a line with no newline can't buffer
+/// Read one newline-terminated message, capped at `max` bytes of content so a line with no newline can't buffer
 /// without bound (#846/#3). Returns the line (newline trimmed), or None at end of input. A line over the
 /// cap is skipped and the rest of it drained in bounded chunks, so the stream resyncs on the next newline.
+/// Read as bytes: a multibyte character cut by the cap, or a bad byte, can't end the server (a line that isn't valid
+/// text just fails to parse as JSON and is skipped by the caller). A line of exactly `max` bytes is kept, with a LF or CRLF.
 fn read_capped<R: BufRead>(reader: &mut R, max: u64) -> Option<String> {
+    // room for the content, a CR and the LF
+    let room = max.saturating_add(2);
     loop {
-        let mut line = String::new();
-        match (&mut *reader).take(max + 1).read_line(&mut line) {
-            Ok(0) | Err(_) => return None, // end of input, or a non-UTF-8 read: stop the server
-            Ok(n) if n as u64 > max => {
-                while !line.ends_with('\n') {
-                    line.clear();
-                    match (&mut *reader).take(max + 1).read_line(&mut line) {
-                        Ok(0) | Err(_) => return None,
-                        Ok(_) => {}
-                    }
-                }
-                // the over-cap message is dropped; read the next one
-            }
-            Ok(_) => {
-                let keep = line.trim_end_matches(['\r', '\n']).len();
-                line.truncate(keep);
-                return Some(line);
-            }
+        let mut line: Vec<u8> = Vec::new();
+        let n = (&mut *reader).take(room).read_until(b'\n', &mut line).ok()?;
+        if n == 0 {
+            return None; // end of input
         }
+        let complete = line.ends_with(b"\n");
+        if !complete && n as u64 >= room {
+            // over the cap with no newline yet: drop it and drain to the next newline in bounded chunks
+            loop {
+                let mut chunk: Vec<u8> = Vec::new();
+                let n = (&mut *reader).take(room).read_until(b'\n', &mut chunk).ok()?;
+                if n == 0 {
+                    return None;
+                }
+                if chunk.ends_with(b"\n") {
+                    break;
+                }
+            }
+            continue;
+        }
+        while line.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
+            line.pop();
+        }
+        if line.len() as u64 > max {
+            continue; // a complete line, one byte or two over
+        }
+        return Some(String::from_utf8_lossy(&line).into_owned());
     }
 }
 
@@ -482,6 +494,43 @@ mod tests {
         assert_eq!(read_capped(&mut r, 16).as_deref(), Some("hello"), "over-cap line skipped, next read; CRLF trimmed");
         assert_eq!(read_capped(&mut r, 16).as_deref(), Some("world"), "a final newline-less line still reads");
         assert_eq!(read_capped(&mut r, 16), None, "then end of input");
+    }
+
+    #[test]
+    fn read_capped_resyncs_after_a_multibyte_character_cut_by_the_cap() {
+        // 15 ASCII bytes then a 3-byte character straddles the cap of 16, then more, then a newline and the next message
+        let mut input: Vec<u8> = vec![b'x'; 15];
+        input.extend_from_slice("\u{20ac}\u{20ac}\u{20ac}\u{20ac}\n".as_bytes());
+        input.extend_from_slice(b"next\n");
+        let mut r = std::io::Cursor::new(input);
+        assert_eq!(read_capped(&mut r, 16).as_deref(), Some("next"), "the cut character doesn't end the server");
+        assert_eq!(read_capped(&mut r, 16), None);
+        // a multibyte character in the drained part too
+        let mut input = vec![b'y'; 40];
+        input.extend_from_slice("\u{20ac}".as_bytes());
+        input.extend_from_slice(b"\nok\n");
+        let mut r = std::io::Cursor::new(input);
+        assert_eq!(read_capped(&mut r, 16).as_deref(), Some("ok"));
+    }
+
+    #[test]
+    fn read_capped_keeps_a_line_of_exactly_the_cap_and_drops_one_byte_over() {
+        let mut input: Vec<u8> = vec![b'a'; 16];
+        input.push(b'\n'); // exactly the cap, LF
+        input.extend(vec![b'b'; 15]);
+        input.extend_from_slice(b"\r\n"); // cap - 1 plus CRLF
+        input.extend(vec![b'c'; 16]);
+        input.extend_from_slice(b"\r\n"); // the cap plus CRLF
+        input.extend(vec![b'd'; 17]);
+        input.push(b'\n'); // one over, LF
+        input.extend(vec![b'e'; 17]);
+        input.extend_from_slice(b"\r\n"); // one over, CRLF
+        input.extend_from_slice(b"end\n");
+        let mut r = std::io::Cursor::new(input);
+        assert_eq!(read_capped(&mut r, 16).unwrap(), "a".repeat(16));
+        assert_eq!(read_capped(&mut r, 16).unwrap(), "b".repeat(15));
+        assert_eq!(read_capped(&mut r, 16).unwrap(), "c".repeat(16));
+        assert_eq!(read_capped(&mut r, 16).as_deref(), Some("end"), "over-cap lines are dropped, the stream resyncs");
     }
 
     #[test]

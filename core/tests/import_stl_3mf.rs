@@ -214,3 +214,89 @@ fn stl_round_trip_matches_the_exported_model() {
     let r = run(&mut c, json!({"cmd":"import_stl","path":p.to_str().unwrap()}));
     assert_eq!(r["faces"], 6);
 }
+
+// ---- hostile 3MF files (security round 1, 0.3.24): expansion is budgeted before anything is allocated ----
+
+fn import_3mf_data(model: &str) -> (Value, f64) {
+    use base64::Engine as _;
+    let t = std::time::Instant::now();
+    let mut e = Engine::new();
+    let r = e.exec_json(&json!({"cmd":"import_3mf","data": base64::engine::general_purpose::STANDARD.encode(zip3mf(model))}).to_string());
+    (r, t.elapsed().as_secs_f64())
+}
+
+fn refused(r: &Value) -> String {
+    assert_eq!(r["ok"], false, "{r}");
+    r.to_string()
+}
+
+/// `depth` objects of `fan` components each, then a leaf (with or without a triangle).
+fn fan_model(depth: usize, fan: usize, leaf_tri: bool) -> String {
+    let mut s = String::from(r#"<model unit="millimeter"><resources>"#);
+    if leaf_tri {
+        s += &format!(r#"<object id="{}"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/></vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object>"#, depth + 1);
+    } else {
+        s += &format!(r#"<object id="{}"><mesh><vertices/><triangles/></mesh></object>"#, depth + 1);
+    }
+    for k in (1..=depth).rev() {
+        s += &format!(r#"<object id="{k}"><components>"#);
+        s += &format!(r#"<component objectid="{}"/>"#, k + 1).repeat(fan);
+        s += "</components></object>";
+    }
+    s + r#"</resources><build><item objectid="1"/></build></model>"#
+}
+
+#[test]
+fn a_3mf_with_a_huge_build_list_is_refused() {
+    let mut s = String::from(r#"<model><resources><object id="1"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/></vertices><triangles><triangle v1="0" v2="0" v3="1"/></triangles></mesh></object></resources><build>"#);
+    s += &r#"<item objectid="1"/>"#.repeat(250_000);
+    s += "</build></model>";
+    let (r, secs) = import_3mf_data(&s);
+    assert!(refused(&r).contains("build items"), "{r}");
+    assert!(secs < 20.0, "took {secs}s");
+}
+
+#[test]
+fn component_fan_out_with_no_triangles_is_refused_fast() {
+    // 10^15 visits, nothing counted as a triangle: the visit budget stops it
+    let (r, secs) = import_3mf_data(&fan_model(15, 10, false));
+    assert!(refused(&r).contains("reaches more than"), "{r}");
+    assert!(secs < 20.0, "took {secs}s");
+}
+
+#[test]
+fn component_fan_out_with_a_triangle_leaf_is_refused_fast() {
+    let (r, secs) = import_3mf_data(&fan_model(15, 10, true));
+    refused(&r);
+    assert!(secs < 20.0, "took {secs}s");
+}
+
+#[test]
+fn points_copied_by_components_are_budgeted_even_when_no_triangle_survives() {
+    // 1000 points x 20,000 uses = 20 M points held for one out-of-range triangle
+    let mut s = String::from(r#"<model><resources><object id="3"><mesh><vertices>"#);
+    for i in 0..1000 {
+        s += &format!(r#"<vertex x="{i}" y="0" z="0"/>"#);
+    }
+    s += r#"</vertices><triangles><triangle v1="0" v2="1" v3="9999999"/></triangles></mesh></object><object id="2"><components>"#;
+    s += &r#"<component objectid="3"/>"#.repeat(200);
+    s += r#"</components></object><object id="1"><components>"#;
+    s += &r#"<component objectid="2"/>"#.repeat(200);
+    s += r#"</components></object></resources><build><item objectid="1"/></build></model>"#;
+    let (r, _) = import_3mf_data(&s);
+    assert!(refused(&r).contains("points"), "{r}");
+}
+
+#[test]
+fn a_3mf_model_part_that_inflates_past_the_cap_is_refused() {
+    let big = format!("<model>{}</model>", " ".repeat(130 << 20));
+    let (r, _) = import_3mf_data(&big);
+    assert!(refused(&r).contains("more than 128 MB"), "{r}");
+}
+
+#[test]
+fn a_modest_fan_out_still_imports() {
+    // 3 levels of 10 = 1000 triangles, well inside the budget
+    let (r, _) = import_3mf_data(&fan_model(3, 10, true));
+    assert_eq!(r["ok"], true, "{r}");
+}
