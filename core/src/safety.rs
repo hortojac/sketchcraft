@@ -21,6 +21,25 @@ pub fn plain_file(path: &Path) -> Option<std::fs::Metadata> {
     std::fs::symlink_metadata(path).ok().filter(|m| m.is_file())
 }
 
+/// One of the program's own small side files (an index, a note), read only if it is a plain file of at most `max`
+/// bytes: a link, a folder or a FIFO at the name (one can come in a tar or a shared folder) reads as absent, never
+/// followed and never waited on.
+pub fn read_own_small(path: &Path, max: u64) -> std::io::Result<String> {
+    use std::io::Read;
+    let absent = || std::io::Error::from(std::io::ErrorKind::NotFound);
+    if plain_file(path).is_none_or(|m| m.len() > max) {
+        return Err(absent());
+    }
+    let f = std::fs::File::open(path)?;
+    // the name could be swapped between the check and the open: check what was opened too
+    if !f.metadata()?.is_file() {
+        return Err(absent());
+    }
+    let mut s = String::new();
+    f.take(max).read_to_string(&mut s)?;
+    Ok(s)
+}
+
 /// A per-user folder for caches and work in progress that must outlive one
 /// call. On Unix a shared /tmp lets other users pre-create a fixed name, so
 /// it lives under the user's own ~/.cache instead (private, 0700, never a

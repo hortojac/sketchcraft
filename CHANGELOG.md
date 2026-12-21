@@ -116,7 +116,9 @@ from an AI agent over MCP.
 - **A small 3MF file can't blow up into a huge model.** Opening a 3MF now counts everything its components expand to
   — objects, points, triangles and build items — before building any of it, and refuses a file that would go past
   the limits, instead of a 47 KB file growing to a million groups and more than a gigabyte of memory, or a few hundred
-  bytes of nested components running for hours. The model inside the file is also capped at 128 MB unpacked.
+  bytes of nested components running for hours. A 3MF may now list up to 2,000 build items and expand to 4 million
+  points, and the model inside it is capped at 128 MB unpacked; a file that is really that big says which limit it
+  passed.
 - **The program's own hidden files are never written through a link.** A folder that came from an archive or a shared
   drive could hold a link named like SketchCraft's hidden backup list beside a model; opening a damaged model there
   then wrote the list through the link, over whatever file it pointed to. Those files now replace a link instead of

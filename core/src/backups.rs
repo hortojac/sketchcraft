@@ -376,6 +376,9 @@ fn legacy_index_path(doc: &Path) -> PathBuf {
     doc.with_file_name(format!(".{stem}.aside.json"))
 }
 
+/// Most an index may be read at (it lists backup file names; thousands fit in far less)
+const INDEX_MAX_BYTES: u64 = 4 << 20;
+
 pub fn read_index(doc: &Path) -> Vec<String> {
     read_index_checked(doc).unwrap_or_default()
 }
@@ -385,10 +388,7 @@ pub fn read_index_checked(doc: &Path) -> Option<Vec<String>> {
     let path = index_path(doc);
     // a link (or anything not a plain file) at the index name is not ours: read it as absent (never follow it), and
     // the next write replaces the name
-    let first = match std::fs::symlink_metadata(&path) {
-        Ok(m) if !m.is_file() && m.file_type().is_symlink() => Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
-        _ => std::fs::read_to_string(&path),
-    };
+    let first = crate::safety::read_own_small(&path, INDEX_MAX_BYTES);
     match first {
         Ok(t) => serde_json::from_str::<Vec<String>>(&t).ok(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
