@@ -253,8 +253,11 @@ impl Engine {
                 let style = if camera_only { None } else { style };
                 // the custom axes it was saved with: the caller's, or the model's own if it has moved them
                 let axes = if camera_only { None } else { axes.or(m.axes) };
-                // the same check `set_axes` makes (finite, two different directions)
-                let axes = axes.map(|[o, x, y]| crate::model::axes_frame(o, x, y)).transpose()?;
+                // the same check `set_axes` makes (finite, two different directions); a good frame is kept exactly as
+                // given, so the scene brings back the very axes it saw (normalising again would move them by a bit)
+                if let Some([o, x, y]) = axes {
+                    crate::model::axes_frame(o, x, y)?;
+                }
                 if active_tag.as_ref().is_some_and(|t| t.is_empty() || t.len() > crate::model::MAX_TAG_NAME) {
                     bail!("a tag name is 1 to {} characters", crate::model::MAX_TAG_NAME);
                 }

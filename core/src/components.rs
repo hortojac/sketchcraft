@@ -782,9 +782,11 @@ impl Model {
             }
         }
         // the custom axes the scene was saved with; a scene that remembers none leaves them as they are
-        // (a bad frame from a file is ignored, as `set_axes` would refuse it)
-        if let Some(frame) = v.axes.and_then(|[o, x, y]| crate::model::axes_frame(o, x, y).ok()) {
-            self.axes = Some(frame);
+        // (a bad frame from a file is ignored, as `set_axes` would refuse it). A good one goes in exactly as it was
+        // saved: normalising it again would move an already unit axis by a bit, and the scene would not restore the
+        // very axes it remembered
+        if let Some(axes) = v.axes.filter(|[o, x, y]| crate::model::axes_frame(*o, *x, *y).is_ok()) {
+            self.axes = Some(axes);
         }
         // the shadow date and time and the active tag the scene was saved with; one that remembers none leaves them
         if let Some(sun) = v.sun.as_ref().filter(|w| crate::commands::check_sun_when(w).is_ok()) {
