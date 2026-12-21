@@ -178,7 +178,11 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
     const summary = lower.endsWith(".layout")
       ? `${opened ? "Opened" : "Imported"} ${name}: ${r.pages ?? 0} page${r.pages === 1 ? "" : "s"}${opened ? " in the Layout workspace" : ""}, ${r.edges ?? 0} editable edges, ${r.faces ?? 0} filled/picture faces, ${r.labels ?? 0} labels and ${r.dimensions ?? 0} dimensions${layoutSkipped ? `; ${layoutSkipped} unsupported item${layoutSkipped === 1 ? "" : "s"} skipped` : ""}`
       : r.layers != null ? cadSummary(name, r) : `Imported ${name}: ${r.faces} faces`;
-    say(`${summary}${importedSkips(r)}${report ? ` (${reportHeadline(report)})` : ""}`, importedSkips(r) !== "" || layoutSkipped > 0 || !!left);
+    const motion = Number(r.animation_clips) || 0;
+    const lost = Number(r.skipped_channels) || 0;
+    const kept = motion ? ` · ${motion} animation clip${motion === 1 ? "" : "s"} kept for glTF export (static preview)` : "";
+    const warning = lost ? ` · ${lost} animation channel${lost === 1 ? "" : "s"} could not be preserved` : "";
+    say(`${summary}${kept}${warning}${importedSkips(r)}${report ? ` (${reportHeadline(report)})` : ""}`, importedSkips(r) !== "" || layoutSkipped > 0 || lost > 0 || !!left);
     if (report && onReport && shouldShow(report, readReportWhen())) onReport({ ...report, name });
     if (isHeavyImport(r)) onHeavy?.(r.instance as number);
     // a LayOut document is a set of pages: show them in the Layout workspace
@@ -478,7 +482,7 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
       const path = await pickOpen();
       if (path) await importPath(path);
     },
-    export: async (kind: "obj" | "glb" | "fbx" | "stl" | "3mf" | "skp" | "dae" | "dxf" | "dwg" | "pdf" | "ifc") => {
+    export: async (kind: "obj" | "glb" | "gltf" | "fbx" | "stl" | "3mf" | "skp" | "dae" | "dxf" | "dwg" | "pdf" | "ifc") => {
       const gen = doc.gen;
       if (kind === "skp") {
         // A read-only check should not reload the viewport or trigger a live export.

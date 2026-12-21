@@ -193,6 +193,7 @@ impl Engine {
                 group_repair.add_to(&mut v);
                 v
             }
+            Command::ExportGltf { path, only } => json!({"path": path, "triangles": export::write_gltf_only(&self.model, &path, &only, true)?}),
             Command::ExportGlb { path, only } => json!({"path": path, "triangles": export::write_glb_only(&self.model, &path, &only)?}),
             Command::ExportWeb { path, title, background, auto_rotate, start, style, camera, controls, assets, file_only, dry_run } => {
                 let req = crate::webexport::Request { title: title.unwrap_or_default(), background, auto_rotate, start, style, camera, controls, file_only };

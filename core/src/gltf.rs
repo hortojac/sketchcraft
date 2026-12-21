@@ -1,5 +1,6 @@
-//! Static glTF 2.0. Only bytes in the selected file are read: a URI in a model
+//! Self-contained glTF 2.0. Only bytes in the selected file are read: a URI in a model
 //! must never give it access to a second file or a network request.
+pub(crate) mod motion;
 use crate::mesh::Mesh;
 use crate::model::{Definition, Instance, Material, Model, Texture, MAX_COORD, MAX_ENTITIES, MAX_GROUP_DEPTH};
 use anyhow::{bail, ensure, Context, Result};
@@ -106,12 +107,14 @@ impl<'a> Document<'a> {
     fn accessor(&self, index: &Value, kind: &str) -> Result<Accessor<'_>> {
         let a = item(&self.root["accessors"], index)?;
         ensure!(
-            a["type"] == kind && a["sparse"].is_null(),
+            a["type"] == (if kind == "TIME" { "SCALAR" } else { kind }) && a["sparse"].is_null(),
             "expected non-sparse {kind} accessor"
         );
         let component = number(&a["componentType"])?;
         let size = match (kind, component) {
             ("VEC3", 5126) => 12,
+            ("VEC4", 5126) => 16,
+            ("TIME", 5126) => 4,
             ("VEC2", 5126) => 8,
             ("VEC2", 5121 | 5123) if a["normalized"] == true => {
                 if component == 5121 {
@@ -417,6 +420,7 @@ pub fn import(model: &mut Model, bytes: &[u8], name: &str, at: DVec3) -> Result<
     // Stage everything in a detached definition. No partial import if a later accessor is corrupt.
     let mut def = Model::default();
     let mut mesh = Mesh::new(&mut def, None);
+    let mut bindings = std::collections::BTreeMap::new();
     let mut meshes = 0;
     let mut budget = Budget {
         triangles: MAX_ENTITIES,
@@ -437,6 +441,7 @@ pub fn import(model: &mut Model, bytes: &[u8], name: &str, at: DVec3) -> Result<
             n.get("name").unwrap_or(&source.unwrap_or(&Value::Null)["name"]),
             "Node",
         ));
+        if doc.root.get("animations").is_some() { bindings.insert(index, (group, base)); }
         if let Some(source) = source {
             mesh.start_group(group);
             for p in list(&source["primitives"])? {
@@ -454,6 +459,8 @@ pub fn import(model: &mut Model, bytes: &[u8], name: &str, at: DVec3) -> Result<
     let (faces, skipped) = mesh.finish();
     ensure!(faces > 0, "no triangle faces in this glTF scene");
     def.active_group = None;
+    let (motion, clips, unsupported) = doc.motion(&bindings);
+    def.gltf_motion = motion;
     let groups = def.groups.len();
     model.materials.extend(def.materials.clone());
     let component = model.new_id();
@@ -483,6 +490,6 @@ pub fn import(model: &mut Model, bytes: &[u8], name: &str, at: DVec3) -> Result<
         },
     );
     Ok(
-        json!({"instance":instance,"component":component,"meshes":meshes,"groups":groups,"faces":faces,"skipped":skipped}),
+        json!({"instance":instance,"component":component,"meshes":meshes,"groups":groups,"faces":faces,"skipped":skipped,"animation_clips":clips,"skipped_channels":unsupported}),
     )
 }

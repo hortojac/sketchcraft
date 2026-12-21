@@ -112,7 +112,8 @@ fn a_model_with_every_field_survives_save_open_save() {
     let first: Value = serde_json::from_slice(&std::fs::read(&a).unwrap()).unwrap();
     // every key the guard knows is in the file (the full model has something in each field), and it says format 1.
     // (the drawing-sheet keys are written only by a model that has sheets, which is format 2: see sheets.rs)
-    for k in sketchcraft::format::KNOWN_KEYS.iter().filter(|k| !["needs", "drafting", "sheets", "sheet_items", "title_blocks"].contains(k)) {
+    // Imported glTF motion also requires format 2, covered in gltf.rs.
+    for k in sketchcraft::format::KNOWN_KEYS.iter().filter(|k| !["needs", "drafting", "sheets", "sheet_items", "title_blocks", "gltf_motion"].contains(k)) {
         assert!(first.get(*k).is_some(), "the full model has nothing in \"{k}\" (add it to full_model): {:?}", first.as_object().unwrap().keys().collect::<Vec<_>>());
     }
     assert_eq!(first["format"], 1);

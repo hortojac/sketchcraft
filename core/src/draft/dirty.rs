@@ -374,6 +374,7 @@ pub fn changes(before: &Model, after: &Model) -> Dirty {
         views,
         timeline: _,
         anim: _,
+        gltf_motion: _,
         annotations,
         units,
         classes,

@@ -128,3 +128,80 @@ fn unindexed_fans_and_strips() {
         assert_eq!(r["faces"], 1, "{r}");
     }
 }
+
+fn moving_triangle() -> Value {
+    let mut doc = triangle();
+    let mut bytes = Vec::new();
+    for f in [0f32, 2., 0., 0., 0., 1., 0., 1., 0., 0., 0., 0., 0., 3., 4., 5.] {
+        bytes.extend(f.to_le_bytes());
+    }
+    doc["buffers"].as_array_mut().unwrap().push(json!({"byteLength":bytes.len(),"uri":format!("data:application/octet-stream;base64,{}",STANDARD.encode(bytes))}));
+    for (offset, len, kind) in [(0, 8, "SCALAR"), (8, 32, "VEC4"), (40, 24, "VEC3")] {
+        let view = doc["bufferViews"].as_array().unwrap().len();
+        doc["bufferViews"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"buffer":1,"byteOffset":offset,"byteLength":len}));
+        doc["accessors"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"bufferView":view,"componentType":5126,"type":kind,"count":2}));
+    }
+    doc["animations"] = json!([{"name":"Turn","channels":[
+        {"sampler":0,"target":{"node":0,"path":"rotation"}},
+        {"sampler":1,"target":{"node":1,"path":"translation"}}],
+        "samplers":[{"input":3,"output":4},{"input":3,"output":5,"interpolation":"STEP"}]}]);
+    doc
+}
+
+#[test]
+fn preserve_motion_through_save_reopen_and_both_exports() {
+    let mut e = Engine::new();
+    let r = load(&mut e, moving_triangle().to_string().as_bytes());
+    assert_eq!(r["animation_clips"], 1, "{r}");
+    assert_eq!(r["skipped_channels"], 0);
+    let bounds = e.model.world_bounds().unwrap();
+    let saved = sketchcraft::format::to_string(&e.model).unwrap();
+    let file: Value = serde_json::from_str(&saved).unwrap();
+    assert!(file["needs"].as_array().unwrap().contains(&json!("gltf_motion")));
+    let mut reopened = Engine::new();
+    let r = reopened.exec_json(&json!({"cmd":"open","data":saved}).to_string());
+    assert!(reopened.read_only.is_none());
+    assert_eq!(r["ok"], true, "{r}");
+    for ext in ["gltf", "glb"] {
+        let path = std::env::temp_dir().join(format!("sc-motion-{}.{ext}", std::process::id()));
+        let r = reopened.exec_json(&json!({"cmd":format!("export_{ext}"),"path":path}).to_string());
+        assert_eq!(r["ok"], true, "{r}");
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        if ext == "gltf" {
+            let out: Value = serde_json::from_slice(&bytes).unwrap();
+            let clip = &out["animations"][0];
+            assert_eq!(clip["name"], "Turn");
+            assert_eq!(clip["samplers"][1]["interpolation"], "STEP");
+            for (k, name) in ["Room", "Wall"].iter().enumerate() {
+                let target = clip["channels"][k]["target"]["node"].as_u64().unwrap() as usize;
+                assert_eq!(out["nodes"][target]["name"], *name);
+            }
+        }
+        let mut copy = Engine::new();
+        let r = load(&mut copy, &bytes);
+        assert_eq!(r["animation_clips"], 1, "{r}");
+        assert_eq!(r["skipped_channels"], 0);
+        assert_eq!(copy.model.world_bounds().unwrap(), bounds);
+    }
+}
+
+#[test]
+fn bad_and_unsupported_channels_are_counted_individually() {
+    let mut doc = moving_triangle();
+    doc["animations"][0]["channels"][1]["target"]["path"] = json!("weights");
+    let r = load(&mut Engine::new(), doc.to_string().as_bytes());
+    assert_eq!(r["animation_clips"], 1);
+    assert_eq!(r["skipped_channels"], 1);
+    doc["animations"][0]["samplers"][0]["input"] = json!(42);
+    let r = load(&mut Engine::new(), doc.to_string().as_bytes());
+    assert_eq!(r["animation_clips"], 0);
+    assert_eq!(r["skipped_channels"], 2);
+    assert_eq!(r["faces"], 1);
+}
