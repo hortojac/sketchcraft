@@ -19,7 +19,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { setupAO, skipAO, syncAO } from "./viewport/ao";
 import { cornerNear } from "./viewport/corner";
-import { pickAmongTies } from "./viewport/picktie";
+import { edgeHidden, pickAmongTies } from "./viewport/picktie";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { Line2 } from "three/examples/jsm/lines/Line2.js";
 import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
@@ -2146,7 +2146,6 @@ export default function Viewport(props: Props) {
     const T = t.current!;
     const r = rect();
     const m = new THREE.Vector2(e.clientX - r.left, e.clientY - r.top);
-    const hit = pick(e);
     const R = ray(e);
     let best: { id: number; d: number } | null = null;
     // (a model of a million lines: this runs on every mouse move and click, so the lines that are nowhere near the cursor are
@@ -2158,6 +2157,8 @@ export default function Viewport(props: Props) {
     const closed = new Map<number | null, boolean>();
     const tool = live.current.tool;
     const xray = live.current.styles.xray;
+    // X-Ray and Back-Edges show what is behind a face, so those lines stay pickable; otherwise a face in front hides them (#884)
+    const seeThrough = xray || live.current.styles.backEdges;
     for (const ed of s.edgeList) {
       if (ed.soft && !xray && tool !== "flipedge" && tool !== "insertloop") continue;
       const ax = sx(ed.a[0], ed.a[1], ed.a[2]), ay = sy(ed.a[0], ed.a[1], ed.a[2]);
@@ -2177,8 +2178,15 @@ export default function Viewport(props: Props) {
       const tt = Math.max(0, Math.min(1, m.clone().sub(a).dot(ab) / Math.max(ab.lengthSq(), 1e-9)));
       const d = a.clone().addScaledVector(ab, tt).distanceTo(m);
       if (d > 5 || (best && d >= best.d)) continue;
-      const q = closestOnLine(R, V(ed.a), V(ed.b).sub(V(ed.a)).normalize());
-      if (hit && q.clone().sub(R.origin).dot(R.direction) > hit.distance * 1.02 + 0.15) continue;
+      if (!seeThrough) {
+        // look along the ray through the line's own point nearest the cursor: a face nearer than that point hides the line
+        const A = V(ed.a), AB = V(ed.b).sub(A);
+        const q = closestOnLine(R, A, AB.clone().normalize());
+        const u = Math.max(0, Math.min(1, q.sub(A).dot(AB) / Math.max(AB.lengthSq(), 1e-12)));
+        const P = A.addScaledVector(AB, u);
+        const face = pick({ clientX: r.left + sx(P.x, P.y, P.z), clientY: r.top + sy(P.x, P.y, P.z) });
+        if (face && edgeHidden(P.clone().sub(R.origin).dot(R.direction), face.distance)) continue;
+      }
       best = { id: ed.id, d };
     }
     return best ? (best as { id: number }).id : null;
