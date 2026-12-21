@@ -123,6 +123,7 @@ impl Command {
                 | Command::Volume { .. }
                 | Command::CheckSolid { .. }
                 | Command::PrintCheck { .. }
+                | Command::LintClearance { .. }
                 | Command::Photoreal { .. }
                 | Command::BlenderInfo { .. }
                 | Command::RenderBlender { .. }
@@ -1439,7 +1440,7 @@ impl Engine {
                 Command::Text3d { .. } | Command::Subd { .. } | Command::CageEdit { .. } |
                 Command::Subdivide { .. } | Command::FlipEdge { .. } | Command::Bevel { .. } | Command::RoundCorner { .. } |
                 Command::Deform(..) | Command::Divide { .. } | Command::Slice { .. } | Command::Intersect { .. } | Command::Flip { .. } |
-                Command::Solid { .. } | Command::Volume { .. } | Command::FixModel { .. } | Command::Decimate { .. } | Command::CheckSolid { .. } | Command::PrintCheck { .. }
+                Command::Solid { .. } | Command::Volume { .. } | Command::FixModel { .. } | Command::Decimate { .. } | Command::CheckSolid { .. } | Command::PrintCheck { .. } | Command::MakeGear { .. } | Command::LintClearance { .. }
             ) => self.run_shape(c),
             c @ (
                 Command::RaiseWalls { .. } | Command::DoorSwing { .. } | Command::TerrainFromContours { .. } |

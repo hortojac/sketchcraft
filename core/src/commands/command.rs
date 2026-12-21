@@ -2284,6 +2284,28 @@ pub enum Command {
         #[serde(default)]
         dry_run: bool,
     },
+    /// An involute spur gear as its own group, axis +z through `at` (meters). Lengths in mm: `module` (tooth size),
+    /// `teeth` (8+), `pressure_angle` degrees (20), `width` (face width), `bore` (0 = none).
+    MakeGear {
+        module: f64,
+        teeth: u32,
+        #[serde(default = "default_pressure_angle")]
+        pressure_angle: f64,
+        width: f64,
+        #[serde(default)]
+        bore: f64,
+        #[serde(default)]
+        at: [f64; 3],
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// Read-only lint: solids (groups/placements, or `ids`) that interfere, or sit closer than `min_clearance` mm (1).
+    LintClearance {
+        #[serde(default)]
+        ids: Vec<Id>,
+        #[serde(default = "default_min_clearance")]
+        min_clearance: f64,
+    },
     /// Read-only: is this geometry a solid, and where it isn't (open edges, shared edges, reversed faces, inward shells).
     CheckSolid {
         #[serde(default)]
@@ -3295,4 +3317,12 @@ impl From<PhotoFace> for viewmath::photo::Face {
             PhotoFace::Flat => Self::Flat,
         }
     }
+}
+
+fn default_pressure_angle() -> f64 {
+    20.0
+}
+
+fn default_min_clearance() -> f64 {
+    1.0
 }
