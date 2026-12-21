@@ -33,6 +33,8 @@ export interface PageSection {
   origin: Vec3;
   normal: Vec3;
   cut: CutAnswer | null;
+  /** cutting when the model was saved (several can cut at once) */
+  active: boolean;
 }
 /** A floor's plan: the level plane a little above it (keeping what is below) and its cut, as the Floors panel draws it */
 export interface PagePlan {
@@ -129,7 +131,7 @@ function readSection(v: unknown): PageSection | null {
   if (!isObject(v) || typeof v.name !== "string") return null;
   const origin = vec3(v.origin);
   const normal = vec3(v.normal);
-  return origin && normal && (normal[0] || normal[1] || normal[2]) ? { name: cleanLabel(v.name), origin, normal, cut: readCut(v.cut) } : null;
+  return origin && normal && (normal[0] || normal[1] || normal[2]) ? { name: cleanLabel(v.name), origin, normal, cut: readCut(v.cut), active: v.active === true } : null;
 }
 
 function readPlan(v: unknown): PagePlan | null {

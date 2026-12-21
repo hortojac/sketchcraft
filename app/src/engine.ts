@@ -219,6 +219,8 @@ export interface Scene {
   /** drawing axes moved with the Axes tool: origin, red, green */
   axes?: [Vec3, Vec3, Vec3] | null;
   activeSection?: number | null;
+  /** every section plane cutting now (several cut at once; the first is the primary one) */
+  activeSections?: number[];
   /** point clouds (scans); their points come by cloud_data */
   clouds?: CloudInfo[];
   /** Classifier: IFC type by group / placement id */

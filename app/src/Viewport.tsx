@@ -276,6 +276,8 @@ export default function Viewport(props: Props) {
     fitted: boolean;
     fitNext: boolean;
     section: THREE.Plane | null;
+    /** every plane cutting now (the first is `section`): the model keeps what is on the keep side of all of them */
+    sections: THREE.Plane[];
     segs: { circle: number; polygon: number; spline: number; loop: number; loopT: number | null };
     /** Insert Loop: the strip under the cursor (its ring of edges, in order) */
     loopRing: { edge: number; ring: number[]; closed: boolean } | null;
@@ -294,7 +296,7 @@ export default function Viewport(props: Props) {
     labels: LabelSpec[];
     liveLabels: LabelSpec[];
     labelEls: Map<string, HTMLDivElement>;
-  }>({ press: null, labels: [], liveLabels: [], labelEls: new Map(), op: null, last: null, lastAt: -1, lock: null, hover: null, hoverEdge: null, hoverGrip: null, hoverGuide: null, wall: null, rooms: [], cutaway: null, snap: null, shiftLock: false, zoomY: null, zoomAt: null, space: false, spaceUsed: false, built: null, drawn: null, fitted: false, fitNext: false, section: null, segs: { circle: 24, polygon: 6, spline: DEFAULT_SPLINE_SEGMENTS, loop: 1, loopT: null }, loopRing: null, rightDown: null, menuAt: -1e9, panAt: -1e9, selOverride: null });
+  }>({ press: null, labels: [], liveLabels: [], labelEls: new Map(), op: null, last: null, lastAt: -1, lock: null, hover: null, hoverEdge: null, hoverGrip: null, hoverGuide: null, wall: null, rooms: [], cutaway: null, snap: null, shiftLock: false, zoomY: null, zoomAt: null, space: false, spaceUsed: false, built: null, drawn: null, fitted: false, fitNext: false, section: null, sections: [], segs: { circle: 24, polygon: 6, spline: DEFAULT_SPLINE_SEGMENTS, loop: 1, loopT: null }, loopRing: null, rightDown: null, menuAt: -1e9, panAt: -1e9, selOverride: null });
 
   /** render on demand: decides each animation frame whether the view needs drawing */
   const frameWatch = useRef<FrameWatch | null>(null);
@@ -935,7 +937,7 @@ export default function Viewport(props: Props) {
       const el = st.current.labelEls.get(spec.key);
       if (!el) continue;
       const q = spec.p.clone().project(T.camera);
-      const hidden = q.z > 1 || (st.current.section != null && !spec.live && st.current.section.distanceToPoint(spec.p) < -0.01);
+      const hidden = q.z > 1 || (!spec.live && st.current.sections.some((p) => p.distanceToPoint(spec.p) < -0.01));
       el.style.display = hidden ? "none" : "";
       el.style.transform = `translate(${ox + (q.x * 0.5 + 0.5) * w}px, ${oy + (-q.y * 0.5 + 0.5) * h}px) translate(-50%, -50%)`;
     }
@@ -1225,12 +1227,14 @@ export default function Viewport(props: Props) {
     }
     // the cut follows the scene's active section plane
     {
-      const act = s.sections?.find((x) => x.id === s.activeSection);
-      const key = act ? `${act.id}:${act.origin}:${act.normal}` : "";
+      const ids = s.activeSections ?? (s.activeSection != null ? [s.activeSection] : []);
+      const acts = ids.map((id) => s.sections?.find((x) => x.id === id)).filter((x): x is NonNullable<typeof x> => !!x);
+      const key = acts.map((a) => `${a.id}:${a.origin}:${a.normal}`).join("|");
       if (key !== secKey.current) {
         secKey.current = key;
-        st.current.section = act ? new THREE.Plane().setFromNormalAndCoplanarPoint(V(act.normal).normalize(), V(act.origin)) : null;
-        live.current.onSection(!!act);
+        st.current.sections = acts.map((a) => new THREE.Plane().setFromNormalAndCoplanarPoint(V(a.normal).normalize(), V(a.origin)));
+        st.current.section = st.current.sections[0] ?? null;
+        live.current.onSection(acts.length > 0);
       }
     }
   }
@@ -1251,7 +1255,7 @@ export default function Viewport(props: Props) {
     if (T.pickMesh && T.pickMesh.parent !== T.model) T.pickMesh.geometry.dispose(); // the undrawn pick copy
     T.model.clear();
     const xray = live.current.styles.xray;
-    const clip = st.current.section ? [st.current.section] : st.current.cutaway ? [st.current.cutaway] : [];
+    const clip = st.current.sections.length ? st.current.sections : st.current.cutaway ? [st.current.cutaway] : [];
 
     // in SubD mode the object being shaped is drawn by its cage editor instead
     const shaping = cageEd.current?.o.group ?? null;
@@ -2050,7 +2054,7 @@ export default function Viewport(props: Props) {
     let hits = rc.intersectObjects([...(T.editMesh ? [T.editMesh] : []), T.pickMesh, ...(T.inst?.pick ?? []), ...figs], false);
     mat.side = side;
     // ignore what the section plane cut away
-    if (st.current.section) hits = hits.filter((h) => st.current.section!.distanceToPoint(h.point) >= -1e-4);
+    if (st.current.sections.length) hits = hits.filter((h) => st.current.sections.every((p) => p.distanceToPoint(h.point) >= -1e-4));
     else if (st.current.cutaway) hits = hits.filter((h) => st.current.cutaway!.distanceToPoint(h.point) >= -1e-4);
     hits = hits.filter((h) => h.faceIndex != null);
     if (!hits.length) return null;
@@ -3492,7 +3496,7 @@ export default function Viewport(props: Props) {
       const s = live.current.scene;
       const n = V(normal).normalize();
       const same = s?.sections?.find((x) => V(x.normal).normalize().distanceTo(n) < 1e-6 && Math.abs(V(x.origin).sub(V(origin)).dot(n)) < 1e-6);
-      void live.current.run(same ? { cmd: "section_edit", id: same.id, active: true } : { cmd: "section_plane", origin, normal: [n.x, n.y, n.z] });
+      void live.current.run(same ? { cmd: "section_edit", id: same.id, active: true, exclusive: true } : { cmd: "section_plane", origin, normal: [n.x, n.y, n.z] });
     },
     sectionPlane: () => {
       const p = st.current.section;
@@ -3547,7 +3551,7 @@ export default function Viewport(props: Props) {
       // keep what's below: normal points down, plane at z = height (one "Floor plan" plane, reused)
       const plan = live.current.scene?.sections?.find((x) => x.name === "Floor plan");
       const at = { origin: [0, 0, height], normal: [0, 0, -1] };
-      void live.current.run(plan ? { cmd: "section_edit", id: plan.id, ...at, active: true } : { cmd: "section_plane", name: "Floor plan", ...at });
+      void live.current.run(plan ? { cmd: "section_edit", id: plan.id, ...at, active: true, exclusive: true } : { cmd: "section_plane", name: "Floor plan", ...at });
     },
     moveSection: (by: number) => {
       const p = st.current.section;

@@ -1468,14 +1468,18 @@ pub enum Command {
     /// something, type its real length).
     Resize { factor: f64 },
     /// A named section plane through `origin`, keeping the side `normal`
-    /// points to; it becomes the active cut. Named "Section N" when unnamed.
+    /// points to; it becomes the active cut (the only one, unless `add`: then it cuts together with the planes already
+    /// cutting). Named "Section N" when unnamed.
     SectionPlane {
         #[serde(default)]
         name: Option<String>,
         origin: [f64; 3],
         normal: [f64; 3],
+        #[serde(default)]
+        add: bool,
     },
-    /// Change a section plane: rename, move, make it the active cut, or delete.
+    /// Change a section plane: rename, move, switch it on or off, or delete. `active: true` adds it to the planes cutting
+    /// (several cut at once: the model keeps what is on the keep side of every one); with `exclusive` it becomes the only one.
     SectionEdit {
         id: Id,
         #[serde(default)]
@@ -1486,6 +1490,8 @@ pub enum Command {
         normal: Option<[f64; 3]>,
         #[serde(default)]
         active: Option<bool>,
+        #[serde(default)]
+        exclusive: bool,
         #[serde(default)]
         delete: bool,
     },

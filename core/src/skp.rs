@@ -2146,7 +2146,7 @@ fn import_parsed(m: &mut Model, file: SkpFile, at: DVec3, name: &str) -> Result<
     // when the file has a single section plane, cut with it, as SketchUp would; with several, leave the choice to the
     // person (which scene cuts with which is #811), so the model doesn't come in cut by an arbitrary one.
     if let [only] = imported_sections[..] {
-        m.active_section = Some(only);
+        m.active_sections = vec![only];
     }
     if placed == 0 && root_faces == 0 {
         // nothing in the model's own list draws (no list found, or only loose
@@ -2813,7 +2813,7 @@ mod tests {
         assert!(summary.sections >= 10, "expected the section planes, got {}", summary.sections);
         assert_eq!(m.sections.len(), summary.sections);
         // with several, none is forced active (that's the person's/scene's choice, #811)
-        assert!(m.active_section.is_none(), "several sections shouldn't auto-activate");
+        assert!(m.active_sections.is_empty(), "several sections shouldn't auto-activate");
     }
 
     /// Unfolding many groups copies their faces into the model: linear (it was quadratic, each new point and edge

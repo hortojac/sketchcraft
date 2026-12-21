@@ -230,7 +230,7 @@ pub fn laid_out_view(m: &Model, ids: &[Id], gap: Option<f64>) -> Result<LaidOutV
     v.annotations.clear();
     v.guides.clear();
     v.sections.clear();
-    v.active_section = None;
+    v.active_sections.clear();
     v.cages.clear();
     v.photo_points.clear();
     v.photo_edges.clear();
