@@ -10,10 +10,10 @@ use glam::DVec3;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-const DEFAULT: [f32; 3] = [0.95, 0.94, 0.91];
+pub(crate) const DEFAULT: [f32; 3] = [0.95, 0.94, 0.91];
 
 /// Faces by object (group name, component placement, or "Ungrouped").
-fn objects(m: &Model) -> BTreeMap<String, Vec<WFace>> {
+pub(crate) fn objects(m: &Model) -> BTreeMap<String, Vec<WFace>> {
     let mut out: BTreeMap<String, Vec<WFace>> = BTreeMap::new();
     for f in m.world_faces() {
         let name = if let Some(i) = m.instances.get(&f.owner) {
@@ -26,7 +26,7 @@ fn objects(m: &Model) -> BTreeMap<String, Vec<WFace>> {
     out
 }
 
-fn xml(s: &str) -> String {
+pub(crate) fn xml(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
@@ -45,16 +45,16 @@ fn uri_segment(s: &str) -> String {
 
 /// What a material looks like to Collada: base colour, roughness, metalness and how solid it is.
 #[derive(Clone, Copy, PartialEq)]
-struct Look {
-    color: [f32; 3],
-    rough: f32,
-    metal: f32,
-    alpha: f32,
+pub(crate) struct Look {
+    pub(crate) color: [f32; 3],
+    pub(crate) rough: f32,
+    pub(crate) metal: f32,
+    pub(crate) alpha: f32,
 }
 
 impl Look {
     /// A face's look: its material's finish and solidity (glass included); matte and solid with none.
-    fn of(m: &Model, f: &WFace, color: [f32; 3]) -> Look {
+    pub(crate) fn of(m: &Model, f: &WFace, color: [f32; 3]) -> Look {
         let mat = f.material.as_deref().and_then(|n| m.find_material(n).map(|mm| (n, mm)));
         let (rough, metal) = mat.map(|(n, mm)| mm.pbr(n)).unwrap_or((0.85, 0.0));
         let alpha = mat.map(|(n, mm)| mm.solidity(n)).unwrap_or(1.0);
@@ -80,7 +80,7 @@ impl Look {
     }
 }
 
-fn write_to(path: &str, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_to(path: &str, bytes: &[u8]) -> Result<()> {
     if let Some(dir) = std::path::Path::new(path).parent() {
         std::fs::create_dir_all(dir).ok();
     }

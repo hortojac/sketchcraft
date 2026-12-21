@@ -45,6 +45,7 @@ pub mod environment;
 pub mod hdri;
 pub mod export;
 pub mod export2;
+pub mod export3;
 pub mod webexport;
 pub mod fbx;
 mod gltf;

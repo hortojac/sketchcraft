@@ -63,7 +63,7 @@ ORGANIZE
 - intersect {ids, with?: model|selection}: Intersect Faces (draws the crossing lines, splitting faces). flip {ids, axis: red|green|blue}: Flip Along
 - section {origin, normal, path?: .svg|.dxf}: section cut lines + filled regions per object; path writes it flat in mm
 - Sandbox: terrain_from_contours {ids: contour edges/groups, spacing?=1}; terrain_grid {at?, width, depth, spacing?=1}; smoove {group, at, radius, height}; stamp {group, face: footprint, offset?=1}; drape {group, ids: edges}; flip_edge {edge}
-- export_fbx {path, binary?=true} (FBX: UVs, materials, textures in <name>_textures/), export_dae {path} (Collada), export_dxf {path} (3D faces, mm), export_view_dxf {path, view?|camera?, beyond?} (flat 2D lines of one parallel view, hidden lines removed, mm), export_pdf {path, title?, + render options}
+- export_fbx {path, binary?=true} (FBX: UVs, materials, textures in <name>_textures/), export_dae {path} (Collada), export_kmz {path} (Google Earth: doc.kml + Collada, placed at the model location), export_3ds {path} (3D Studio, colors only, meshes split at 65535), export_usdz {path} (Apple, UsdPreviewSurface colors), export_dxf {path} (3D faces, mm), export_view_dxf {path, view?|camera?, beyond?} (flat 2D lines of one parallel view, hidden lines removed, mm), export_pdf {path, title?, + render options}
 - import_gltf {path | data(base64), at?, name?}: embedded glTF 2.0 or GLB, nested groups in one component, transform clips retained for export
 - import_fbx {path | data(base64), at?, name?}: binary FBX 7.x -> one component, a group per mesh, material colors
 - import_stl {path | data(base64), units?="millimeter", merge_coplanar?=true, at?, name?}: binary or ASCII STL -> one component; coplanar triangles join into polygon faces

@@ -1435,7 +1435,7 @@ function ModelingApp() {
       { id: "file.saveas", label: tr("menu.saveAs"), hint: tr("menu.file"), run: () => file.save(true) },
       { label: tr("menu.restore"), hint: hn("menu.file", "palette.d.backup"), run: () => setShowRestore(true) },
       { id: "file.import", label: tr("palette.import"), hint: hn("menu.file", "palette.d.import"), run: file.import },
-      ...(["glb", "gltf", "fbx", "obj", "stl", "3mf", "skp", "dae", "dxf", "dwg", "pdf", "ifc"] as const).map((k) => ({ label: tr("palette.exportFmt").replace("{fmt}", () => String(k.toUpperCase())), hint: tr("menu.file"), run: () => file.export(k) })),
+      ...(["glb", "gltf", "fbx", "obj", "stl", "3mf", "skp", "dae", "kmz", "3ds", "usdz", "dxf", "dwg", "pdf", "ifc"] as const).map((k) => ({ label: tr("palette.exportFmt").replace("{fmt}", () => String(k.toUpperCase())), hint: tr("menu.file"), run: () => file.export(k) })),
       { id: "file.render", label: tr("menu.render"), hint: tr("palette.d.render"), run: () => setShowRender("photo") },
       ...(photocraftHere ? [{ id: "file.rendercraft", label: tr("menu.renderCraft"), hint: tr("palette.d.renderCraft"), run: askRenderCraft }] : []),
       { id: "file.timeline", label: tr("menu.timeline"), hint: tr("palette.d.timeline"), run: () => setShowTimeline(true) },

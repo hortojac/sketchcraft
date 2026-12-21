@@ -1161,6 +1161,14 @@ pub enum Command {
     Levels,
     /// Collada (.dae), Z up, meters: one object per group / component.
     ExportDae { path: String },
+    /// Google Earth (.kmz): a zip of doc.kml and the Collada model (textures too), placed at the model's location.
+    ExportKmz { path: String },
+    /// Autodesk 3D Studio (.3ds): one mesh per group / component with a colored material per color. Colors only (no pictures);
+    /// a mesh past the format's 65535 vertex or face limit goes out as several.
+    #[serde(rename = "export_3ds")]
+    Export3ds { path: String },
+    /// Apple USDZ (.usdz): an uncompressed zip of a .usda with UsdPreviewSurface colors, for Quick Look and Reality Composer.
+    ExportUsdz { path: String },
     /// Count features that would change or be omitted, without writing a file.
     SkpExportReport,
     /// Write an experimental SketchUp copy to a new file.
