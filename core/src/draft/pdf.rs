@@ -461,8 +461,8 @@ pub fn write(doc: &Doc) -> Result<Vec<u8>> {
     let mut pdf = Pdf::new();
     let catalog = Ref::new(1);
     let tree = Ref::new(2);
-    let mut cx = Ctx { faces: (0..4).map(|_| None).collect(), font_refs: Vec::new(), next: 3 };
-    let font_refs: Vec<Ref> = (0..4).map(|_| cx.alloc()).collect();
+    let mut cx = Ctx { faces: (0..font::NFACES).map(|_| None).collect(), font_refs: Vec::new(), next: 3 };
+    let font_refs: Vec<Ref> = (0..font::NFACES).map(|_| cx.alloc()).collect();
     cx.font_refs = font_refs.clone();
     let mut kids = Vec::new();
     let mut outs: Vec<(Ref, Ref, PageOut, [f64; 2])> = Vec::new();
@@ -579,7 +579,7 @@ pub fn write(doc: &Doc) -> Result<Vec<u8>> {
     }
     pdf.pages(tree).kids(kids.iter().copied()).count(kids.len() as i32);
     // the fonts: only what the text used, as a CID font so any Unicode text works
-    for i in 0..4 {
+    for i in 0..font::NFACES {
         if cx.faces[i].is_none() {
             continue;
         }
@@ -600,7 +600,7 @@ pub fn write(doc: &Doc) -> Result<Vec<u8>> {
             .ascent(ascent)
             .descent(descent)
             .cap_height(cap)
-            .stem_v(if i >= 2 { 120.0 } else { 80.0 })
+            .stem_v(if font::is_bold_face(i) { 120.0 } else { 80.0 })
             .font_file2(file);
         let info = SystemInfo { registry: Str(b"Adobe"), ordering: Str(b"Identity"), supplement: 0 };
         pdf.type0_font(type0).base_font(Name(base.as_bytes())).encoding_predefined(Name(b"Identity-H")).descendant_font(cid).to_unicode(cmap);
