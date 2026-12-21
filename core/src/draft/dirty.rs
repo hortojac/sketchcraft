@@ -392,6 +392,10 @@ pub fn changes(before: &Model, after: &Model) -> Dirty {
         title_blocks: _,
         deadline: _,
         remaps: _,
+        // shadows and the active tag are never drawn on paper
+        sun_when: _,
+        active_tag: _,
+        shadows: _,
     } = before;
     // (cages are drawn through the faces they make; guides, photo points, the timeline, the animation keys and the axes are never
     // drawn on paper; sheets and their items are drawn per page, and a viewport's own settings are its cache key)

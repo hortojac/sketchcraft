@@ -418,6 +418,33 @@ pub struct View {
     /// saved with the model's own axes, or is camera only, so showing it leaves the axes as they are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub axes: Option<[[f64; 3]; 3]>,
+    /// The shadow date and time when the scene was saved (#67). None: not remembered, left as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sun: Option<SunWhen>,
+    /// The active tag when the scene was saved (#67). None: not remembered, left as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_tag: Option<String>,
+}
+
+/// The local date and time the shadows are cast for (the same texts `sun` reads: "2026-06-21", "15:30").
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SunWhen {
+    pub date: String,
+    pub time: String,
+}
+
+/// Whether a group, placement, face or line throws shadows and takes them. Both default to yes, so only an entity
+/// that turns one off has an entry (`Model::shadow_flags`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShadowFlags {
+    #[serde(default = "yes")]
+    pub cast: bool,
+    #[serde(default = "yes")]
+    pub receive: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -645,6 +672,15 @@ pub struct Model {
     /// (blue is red × green). None: the model's own axes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub axes: Option<[[f64; 3]; 3]>,
+    /// The date and time the shadows are cast for (the last one set or a scene brought back). None: the app's own sun.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sun_when: Option<SunWhen>,
+    /// The active tag, the one a scene remembers. None: no tag is active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_tag: Option<String>,
+    /// Entities that turn off throwing or taking shadows, by id (absent: both on). See `shadow_flags`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub shadows: BTreeMap<Id, ShadowFlags>,
     /// Drafting styles (tag line weights, hatches, dimension and text styles): see `drafting`
     #[serde(default, skip_serializing_if = "crate::drafting::Drafting::is_empty")]
     pub drafting: crate::drafting::Drafting,

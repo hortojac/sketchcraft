@@ -107,3 +107,77 @@ fn a_scene_remembers_the_custom_axes_and_none_leaves_them_alone() {
     let plain = serde_json::to_value(&e.model.views[1]).unwrap();
     assert!(plain.get("axes").is_none());
 }
+
+#[test]
+fn a_scene_remembers_the_shadow_time_and_the_active_tag_through_a_save_and_load() {
+    let mut e = Engine::new();
+    ok(&mut e, json!({"cmd": "scene_state", "sun_date": "2026-12-21", "sun_time": "09:30", "active_tag": "Roof", "set_tag": true}));
+    save(&mut e, "Morning", json!({}));
+    ok(&mut e, json!({"cmd": "scene_state", "sun_date": "2026-06-21", "sun_time": "17:00", "active_tag": "Walls", "set_tag": true}));
+    save(&mut e, "Evening", json!({}));
+    save(&mut e, "Cam", json!({"camera_only": true}));
+    assert_eq!(e.model.views[2].sun, None);
+    assert_eq!(e.model.views[2].active_tag, None);
+
+    // through the file
+    let m: sketchcraft::model::Model = serde_json::from_str(&serde_json::to_string(&e.model).unwrap()).unwrap();
+    let mut e = Engine::new();
+    e.model = m;
+    ok(&mut e, json!({"cmd": "show_view", "name": "Morning"}));
+    let w = e.model.sun_when.clone().unwrap();
+    assert_eq!((w.date.as_str(), w.time.as_str()), ("2026-12-21", "09:30"));
+    assert_eq!(e.model.active_tag.as_deref(), Some("Roof"));
+    ok(&mut e, json!({"cmd": "show_view", "name": "Evening"}));
+    assert_eq!(e.model.sun_when.as_ref().unwrap().time, "17:00");
+    assert_eq!(e.model.active_tag.as_deref(), Some("Walls"));
+    ok(&mut e, json!({"cmd": "show_view", "name": "Cam"}));
+    assert_eq!(e.model.active_tag.as_deref(), Some("Walls"), "a camera-only scene leaves them");
+
+    // bad dates are refused
+    let r = e.exec_json(&json!({"cmd": "scene_state", "sun_date": "soon"}).to_string());
+    assert_eq!(r["ok"], false);
+}
+
+#[test]
+fn an_old_scene_and_model_without_these_fields_still_load() {
+    let v: sketchcraft::model::View = serde_json::from_value(json!({"name": "Old", "eye": [1, 2, 3], "target": [0, 0, 0], "fov": 45})).unwrap();
+    assert!(v.sun.is_none() && v.active_tag.is_none());
+    let out = serde_json::to_value(&v).unwrap();
+    assert!(out.get("sun").is_none() && out.get("active_tag").is_none());
+    let e = Engine::new();
+    let mut j = serde_json::to_value(&e.model).unwrap();
+    for k in ["sun_when", "active_tag", "shadows"] {
+        assert!(j.get(k).is_none(), "{k} is left out of a model that doesn't use it");
+    }
+    j["views"] = json!([{"name": "Old", "eye": [1, 2, 3], "target": [0, 0, 0], "fov": 45}]);
+    let m: sketchcraft::model::Model = serde_json::from_value(j).unwrap();
+    assert!(m.sun_when.is_none() && m.shadows.is_empty());
+}
+
+#[test]
+fn shadow_flags_default_on_and_round_trip() {
+    let mut e = Engine::new();
+    let a = boxed(&mut e, 0.0, "A");
+    assert!(e.model.shadow_flags(a).cast && e.model.shadow_flags(a).receive);
+    ok(&mut e, json!({"cmd": "shadow_flags", "ids": [a], "cast": false}));
+    assert!(!e.model.shadow_flags(a).cast && e.model.shadow_flags(a).receive);
+    let m: sketchcraft::model::Model = serde_json::from_str(&serde_json::to_string(&e.model).unwrap()).unwrap();
+    assert!(!m.shadow_flags(a).cast && m.shadow_flags(a).receive);
+    ok(&mut e, json!({"cmd": "shadow_flags", "ids": [a], "cast": true}));
+    assert!(e.model.shadows.is_empty(), "back to the default leaves no entry");
+    assert_eq!(e.exec_json(&json!({"cmd": "shadow_flags", "ids": [99999], "cast": false}).to_string())["ok"], false);
+}
+
+#[test]
+fn north_angle_turns_the_scene_sun_but_not_its_compass_bearing() {
+    let mut e = Engine::new();
+    let sun = |e: &mut Engine| ok(e, json!({"cmd": "sun", "date": "2026-06-21", "time": "15:00", "utc_offset": -7}));
+    ok(&mut e, json!({"cmd": "set_location", "lat": 37.8, "lon": -122.4, "north": 0}));
+    let a = sun(&mut e);
+    ok(&mut e, json!({"cmd": "set_location", "lat": 37.8, "lon": -122.4, "north": 90}));
+    let b = sun(&mut e);
+    let (az0, az1) = (a["azimuth"].as_f64().unwrap(), b["azimuth"].as_f64().unwrap());
+    assert!((az0 - az1).abs() < 1e-9);
+    let d = (b["scene_azimuth"].as_f64().unwrap() - a["scene_azimuth"].as_f64().unwrap()).rem_euclid(360.0);
+    assert!((d - 90.0).abs() < 1e-6, "the sun sits 90 degrees further round in the model: {d}");
+}

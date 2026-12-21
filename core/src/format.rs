@@ -29,7 +29,7 @@ pub const KNOWN_KEYS: &[&str] = &[
     "format", "needs",
     "next_id", "vertices", "edges", "faces", "groups", "materials", "active_group", "tags", "environment", "hdri", "tag_colors", "locked_tags", "definitions",
     "instances", "guides", "photo_points", "cages", "photo_edges", "photo_guides", "views", "timeline", "anim", "gltf_motion", "annotations", "units", "classes",
-    "location", "clouds", "sections", "active_section", "axes",
+    "location", "clouds", "sections", "active_section", "axes", "sun_when", "active_tag", "shadows",
     "drafting", "cut_stock", "plugin_data", "sheets", "sheet_items", "title_blocks",
 ];
 

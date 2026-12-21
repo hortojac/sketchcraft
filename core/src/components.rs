@@ -746,6 +746,11 @@ impl Model {
         Ok(())
     }
 
+    /// Does this thing throw shadows, and take them? Both unless it was turned off (`shadow_flags` command).
+    pub fn shadow_flags(&self, id: Id) -> crate::model::ShadowFlags {
+        self.shadows.get(&id).copied().unwrap_or(crate::model::ShadowFlags { cast: true, receive: true })
+    }
+
     /// Show a saved scene's tags and what it hides or shows alone (its camera, style and section are the caller's):
     /// `show_view`, and the web page export's one picture per scene.
     pub fn apply_view(&mut self, v: &crate::model::View) {
@@ -779,6 +784,13 @@ impl Model {
         // the custom axes the scene was saved with; a scene that remembers none leaves them as they are
         if let Some(axes) = v.axes {
             self.axes = Some(axes);
+        }
+        // the shadow date and time and the active tag the scene was saved with; one that remembers none leaves them
+        if let Some(sun) = &v.sun {
+            self.sun_when = Some(sun.clone());
+        }
+        if let Some(tag) = &v.active_tag {
+            self.active_tag = Some(tag.clone());
         }
         // the section cut the scene was saved with: reuse a matching section plane, or add one, and make it active;
         // a scene saved with no cut turns the cut off

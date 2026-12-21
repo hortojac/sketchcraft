@@ -1490,7 +1490,7 @@ impl Engine {
             c @ (Command::CutStock { .. } | Command::CutPlan { .. } | Command::ExportCutDiagrams { .. } | Command::ExportCutLabels { .. } | Command::ExportCutList { .. } | Command::CutPart { .. } | Command::ExportCnc { .. } | Command::Dado { .. } | Command::Rabbet { .. } | Command::Tenon { .. }) => self.run_woodworker(c),
             c @ (
                 Command::Guide { .. } | Command::Dimension { .. } | Command::DimensionEdit { .. } | Command::Text { .. } | Command::Units { .. } |
-                Command::ClearGuides { .. } | Command::ShowView { .. } | Command::SaveView { .. } |
+                Command::ClearGuides { .. } | Command::ShowView { .. } | Command::SaveView { .. } | Command::SceneState { .. } | Command::ShadowFlags { .. } |
                 Command::MatchPhoto { .. } | Command::DeleteView { .. } | Command::Parts { .. } | Command::Quantities { .. } | Command::PluginData { .. } | Command::PartsLayout { .. } | Command::LayOutParts { .. } |
                 Command::Info { .. } | Command::ProjectPhoto { .. } | Command::PhotoSolve { .. } |
                 Command::Finish { .. } | Command::Options { .. } | Command::Report { .. }
@@ -1622,6 +1622,11 @@ fn sun_at(model: &Model, date: Option<&str>, time: Option<&str>, utc_offset: Opt
     // the sun's place in the model turns with true north, so +Y need not point north
     let scene_azimuth = crate::geo::norm_north(azimuth + north);
     Ok(SunAt { azimuth, scene_azimuth, altitude, lat, lon, north, located, utc_offset })
+}
+
+/// A scene's or the model's shadow date and time must be ones `sun` can read.
+pub(crate) fn check_sun_when(w: &crate::model::SunWhen) -> Result<()> {
+    sun_at(&Model::default(), Some(&w.date), Some(&w.time), None).map(|_| ())
 }
 
 /// The sun for a sun-study frame: [azimuth, altitude] in model space (turned by true north) from the model's location.
