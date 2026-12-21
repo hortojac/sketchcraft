@@ -360,6 +360,9 @@ struct Budget {
     triangles: usize,
     points: usize,
     visits: usize,
+    /// where each colour already is in the palette: a file with many colours looked each one up in a list for
+    /// every triangle (100k colours took seconds, a million minutes)
+    palette_at: HashMap<[u32; 3], u32>,
 }
 
 /// Add object `id`'s triangles (and its components') to `soup`, moved by `m`.
@@ -401,12 +404,11 @@ fn flatten(objects: &HashMap<u32, Obj>, colors: &HashMap<u32, Vec<Option<[f32; 3
             }
             let (pid, idx) = paint.map(|(p, i)| (Some(p), i)).unwrap_or((o.pid, o.pindex));
             let col = pid.and_then(|p| colors.get(&p)).and_then(|l| l.get(idx).copied().flatten());
-            let class = col.map_or(0, |c| match palette.iter().position(|p| *p == c) {
-                Some(k) => k as u32 + 1,
-                None => {
+            let class = col.map_or(0, |c| {
+                *budget.palette_at.entry(c.map(f32::to_bits)).or_insert_with(|| {
                     palette.push(c);
                     palette.len() as u32
-                }
+                })
             });
             let [a, b, c] = *t;
             soup.tris.push(if flip { [base + a, base + c, base + b] } else { [base + a, base + b, base + c] });

@@ -398,7 +398,7 @@ pub fn read_index_checked(doc: &Path) -> Option<Vec<String>> {
                 return Some(vec![]); // extensionless model: the two names are the same
             }
             // only a plain file is read or renamed: a link at the old name could lead anywhere
-            let legacy_read = if crate::safety::plain_file(&legacy).is_some() { std::fs::read_to_string(&legacy) } else { Err(std::io::Error::from(std::io::ErrorKind::NotFound)) };
+            let legacy_read = crate::safety::read_own_small(&legacy, INDEX_MAX_BYTES);
             match legacy_read {
                 Ok(t) => {
                     let parsed = serde_json::from_str::<Vec<String>>(&t).ok();
