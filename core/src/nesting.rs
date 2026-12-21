@@ -12,10 +12,10 @@ use std::collections::{HashMap, HashSet};
 pub const MAX_NEST: usize = 64;
 /// The most geometry (edges, faces and placements) the placements may expand to: the person's, and an
 /// agent's or a plugin's (who may not make a model bigger than this; what is already there is left alone).
-/// Twice what a model may hold (`MAX_ENTITIES`): what is stored and saved is the components once, and since #33 a
+/// Fixed at 4 million, twice what a model held before #71 (it does not follow `MAX_ENTITIES` up, so the drawing cost is unchanged): what is stored and saved is the components once, and since #33 a
 /// component placed 8 times or more is drawn as instances, so the copies cost little to draw. A 2.2 million house of
 /// repeated parts (Discord, 2026-12-09) opens in under 2 s and draws about 250,000 triangles.
-pub const MAX_EXPANDED: usize = 2 * MAX_ENTITIES;
+pub const MAX_EXPANDED: usize = 4_000_000;
 pub const MAX_EXPANDED_UNTRUSTED: usize = MAX_GROWTH;
 /// The most corners (of faces and their holes) the placements may expand to before the world lists
 /// (`world_faces`, `world_edges`) refuse to build: each one is cloned per copy, about 100 bytes.
