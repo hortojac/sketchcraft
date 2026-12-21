@@ -23,7 +23,6 @@ const stopWatching = () => {
 };
 import { isModelPath, pickOpen, pickSave } from "./files";
 import { isStagedPath } from "./androidsave";
-import { addRecent, forgetRecent } from "./recent";
 import { parseReport, readReportWhen, reportHeadline, shouldShow, type NamedReport } from "./importreport";
 import type { Sel } from "./selection";
 import { EMPTY } from "./selection";
@@ -380,7 +379,6 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
         if (!swap.latest()) return;
         stopWatching();
         setCurrentFile(path, replyStamp(r));
-        addRecent(path);
         api.current?.fitSoon();
         await refresh();
         setSel(EMPTY);
@@ -441,7 +439,6 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
           if (!isStagedPath(to)) {
             if (own) doc.saved(gen, to, out.stamp);
             else setCurrentFile(to, out.stamp);
-            addRecent(to);
           }
           say(`Saved ${fileName(to)}`);
           return;
@@ -568,9 +565,8 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
       if (r.ok) say(`Rendered ${path.split("/").pop()}`);
     },
   };
-  /** Open a model by its path (a recent file or a file the system handed the app): one that can't be opened any more
-   *  comes off the recent list. A LayOut document opens into a new, unsaved SketchCraft model. `reload`: the file that is
-   *  open already, read again: the view stays where it is, and a failure may pass, so it stays on the list. */
+  /** A disconnected drive may come back, so a failed open keeps its recent entry.
+   * A LayOut document becomes an unsaved model. A reload keeps the current view. */
   const openPath = async (path: string, reload = false): Promise<boolean> => {
     const layout = path.toLowerCase().endsWith(".layout");
     if (!layout && !isModelPath(path)) return false;
@@ -592,13 +588,11 @@ export function useFileActions({ run, say, refresh, api, scene, figure, currentF
     const r = await run({ cmd: "open", path });
     if (!r.ok) {
       swap.undo();
-      if (!reload) forgetRecent(path);
       return false;
     }
     // another open started meanwhile: the window is that one's now (this file did open, so it stays on the list)
     if (!swap.latest()) return true;
     setCurrentFile(path, replyStamp(r));
-    addRecent(path);
     setSel(EMPTY);
     pickDimension(null); // a picked dimension belonged to the document before
     if (!reload) api.current?.fitSoon();

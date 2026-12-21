@@ -323,7 +323,7 @@ function MenuList({ label, items, actions, plugins, done, focusFirst, top, sub, 
             className="mi"
             data-action={it.id}
             disabled={!a || !a.enabled}
-            title={a?.enabled === false ? a.why : undefined}
+            title={a?.enabled === false ? a.why : it.title}
             aria-checked={it.kind ? !!a?.checked : undefined}
             onPointerEnter={() => setOpenSub(null)}
             onClick={() => (a?.run(), done())}

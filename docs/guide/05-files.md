@@ -5,6 +5,10 @@
 **File › Save** writes a `.sketchcraft` file. SketchCraft also keeps a live
 copy as you work, so a crash doesn't lose your model.
 
+On desktop, **File › Open Recent** lists the last 30 models you opened or saved.
+The welcome screen shows the same list. Hover over a name to see its full path.
+**Clear Recent Files** clears both lists and leaves your files on disk.
+
 ## Files from a newer SketchCraft
 
 Every `.sketchcraft` file says which version of the file format it uses. If you open a
