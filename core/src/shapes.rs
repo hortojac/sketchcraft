@@ -192,7 +192,7 @@ impl Model {
         let outer: Vec<Id> = moved.iter().map(|p| self.vertex_with(*p, f.group, &mut look)).collect::<Result<_>>()?;
         let mut hole = f.outer.clone();
         hole.reverse();
-        Ok(self.insert_face_with(Face { outer, holes: vec![hole], material: f.material.clone(), group: f.group, ..Default::default() }, &mut look))
+        Ok(self.insert_face_with(Face { outer, holes: vec![hole], material: f.material.clone(), back_material: f.back_material.clone(), group: f.group, ..Default::default() }, &mut look))
     }
 
     /// Sweep a profile face along a path (cornice along a roof edge, a handrail,
@@ -307,13 +307,13 @@ impl Model {
             for i in 0..np {
                 let j = (i + 1) % np;
                 let quad = if sign > 0.0 { vec![r0[i], r0[j], r1[j], r1[i]] } else { vec![r0[i], r1[i], r1[j], r0[j]] };
-                out.push(self.insert_face_with(Face { outer: quad, material: f.material.clone(), group: g, ..Default::default() }, &mut look));
+                out.push(self.insert_face_with(Face { outer: quad, material: f.material.clone(), back_material: f.back_material.clone(), group: g, ..Default::default() }, &mut look));
             }
         }
         if closed {
             self.faces.remove(&fid);
         } else {
-            let mut end = Face { outer: ids[nr - 1].clone(), material: f.material.clone(), group: g, ..Default::default() };
+            let mut end = Face { outer: ids[nr - 1].clone(), material: f.material.clone(), back_material: f.back_material.clone(), group: g, ..Default::default() };
             if sign < 0.0 {
                 end.reverse();
             }

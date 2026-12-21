@@ -159,24 +159,28 @@ impl Engine {
                 answer["path"] = json!(path);
                 answer
             }
-            Command::SectionPlane { name, origin, normal } => {
+            Command::SectionPlane { name, origin, normal, add } => {
                 let n = DVec3::from(normal);
                 if !(n.length() > 1e-9) || !crate::model::finite3(&origin) {
                     bail!("a section plane needs a point and a direction");
                 }
+                if add && m.active_sections.len() >= crate::model::MAX_ACTIVE_SECTIONS {
+                    bail!("{} section planes are already cutting; the most is {}. Turn one off first", m.active_sections.len(), crate::model::MAX_ACTIVE_SECTIONS);
+                }
                 let id = m.new_id();
                 let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("Section {}", m.sections.len() + 1));
                 m.sections.push(crate::model::SectionPlane { id, name, origin, normal: n.normalize().to_array() });
-                m.active_section = Some(id);
+                if !add {
+                    m.active_sections.clear();
+                }
+                m.active_sections.push(id);
                 json!({"section": id})
             }
-            Command::SectionEdit { id, name, origin, normal, active, delete } => {
+            Command::SectionEdit { id, name, origin, normal, active, exclusive, delete } => {
                 let i = m.sections.iter().position(|s| s.id == id).ok_or_else(|| anyhow::anyhow!("no section plane {id}"))?;
                 if delete {
                     m.sections.remove(i);
-                    if m.active_section == Some(id) {
-                        m.active_section = None;
-                    }
+                    m.active_sections.retain(|a| *a != id);
                     return Ok(json!({"deleted": id}));
                 }
                 let s = &mut m.sections[i];
@@ -190,14 +194,24 @@ impl Engine {
                     s.normal = n.normalize().to_array();
                 }
                 match active {
-                    Some(true) => m.active_section = Some(id),
-                    Some(false) if m.active_section == Some(id) => m.active_section = None,
-                    _ => {}
+                    Some(true) => {
+                        if exclusive {
+                            m.active_sections.clear();
+                        }
+                        if !m.active_sections.contains(&id) {
+                            if m.active_sections.len() >= crate::model::MAX_ACTIVE_SECTIONS {
+                                bail!("{} section planes are already cutting; the most is {}. Turn one off first", m.active_sections.len(), crate::model::MAX_ACTIVE_SECTIONS);
+                            }
+                            m.active_sections.push(id);
+                        }
+                    }
+                    Some(false) => m.active_sections.retain(|a| *a != id),
+                    None => {}
                 }
                 json!({"section": id})
             }
             Command::SectionOff => {
-                m.active_section = None;
+                m.active_sections.clear();
                 json!({})
             }
             other => unreachable!("command routed to the wrong group: {other:?}"),

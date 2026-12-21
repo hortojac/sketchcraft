@@ -1016,7 +1016,7 @@ fn add_scenes(m: &mut Model, file: &SkpFile, placements: &HashMap<u32, Id>, at: 
             }
             None => None,
         };
-        m.views.push(crate::model::View { name, eye: (at + c.eye * INCH).to_array(), target: (at + c.target * INCH).to_array(), fov: c.fov, photo: None, style: None, tags, hidden, section: None, only: None });
+        m.views.push(crate::model::View { name, eye: (at + c.eye * INCH).to_array(), target: (at + c.target * INCH).to_array(), fov: c.fov, photo: None, style: None, tags, hidden, section: None, only: None, axes: None, sun: None, active_tag: None });
         n += 1;
     }
     (n, untagged, partly_hidden)
@@ -2146,7 +2146,7 @@ fn import_parsed(m: &mut Model, file: SkpFile, at: DVec3, name: &str) -> Result<
     // when the file has a single section plane, cut with it, as SketchUp would; with several, leave the choice to the
     // person (which scene cuts with which is #811), so the model doesn't come in cut by an arbitrary one.
     if let [only] = imported_sections[..] {
-        m.active_section = Some(only);
+        m.active_sections = vec![only];
     }
     if placed == 0 && root_faces == 0 {
         // nothing in the model's own list draws (no list found, or only loose
@@ -2603,16 +2603,17 @@ fn fill(m: &mut Model, e: &Entities, file: &SkpFile, inherit: Option<u32>) -> us
     // SketchCraft's faces have one material; SketchUp's have a front and a back (siding outside, plywood inside is one
     // wall painted both ways, #345). A face painted on one side wears that; one painted on both wears the side that
     // faces away from the middle of the part it is in (the outside of a shed, a roof, a window's glass). The back's own
-    // mapping isn't read: it lies in SketchUp's default place.
+    // mapping isn't read: it lies in SketchUp's default place. A face with two different materials keeps both: the
+    // front on its front and the back on `back_material`.
     let (sum, count) = e.faces.iter().flat_map(|f| f.outer.iter()).fold((DVec3::ZERO, 0usize), |(s, n), p| (s + *p, n + 1));
     let middle = if count > 0 { sum / count as f64 } else { DVec3::ZERO };
+    let outward = |f: &SkpFace| {
+        let c = f.outer.iter().fold(DVec3::ZERO, |s, p| s + *p) / f.outer.len().max(1) as f64;
+        f.normal.dot(c - middle) >= 0.0
+    };
     let shown = |f: &SkpFace| {
         let (front, back) = (file.materials.contains_key(&f.material), file.materials.contains_key(&f.back));
-        let outward = || {
-            let c = f.outer.iter().fold(DVec3::ZERO, |s, p| s + *p) / f.outer.len().max(1) as f64;
-            f.normal.dot(c - middle) >= 0.0
-        };
-        if front && (!back || f.material == f.back || outward()) {
+        if front && (!back || f.material == f.back || outward(f)) {
             (Some(f.material), true)
         } else if back {
             (Some(f.back), false)
@@ -2620,17 +2621,24 @@ fn fill(m: &mut Model, e: &Entities, file: &SkpFile, inherit: Option<u32>) -> us
             (inherit.filter(|k| file.materials.contains_key(k)), false)
         }
     };
+    // a face painted differently on its two sides keeps the side that faces away from the middle as its look (above) and
+    // the other as its back material
+    let back_of = |f: &SkpFace| {
+        let both = file.materials.contains_key(&f.material) && file.materials.contains_key(&f.back) && f.material != f.back;
+        both.then(|| if outward(f) { f.back } else { f.material })
+    };
     let mut keys: HashMap<u32, String> = HashMap::new();
     for f in &e.faces {
-        let Some(mat) = shown(f).0 else { continue };
-        if keys.contains_key(&mat) {
-            continue;
-        }
-        if let Some((name, rgb)) = file.materials.get(&mat) {
-            let key = format!("skp:{name}");
-            let texture = file.textures.get(&mat).map(|t| crate::model::Texture { data: t.data.clone(), width: t.tile, height: t.tile * t.aspect, project: None, origin: None });
-            m.materials.entry(key.clone()).or_insert(crate::model::Material { color: *rgb, texture, opacity: file.alphas.get(&mat).copied().unwrap_or(1.0), ..Default::default() });
-            keys.insert(mat, key);
+        for mat in [shown(f).0, back_of(f)].into_iter().flatten() {
+            if keys.contains_key(&mat) {
+                continue;
+            }
+            if let Some((name, rgb)) = file.materials.get(&mat) {
+                let key = format!("skp:{name}");
+                let texture = file.textures.get(&mat).map(|t| crate::model::Texture { data: t.data.clone(), width: t.tile, height: t.tile * t.aspect, project: None, origin: None });
+                m.materials.entry(key.clone()).or_insert(crate::model::Material { color: *rgb, texture, opacity: file.alphas.get(&mat).copied().unwrap_or(1.0), ..Default::default() });
+                keys.insert(mat, key);
+            }
         }
     }
     let group = m.active_group;
@@ -2642,6 +2650,7 @@ fn fill(m: &mut Model, e: &Entities, file: &SkpFile, inherit: Option<u32>) -> us
         // and moves with every placement of the component (SketchUp's axes and the face's own mapping, `texture_map`)
         let (mat, own) = shown(f);
         let key = mat.and_then(|k| keys.get(&k).cloned());
+        mesh.back = back_of(f).and_then(|k| keys.get(&k).cloned());
         match mat.and_then(|k| file.textures.get(&k)).map(|t| (t.tile, t.tile * t.aspect)) {
             Some(tile) => {
                 let map = texture_map(f.normal, if own { f.map } else { None }, tile);
@@ -2758,6 +2767,7 @@ fn merge_into(m: &mut Model, src: &Model, gid: Id, t: DMat4, weld: &mut Weld) {
             outer: ring(&f.outer),
             holes: f.holes.iter().map(ring).collect(),
             material: f.material.clone(),
+            back_material: f.back_material.clone(),
             group: Some(gid),
             hidden: f.hidden,
             tex: None,
@@ -2803,7 +2813,7 @@ mod tests {
         assert!(summary.sections >= 10, "expected the section planes, got {}", summary.sections);
         assert_eq!(m.sections.len(), summary.sections);
         // with several, none is forced active (that's the person's/scene's choice, #811)
-        assert!(m.active_section.is_none(), "several sections shouldn't auto-activate");
+        assert!(m.active_sections.is_empty(), "several sections shouldn't auto-activate");
     }
 
     /// Unfolding many groups copies their faces into the model: linear (it was quadratic, each new point and edge

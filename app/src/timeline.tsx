@@ -39,6 +39,7 @@ export function TimelinePanel({
   api,
   setTool,
   onToast,
+  onLocation,
   onClose,
 }: {
   scene: Scene;
@@ -46,6 +47,8 @@ export function TimelinePanel({
   api: React.MutableRefObject<ViewportApi | null>;
   setTool: (t: Tool) => void;
   onToast: (t: string, bad?: boolean) => void;
+  /** open Add location (a sun study needs a place to be real) */
+  onLocation?: () => void;
   onClose: () => void;
 }) {
   const { t } = useLocale();
@@ -354,7 +357,21 @@ export function TimelinePanel({
                 <input type="time" value={sel.to ?? "19:00"} onChange={(e) => e.target.value && update(selected, { to: e.target.value })} />
               </label>
               <button onClick={() => update(selected, { camera: camNow() })}>{t("timeline.useView")}</button>
-              <span className="muted small">{scene.location ? t("timeline.loc") : t("timeline.noLoc")}</span>
+              {scene.location ? (
+                <span className="muted small">{t("timeline.loc")}</span>
+              ) : (
+                <span className="muted small">
+                  {t("timeline.noLoc")}
+                  {onLocation && (
+                    <>
+                      {" "}
+                      <button className="link" onClick={onLocation}>
+                        {t("menu.location")}
+                      </button>
+                    </>
+                  )}
+                </span>
+              )}
             </>
           )}
           {sel.kind === "walk" && <span className="muted small">{sel.keys?.length ? t("timeline.walk.steps").replace("{n}", () => String(String(sel.keys!.length))) : t("timeline.walk.path").replace("{n}", () => String(String(sel.path?.length ?? 0)))}</span>}

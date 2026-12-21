@@ -361,9 +361,19 @@ pub fn looks_like_side(name: &str) -> bool {
 }
 
 /// The index of side files this program wrote (a hidden file beside the model, out of reach of agents).
-/// Only files named in it are ever pruned.
+/// Only files named in it are ever pruned. Keyed on the model's full file name, extension included, so two
+/// models in one folder that differ only by extension (`plan.sketchcraft`, `plan.obj`) don't share — and
+/// corrupt — one index (#846/#10).
 pub fn index_path(doc: &Path) -> PathBuf {
-    doc.with_file_name(format!(".{}.aside.json", doc.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "live".into())))
+    let name = doc.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "live".into());
+    doc.with_file_name(format!(".{name}.aside.json"))
+}
+
+/// Where the index lived before #10: keyed on the stem alone, so same-stem files collided. Read once for a
+/// best-effort migration when the current-named index isn't there yet.
+fn legacy_index_path(doc: &Path) -> PathBuf {
+    let stem = doc.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "live".into());
+    doc.with_file_name(format!(".{stem}.aside.json"))
 }
 
 pub fn read_index(doc: &Path) -> Vec<String> {
@@ -372,16 +382,43 @@ pub fn read_index(doc: &Path) -> Vec<String> {
 
 /// The index, or None when there is one that can't be read (deleted: an empty list, nothing is ours yet).
 pub fn read_index_checked(doc: &Path) -> Option<Vec<String>> {
-    match std::fs::read_to_string(index_path(doc)) {
+    let path = index_path(doc);
+    // a link (or anything not a plain file) at the index name is not ours: read it as absent (never follow it), and
+    // the next write replaces the name
+    let first = match std::fs::symlink_metadata(&path) {
+        Ok(m) if !m.is_file() && m.file_type().is_symlink() => Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
+        _ => std::fs::read_to_string(&path),
+    };
+    match first {
         Ok(t) => serde_json::from_str::<Vec<String>>(&t).ok(),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(vec![]),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // Nothing at the new name yet: migrate the pre-#10 stem-keyed index across, once, if there is one.
+            let legacy = legacy_index_path(doc);
+            if legacy == path {
+                return Some(vec![]); // extensionless model: the two names are the same
+            }
+            // only a plain file is read or renamed: a link at the old name could lead anywhere
+            let legacy_read = if crate::safety::plain_file(&legacy).is_some() { std::fs::read_to_string(&legacy) } else { Err(std::io::Error::from(std::io::ErrorKind::NotFound)) };
+            match legacy_read {
+                Ok(t) => {
+                    let parsed = serde_json::from_str::<Vec<String>>(&t).ok();
+                    if parsed.is_some() {
+                        // a link sitting at the new name is replaced, never followed (rename replaces the name)
+                        std::fs::rename(&legacy, &path).ok();
+                    }
+                    parsed
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(vec![]),
+                Err(_) => None,
+            }
+        }
         Err(_) => None,
     }
 }
 
 pub fn write_index(doc: &Path, names: &[String]) {
     if let Ok(t) = serde_json::to_vec(names) {
-        crate::safety::write_atomic(&index_path(doc), &t).ok();
+        crate::safety::write_atomic_own(index_path(doc), &t).ok();
     }
 }
 
@@ -488,5 +525,79 @@ mod tests {
         // one giant backup alone is still kept
         let one = vec![b(now - 10, 0, true, Origin::Ui, 3 << 30)];
         assert!(to_delete(&one, now).is_empty());
+    }
+
+    #[test]
+    fn aside_index_name_includes_the_extension() {
+        // #846/#10: two models in one folder that differ only by extension must not share an index.
+        let a = index_path(Path::new("/m/plan.sketchcraft"));
+        let c = index_path(Path::new("/m/plan.obj"));
+        assert_ne!(a, c, "different extensions get different index files");
+        assert_eq!(a, PathBuf::from("/m/.plan.sketchcraft.aside.json"));
+        assert_eq!(c, PathBuf::from("/m/.plan.obj.aside.json"));
+        // the pre-#10 scheme keyed on the stem alone, so those two collided
+        assert_eq!(legacy_index_path(Path::new("/m/plan.sketchcraft")), legacy_index_path(Path::new("/m/plan.obj")));
+    }
+
+    #[test]
+    fn a_pre_10_aside_index_migrates_to_the_extension_keyed_name() {
+        let dir = std::env::temp_dir().join("sketchcraft-aside-10-migrate");
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        let doc = dir.join("plan.sketchcraft");
+        let legacy = dir.join(".plan.aside.json");
+        std::fs::write(&legacy, br#"["plan.unsaved-1700000000.sketchcraft"]"#).unwrap();
+        // reading finds nothing at the new name, so it carries the old index across
+        assert_eq!(read_index(&doc), vec!["plan.unsaved-1700000000.sketchcraft".to_string()]);
+        assert!(index_path(&doc).exists(), "migrated to the extension-keyed name");
+        assert!(!legacy.exists(), "the old stem-keyed file is renamed away");
+        // a second read serves the new file and leaves the (now absent) legacy alone
+        assert_eq!(read_index(&doc).len(), 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[cfg(unix)]
+    fn hostile_dir(n: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("sketchcraft-aside-link-{n}-{}", std::process::id()));
+        std::fs::remove_dir_all(&d).ok();
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// A link planted at the index name by a hostile folder is replaced, never written through.
+    #[cfg(unix)]
+    #[test]
+    fn the_index_is_never_written_through_a_link() {
+        let d = hostile_dir("write");
+        let victim = d.join("victim.txt");
+        std::fs::write(&victim, "IMPORTANT: do not lose me\n").unwrap();
+        let doc = d.join("evil.sketchcraft");
+        std::os::unix::fs::symlink(&victim, index_path(&doc)).unwrap();
+        write_index(&doc, &["evil.damaged-1".to_string()]);
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "IMPORTANT: do not lose me\n");
+        assert!(std::fs::symlink_metadata(index_path(&doc)).unwrap().is_file(), "the name now holds a plain file");
+        assert_eq!(read_index(&doc), vec!["evil.damaged-1".to_string()]);
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// Links at the new or the legacy index name are neither read nor renamed onto anything.
+    #[cfg(unix)]
+    #[test]
+    fn index_links_are_not_followed_when_reading_or_migrating() {
+        let d = hostile_dir("read");
+        let doc = d.join("plan.sketchcraft");
+        let arr = d.join("arr.json");
+        std::fs::write(&arr, r#"["plan.unsaved-1700000000.sketchcraft"]"#).unwrap();
+        // legacy name is a link to a valid list: not read, not renamed
+        let legacy = d.join(".plan.aside.json");
+        std::os::unix::fs::symlink(&arr, &legacy).unwrap();
+        assert_eq!(read_index_checked(&doc), Some(vec![]));
+        assert!(std::fs::symlink_metadata(&legacy).unwrap().file_type().is_symlink(), "the legacy link stays where it was");
+        assert!(std::fs::symlink_metadata(index_path(&doc)).is_err(), "nothing was renamed onto the new name");
+        // new name is a link to a valid list: read as absent
+        std::os::unix::fs::symlink(&arr, index_path(&doc)).unwrap();
+        assert_eq!(read_index_checked(&doc), Some(vec![]));
+        assert!(arr.exists());
+        std::fs::remove_dir_all(&d).ok();
     }
 }

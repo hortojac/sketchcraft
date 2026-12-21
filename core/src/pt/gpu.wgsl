@@ -16,7 +16,7 @@ struct Params {
 
 @group(0) @binding(0) var<uniform> P: Params;
 @group(0) @binding(1) var<storage, read> nodes: array<vec4f>;   // 2 each: lo + first (bits), hi + count (bits)
-@group(0) @binding(2) var<storage, read> tris: array<vec4f>;    // 3 each: corner + material (bits), two edges
+@group(0) @binding(2) var<storage, read> tris: array<vec4f>;    // 9 each (TS): corner + material (bits), two edges, three corner normals, three corner tints
 @group(0) @binding(3) var<storage, read> mats: array<vec4f>;    // MAT each, then one per texture: offset, w, h (bits)
 @group(0) @binding(4) var<storage, read> texels: array<vec2u>;  // three 16-bit parts
 @group(0) @binding(5) var<storage, read> env_px: array<vec4f>;
@@ -28,6 +28,7 @@ const TAU = 6.28318530717959;
 const FAR = 1e30;
 const SUN_COS = 0.99995;
 const MAT = 6u;
+const TS = 9u; // vec4s a triangle takes in `tris`
 const NONE = 0xffffffffu;
 const PAINT = 0u;
 const GLASS = 2u;
@@ -76,9 +77,9 @@ fn closest(o: vec3f, d: vec3f, shadow: bool) -> Hit {
     var next = NONE;
     if (count > 0u) {
       for (var i = first; i < first + count; i++) {
-        let a = tris[3u * i].xyz;
-        let e1 = tris[3u * i + 1u].xyz;
-        let e2 = tris[3u * i + 2u].xyz;
+        let a = tris[TS * i].xyz;
+        let e1 = tris[TS * i + 1u].xyz;
+        let e2 = tris[TS * i + 2u].xyz;
         let p = cross(d, e2);
         let det = dot(e1, p);
         if (abs(det) < 1e-12) { continue; }
@@ -227,7 +228,7 @@ fn pick(start: u32, n: u32, t: f32) -> vec2f {
   return vec2f(f32(lo), clamp((goal - cdf[start + lo]) / max(cdf[start + lo + 1u] - cdf[start + lo], 1e-20), 0.0, 1.0));
 }
 
-fn kind_of(tri: u32) -> u32 { return bitcast<u32>(mats[bitcast<u32>(tris[3u * tri].w) * MAT + 1u].y); }
+fn kind_of(tri: u32) -> u32 { return bitcast<u32>(mats[bitcast<u32>(tris[TS * tri].w) * MAT + 1u].y); }
 
 /// light from direction `to` reaching `p`: glass lets it through, tinted
 fn visible(p: vec3f, to: vec3f) -> vec3f {
@@ -241,7 +242,7 @@ fn visible(p: vec3f, to: vec3f) -> vec3f {
     let h = closest(o, to, false);
     if (h.tri == NONE) { return through; }
     if (kind_of(h.tri) != GLASS) { return vec3f(0.0); }
-    through *= mix(vec3f(0.85), mats[bitcast<u32>(tris[3u * h.tri].w) * MAT].xyz, 0.3);
+    through *= mix(vec3f(0.85), mats[bitcast<u32>(tris[TS * h.tri].w) * MAT].xyz, 0.3);
     o += to * (h.t + 1e-3);
   }
   return through;
@@ -272,11 +273,34 @@ fn trace(o0: vec3f, d0: vec3f) -> Path {
     var metal = 0.0;
     if (hit.tri != NONE && hit.t < tg) {
       t = hit.t;
-      n = normalize(cross(tris[3u * hit.tri + 1u].xyz, tris[3u * hit.tri + 2u].xyz));
-      let m = bitcast<u32>(tris[3u * hit.tri].w) * MAT;
+      n = normalize(cross(tris[TS * hit.tri + 1u].xyz, tris[TS * hit.tri + 2u].xyz));
+      let m = bitcast<u32>(tris[TS * hit.tri].w) * MAT;
       kind = bitcast<u32>(mats[m + 1u].y);
       if (kind != GLASS && dot(n, d) > 0.0) { n = -n; }
-      ns = n;
+      // soft edges: the corner normals blended at the hit, on the side of the face the ray sees (as `Tri::shading_at`)
+      var sn = n;
+      var tint = vec3f(1.0);
+      {
+        let ti = TS * hit.tri;
+        let e1 = tris[ti + 1u].xyz;
+        let e2 = tris[ti + 2u].xyz;
+        let w0 = o + d * t - tris[ti].xyz;
+        let d11 = dot(e1, e1);
+        let d12 = dot(e1, e2);
+        let d22 = dot(e2, e2);
+        let dw1 = dot(w0, e1);
+        let dw2 = dot(w0, e2);
+        let den = max(d11 * d22 - d12 * d12, 1e-30);
+        let bu = clamp((d22 * dw1 - d12 * dw2) / den, 0.0, 1.0);
+        let bv = clamp((d11 * dw2 - d12 * dw1) / den, 0.0, 1.0);
+        let bw = 1.0 - bu - bv;
+        var s = normalize(tris[ti + 3u].xyz * bw + tris[ti + 4u].xyz * bu + tris[ti + 5u].xyz * bv);
+        if (dot(n, normalize(cross(e1, e2))) < 0.0) { s = -s; }
+        if (!(dot(s, n) > 0.05)) { s = n; }
+        sn = s;
+        tint = tris[ti + 6u].xyz * bw + tris[ti + 7u].xyz * bu + tris[ti + 8u].xyz * bv;
+      }
+      ns = sn;
       albedo = mats[m].xyz;
       rough = mats[m].w;
       metal = mats[m + 1u].x;
@@ -290,17 +314,18 @@ fn trace(o0: vec3f, d0: vec3f) -> Path {
         if (maps.x != NONE) { rough *= texel(maps.x, u, v).y; }
         if (maps.y != NONE) { metal *= texel(maps.y, u, v).z; }
         if (maps.z != NONE) {
-          let flat_t = mats[m + 2u].xyz - n * dot(mats[m + 2u].xyz, n);
+          let flat_t = mats[m + 2u].xyz - sn * dot(mats[m + 2u].xyz, sn);
           if (length(flat_t) > 1e-12) {
             let tangent = normalize(flat_t);
-            var b = cross(n, tangent);
+            var b = cross(sn, tangent);
             if (dot(b, mats[m + 3u].xyz) < 0.0) { b = -b; }
             let c = texel(maps.z, u, v) * 2.0 - 1.0;
             let strength = mats[m + 1u].w;
-            ns = normalize(tangent * (c.x * strength) + b * (c.y * strength) + n * max(c.z, 0.05));
+            ns = normalize(tangent * (c.x * strength) + b * (c.y * strength) + sn * max(c.z, 0.05));
           }
         }
       }
+      albedo *= tint;
     } else if (tg <= 1e-4 || tg >= FAR) {
       if (depth == 0u) { out.missed = 1.0; }
       if (studio && !has_env) {
@@ -364,7 +389,9 @@ fn trace(o0: vec3f, d0: vec3f) -> Path {
       }
     }
     var wi: vec3f;
-    if (rnd() < p_spec) {
+    // one coin, reused for the `specular` flag below, so the two can't disagree (#846/#43)
+    let took_spec = rnd() < p_spec;
+    if (took_spec) {
       let u1 = rnd();
       let ph = TAU * rnd();
       let th = atan(a * sqrt(u1 / max(1.0 - u1, 1e-6)));
@@ -383,7 +410,7 @@ fn trace(o0: vec3f, d0: vec3f) -> Path {
     if (f.w < 1e-8) { break; }
     beta *= f.xyz * (ci / f.w);
     bounce_pdf = f.w;
-    specular = rough < 0.15 && rnd() < p_spec;
+    specular = rough < 0.15 && took_spec;
     if (depth >= 3u) {
       let q = min(max(beta.x, max(beta.y, beta.z)), 0.95);
       if (rnd() > q) { break; }

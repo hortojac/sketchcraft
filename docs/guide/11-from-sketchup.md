@@ -64,8 +64,9 @@ files saved by SketchUp Make 2017. You get the geometry, groups, components, col
   **Close**, and tick **Only show this when something was left out** to see it less. Scenes, styles and extension data
   in a `.skp` file are not imported.
 - **Guide lines** and **section planes** are read so the file opens, but they are not placed in the model.
-- Files you save are `.sketchcraft` files. SketchCraft exports glTF, FBX, OBJ, STL, 3MF, Collada, DXF, DWG, IFC, PDF,
-  PNG and MP4, but does not write `.skp`, so keep your originals if you also still use SketchUp.
+- Save your project as `.sketchcraft`. To try an experimental [SketchUp 2026 copy](05-files.md#saving-a-sketchup-copy),
+  choose **File › Export › SketchUp (.skp)**. Keep the original. Scenes keep cameras and visibility.
+  Scene styles, photos, cuts, annotations and extension data are omitted.
 - **SketchUp LayOut documents.** `.layout` files open directly in the desktop, browser and phone apps, and the Layout
   workspace opens with them: every page is a sheet showing the page at its own size. The page's linework and filled
   shapes are geometry, text and dimensions are editable annotations, and pictures are textured faces. LayOut layers become

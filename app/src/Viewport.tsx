@@ -19,7 +19,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { setupAO, skipAO, syncAO } from "./viewport/ao";
 import { cornerNear } from "./viewport/corner";
-import { pickAmongTies } from "./viewport/picktie";
+import { edgeHidden, pickAmongTies } from "./viewport/picktie";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { Line2 } from "three/examples/jsm/lines/Line2.js";
 import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
@@ -276,6 +276,8 @@ export default function Viewport(props: Props) {
     fitted: boolean;
     fitNext: boolean;
     section: THREE.Plane | null;
+    /** every plane cutting now (the first is `section`): the model keeps what is on the keep side of all of them */
+    sections: THREE.Plane[];
     segs: { circle: number; polygon: number; spline: number; loop: number; loopT: number | null };
     /** Insert Loop: the strip under the cursor (its ring of edges, in order) */
     loopRing: { edge: number; ring: number[]; closed: boolean } | null;
@@ -294,7 +296,7 @@ export default function Viewport(props: Props) {
     labels: LabelSpec[];
     liveLabels: LabelSpec[];
     labelEls: Map<string, HTMLDivElement>;
-  }>({ press: null, labels: [], liveLabels: [], labelEls: new Map(), op: null, last: null, lastAt: -1, lock: null, hover: null, hoverEdge: null, hoverGrip: null, hoverGuide: null, wall: null, rooms: [], cutaway: null, snap: null, shiftLock: false, zoomY: null, zoomAt: null, space: false, spaceUsed: false, built: null, drawn: null, fitted: false, fitNext: false, section: null, segs: { circle: 24, polygon: 6, spline: DEFAULT_SPLINE_SEGMENTS, loop: 1, loopT: null }, loopRing: null, rightDown: null, menuAt: -1e9, panAt: -1e9, selOverride: null });
+  }>({ press: null, labels: [], liveLabels: [], labelEls: new Map(), op: null, last: null, lastAt: -1, lock: null, hover: null, hoverEdge: null, hoverGrip: null, hoverGuide: null, wall: null, rooms: [], cutaway: null, snap: null, shiftLock: false, zoomY: null, zoomAt: null, space: false, spaceUsed: false, built: null, drawn: null, fitted: false, fitNext: false, section: null, sections: [], segs: { circle: 24, polygon: 6, spline: DEFAULT_SPLINE_SEGMENTS, loop: 1, loopT: null }, loopRing: null, rightDown: null, menuAt: -1e9, panAt: -1e9, selOverride: null });
 
   /** render on demand: decides each animation frame whether the view needs drawing */
   const frameWatch = useRef<FrameWatch | null>(null);
@@ -328,6 +330,9 @@ export default function Viewport(props: Props) {
     renderer.localClippingEnabled = true;
     el.appendChild(renderer.domElement);
     const frames = frameWatch.current!;
+    // Without preventDefault() on the loss event the browser never fires "restored",
+    // so the canvas would stay blank after a GPU reset (#846/#51).
+    renderer.domElement.addEventListener("webglcontextlost", (e) => e.preventDefault());
     renderer.domElement.addEventListener("webglcontextrestored", () => frames.invalidate());
 
     const persp = new THREE.PerspectiveCamera(40, 1, MAX_PERSPECTIVE_NEAR, 20000);
@@ -932,7 +937,7 @@ export default function Viewport(props: Props) {
       const el = st.current.labelEls.get(spec.key);
       if (!el) continue;
       const q = spec.p.clone().project(T.camera);
-      const hidden = q.z > 1 || (st.current.section != null && !spec.live && st.current.section.distanceToPoint(spec.p) < -0.01);
+      const hidden = q.z > 1 || (!spec.live && st.current.sections.some((p) => p.distanceToPoint(spec.p) < -0.01));
       el.style.display = hidden ? "none" : "";
       el.style.transform = `translate(${ox + (q.x * 0.5 + 0.5) * w}px, ${oy + (-q.y * 0.5 + 0.5) * h}px) translate(-50%, -50%)`;
     }
@@ -1222,12 +1227,15 @@ export default function Viewport(props: Props) {
     }
     // the cut follows the scene's active section plane
     {
-      const act = s.sections?.find((x) => x.id === s.activeSection);
-      const key = act ? `${act.id}:${act.origin}:${act.normal}` : "";
+      const ids = s.activeSections ?? (s.activeSection != null ? [s.activeSection] : []);
+      // the engine allows 12 cutting planes (MAX_ACTIVE_SECTIONS); never hand the card more
+      const acts = ids.slice(0, 12).map((id) => s.sections?.find((x) => x.id === id)).filter((x): x is NonNullable<typeof x> => !!x);
+      const key = acts.map((a) => `${a.id}:${a.origin}:${a.normal}`).join("|");
       if (key !== secKey.current) {
         secKey.current = key;
-        st.current.section = act ? new THREE.Plane().setFromNormalAndCoplanarPoint(V(act.normal).normalize(), V(act.origin)) : null;
-        live.current.onSection(!!act);
+        st.current.sections = acts.map((a) => new THREE.Plane().setFromNormalAndCoplanarPoint(V(a.normal).normalize(), V(a.origin)));
+        st.current.section = st.current.sections[0] ?? null;
+        live.current.onSection(acts.length > 0);
       }
     }
   }
@@ -1248,7 +1256,7 @@ export default function Viewport(props: Props) {
     if (T.pickMesh && T.pickMesh.parent !== T.model) T.pickMesh.geometry.dispose(); // the undrawn pick copy
     T.model.clear();
     const xray = live.current.styles.xray;
-    const clip = st.current.section ? [st.current.section] : st.current.cutaway ? [st.current.cutaway] : [];
+    const clip = st.current.sections.length ? st.current.sections : st.current.cutaway ? [st.current.cutaway] : [];
 
     // in SubD mode the object being shaped is drawn by its cage editor instead
     const shaping = cageEd.current?.o.group ?? null;
@@ -2047,7 +2055,7 @@ export default function Viewport(props: Props) {
     let hits = rc.intersectObjects([...(T.editMesh ? [T.editMesh] : []), T.pickMesh, ...(T.inst?.pick ?? []), ...figs], false);
     mat.side = side;
     // ignore what the section plane cut away
-    if (st.current.section) hits = hits.filter((h) => st.current.section!.distanceToPoint(h.point) >= -1e-4);
+    if (st.current.sections.length) hits = hits.filter((h) => st.current.sections.every((p) => p.distanceToPoint(h.point) >= -1e-4));
     else if (st.current.cutaway) hits = hits.filter((h) => st.current.cutaway!.distanceToPoint(h.point) >= -1e-4);
     hits = hits.filter((h) => h.faceIndex != null);
     if (!hits.length) return null;
@@ -2139,7 +2147,6 @@ export default function Viewport(props: Props) {
     const T = t.current!;
     const r = rect();
     const m = new THREE.Vector2(e.clientX - r.left, e.clientY - r.top);
-    const hit = pick(e);
     const R = ray(e);
     let best: { id: number; d: number } | null = null;
     // (a model of a million lines: this runs on every mouse move and click, so the lines that are nowhere near the cursor are
@@ -2151,6 +2158,8 @@ export default function Viewport(props: Props) {
     const closed = new Map<number | null, boolean>();
     const tool = live.current.tool;
     const xray = live.current.styles.xray;
+    // X-Ray and Back-Edges show what is behind a face, so those lines stay pickable; otherwise a face in front hides them (#884)
+    const seeThrough = xray || live.current.styles.backEdges;
     for (const ed of s.edgeList) {
       if (ed.soft && !xray && tool !== "flipedge" && tool !== "insertloop") continue;
       const ax = sx(ed.a[0], ed.a[1], ed.a[2]), ay = sy(ed.a[0], ed.a[1], ed.a[2]);
@@ -2170,8 +2179,15 @@ export default function Viewport(props: Props) {
       const tt = Math.max(0, Math.min(1, m.clone().sub(a).dot(ab) / Math.max(ab.lengthSq(), 1e-9)));
       const d = a.clone().addScaledVector(ab, tt).distanceTo(m);
       if (d > 5 || (best && d >= best.d)) continue;
-      const q = closestOnLine(R, V(ed.a), V(ed.b).sub(V(ed.a)).normalize());
-      if (hit && q.clone().sub(R.origin).dot(R.direction) > hit.distance * 1.02 + 0.15) continue;
+      if (!seeThrough) {
+        // look along the ray through the line's own point nearest the cursor: a face nearer than that point hides the line
+        const A = V(ed.a), AB = V(ed.b).sub(A);
+        const q = closestOnLine(R, A, AB.clone().normalize());
+        const u = Math.max(0, Math.min(1, q.sub(A).dot(AB) / Math.max(AB.lengthSq(), 1e-12)));
+        const P = A.addScaledVector(AB, u);
+        const face = pick({ clientX: r.left + sx(P.x, P.y, P.z), clientY: r.top + sy(P.x, P.y, P.z) });
+        if (face && edgeHidden(P.clone().sub(R.origin).dot(R.direction), face.distance)) continue;
+      }
       best = { id: ed.id, d };
     }
     return best ? (best as { id: number }).id : null;
@@ -3489,7 +3505,7 @@ export default function Viewport(props: Props) {
       const s = live.current.scene;
       const n = V(normal).normalize();
       const same = s?.sections?.find((x) => V(x.normal).normalize().distanceTo(n) < 1e-6 && Math.abs(V(x.origin).sub(V(origin)).dot(n)) < 1e-6);
-      void live.current.run(same ? { cmd: "section_edit", id: same.id, active: true } : { cmd: "section_plane", origin, normal: [n.x, n.y, n.z] });
+      void live.current.run(same ? { cmd: "section_edit", id: same.id, active: true, exclusive: true } : { cmd: "section_plane", origin, normal: [n.x, n.y, n.z] });
     },
     sectionPlane: () => {
       const p = st.current.section;
@@ -3544,7 +3560,7 @@ export default function Viewport(props: Props) {
       // keep what's below: normal points down, plane at z = height (one "Floor plan" plane, reused)
       const plan = live.current.scene?.sections?.find((x) => x.name === "Floor plan");
       const at = { origin: [0, 0, height], normal: [0, 0, -1] };
-      void live.current.run(plan ? { cmd: "section_edit", id: plan.id, ...at, active: true } : { cmd: "section_plane", name: "Floor plan", ...at });
+      void live.current.run(plan ? { cmd: "section_edit", id: plan.id, ...at, active: true, exclusive: true } : { cmd: "section_plane", name: "Floor plan", ...at });
     },
     moveSection: (by: number) => {
       const p = st.current.section;

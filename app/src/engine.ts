@@ -219,12 +219,14 @@ export interface Scene {
   /** drawing axes moved with the Axes tool: origin, red, green */
   axes?: [Vec3, Vec3, Vec3] | null;
   activeSection?: number | null;
+  /** every section plane cutting now (several cut at once; the first is the primary one) */
+  activeSections?: number[];
   /** point clouds (scans); their points come by cloud_data */
   clouds?: CloudInfo[];
   /** Classifier: IFC type by group / placement id */
   classes?: Record<string, string>;
   /** geo-location of the origin */
-  location?: { lat: number; lon: number; elevation: number } | null;
+  location?: { lat: number; lon: number; elevation: number; north?: number } | null;
   /** the ready-made setting around the model (suburban, city, park, desert, waterfront, studio) */
   environment?: string | null;
   /** the HDRI the renders are lit by: `id` changes when the picture does (its data is asked for with `hdri_info`) */

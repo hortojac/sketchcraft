@@ -100,6 +100,12 @@
     font-size: $font-m;
   }
 
+  .mi[data-action^="file.recent."] .mi-label {
+    max-width: min(420px, 60vw);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .mi-label {
     flex: 1;
   }

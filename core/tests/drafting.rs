@@ -406,11 +406,12 @@ fn adding_a_tree_does_not_move_a_drawing() {
     let blueprint_before = format!("{:?}", sketchcraft::layout::blueprint_specs(&e.model, "a3", &[]).unwrap());
     // a tree, a long way off, in the environment group
     let g = run(&mut e, json!({"cmd":"begin_group","name":"Environment: trees"}))["group"].as_u64().unwrap();
-    let _ = g;
     let f = run(&mut e, json!({"cmd":"rect","from":[400,400,0],"to":[401,401,0]}))["face"].as_u64().unwrap();
     let up = e.model.normal(f as _).z > 0.0;
     run(&mut e, json!({"cmd":"pushpull","face":f,"distance": if up { 9.0 } else { -9.0 }}));
     run(&mut e, json!({"cmd":"end_group"}));
+    // the environment is identified by its "Environment" tag (as the real one is), not its name (#846/#13)
+    run(&mut e, json!({"cmd":"tag","ids":[g],"tag":"Environment"}));
     assert_eq!(before, draw(&e.model), "a tree that far off changes nothing on the pages");
     // nor in a blueprint set: its scales and the section's place come from the building
     assert_eq!(blueprint_before, format!("{:?}", sketchcraft::layout::blueprint_specs(&e.model, "a3", &[]).unwrap()));
@@ -505,8 +506,8 @@ fn pdf_structure() {
     let mut spec = elevation_vp("1:75");
     spec.label = Some("Façade sud — Größe ½ ± 5° ł Ž".into());
     let mut d = doc(&e.model, "a3", vec![page("Elevation", vec![spec]), page("Plan", vec![plan_vp("1:75")])], false);
-    // a table with accents and a character neither bundled subset has
-    d.pages[1].items.push(Prim::Text(TextPrim { at: [30.0, 200.0], size: 4.0, bold: false, rgb: BLACK, angle: 0.0, text: "Tür: 0.9 × 2.1 m, 寸法".into(), role: Role::Paragraph }));
+    // a table with accents and a character no bundled face has (CJK is covered now, #46)
+    d.pages[1].items.push(Prim::Text(TextPrim { at: [30.0, 200.0], size: 4.0, bold: false, rgb: BLACK, angle: 0.0, text: "Tür: 0.9 × 2.1 m, 😀😀".into(), role: Role::Paragraph }));
     let bytes = draft::pdf::write(&d).unwrap();
     assert!(bytes.starts_with(b"%PDF-1."));
     let pdf = pdftext::parse(&bytes);
@@ -682,7 +683,7 @@ fn a_stopped_hidden_line_worker_fails_the_drawing() {
 fn missing_glyphs_and_accessibility_marks() {
     let e = house();
     let mut d = doc(&e.model, "a3", vec![page("Plan", vec![plan_vp("1:75")])], false);
-    d.pages[0].items.push(Prim::Text(TextPrim { at: [30.0, 200.0], size: 4.0, bold: false, rgb: BLACK, angle: 0.0, text: "寸法 ok".into(), role: Role::Paragraph }));
+    d.pages[0].items.push(Prim::Text(TextPrim { at: [30.0, 200.0], size: 4.0, bold: false, rgb: BLACK, angle: 0.0, text: "😀😀 ok".into(), role: Role::Paragraph }));
     let pdf = pdftext::parse(&draft::pdf::write(&d).unwrap());
     let t = pdf.text(pdf.pages()[0]).concat();
     assert!(t.contains("\u{fffd}\u{fffd} ok"), "every missing character reads as the replacement character, not the first one seen: {t:?}");
@@ -781,4 +782,15 @@ fn a_fifty_thousand_face_elevation_takes_seconds() {
     let t = std::time::Instant::now();
     let d = doc(&e.model, "a1", vec![page("Section", vec![big(ViewportSpec { beyond: true, callouts: true, section: Some([60.0, 60.0, 0.0, 0.0, 1.0, 0.0]), ..vp("section", "1:200") })])], false);
     eprintln!("PERF {faces} faces: section with hidden lines drawn {:?} ({} paths)", t.elapsed(), paths(&d));
+}
+
+#[test]
+fn cjk_cyrillic_and_greek_embed_real_glyphs_in_the_pdf() {
+    let e = house();
+    let mut d = doc(&e.model, "a3", vec![page("Plan", vec![plan_vp("1:75")])], false);
+    d.pages[0].items.push(Prim::Text(TextPrim { at: [30.0, 200.0], size: 4.0, bold: false, rgb: BLACK, angle: 0.0, text: "寸法 Привет Ωμέγα".into(), role: Role::Paragraph }));
+    let pdf = pdftext::parse(&draft::pdf::write(&d).unwrap());
+    let t = pdf.text(pdf.pages()[0]).concat();
+    assert!(t.contains("寸法 Привет Ωμέγα"), "{t:?}");
+    assert!(!t.contains('\u{fffd}'), "no character fell back to the missing box: {t:?}");
 }

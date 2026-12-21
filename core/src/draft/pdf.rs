@@ -1,11 +1,16 @@
 //! The PDF writer: a display list to a PDF with vector line work, embedded subsetted
 //! fonts (Unicode text works, and copies out of the file as text) and raster images only
 //! where a viewport asked for one. Line widths are paper millimeters (`w` = mm x 72/25.4).
+//!
+//! `PdfOpts` adds the printer's side of a set: bleed and crop marks (the page's own size stays the TrimBox) and
+//! a bookmarks panel (one entry per page). A JPEG picture is embedded as it came (DCTDecode) and a picture with
+//! opacity gets a soft mask. Colors are RGB; CMYK, PDF/X and PDF/A are not written (they need an ICC profile and
+//! an output intent, which this writer does not carry).
 
 use super::font;
 use super::ir::*;
 use anyhow::{bail, Result};
-use pdf_writer::types::{CidFontType, FontFlags, LineCapStyle, LineJoinStyle, StructRole, SystemInfo, TabOrder, UnicodeCmap};
+use pdf_writer::types::{CidFontType, FontFlags, LineCapStyle, LineJoinStyle, PageMode, StructRole, SystemInfo, TabOrder, UnicodeCmap};
 use pdf_writer::writers::Resources;
 use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, Str, TextStr};
 use std::collections::BTreeMap;
@@ -13,6 +18,37 @@ use subsetter::GlyphRemapper;
 
 /// Most pages one file takes (a PDF reader's page tree is flat here).
 pub const MAX_PAGES: usize = 500;
+
+/// Most bleed a page takes, in mm.
+pub const MAX_BLEED_MM: f64 = 20.0;
+/// Room outside the bleed for crop marks, in mm: a mark starts 1 mm past the bleed and is 6 mm long.
+const MARK_ZONE_MM: f64 = 8.0;
+const MARK_GAP_MM: f64 = 1.0;
+const MARK_LEN_MM: f64 = 6.0;
+
+/// How a PDF is written beyond its pages.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PdfOpts {
+    /// printer's bleed past each page's edge, in mm (0 to `MAX_BLEED_MM`); the page's own size is the TrimBox
+    pub bleed_mm: f64,
+    /// crop (trim) marks at each page corner, outside the bleed
+    pub crop_marks: bool,
+    /// a bookmarks panel: one entry per page, named by its title
+    pub bookmarks: bool,
+}
+
+impl Default for PdfOpts {
+    fn default() -> Self {
+        PdfOpts { bleed_mm: 0.0, crop_marks: false, bookmarks: true }
+    }
+}
+
+impl PdfOpts {
+    /// How far the paper (MediaBox) reaches past the trimmed page on every side, in mm.
+    fn margin_mm(&self) -> f64 {
+        self.bleed_mm + if self.crop_marks { MARK_ZONE_MM } else { 0.0 }
+    }
+}
 
 struct Face {
     remap: GlyphRemapper,
@@ -75,7 +111,11 @@ struct Writer<'a> {
     gstates: Vec<(usize, Ref)>,
     tags: Vec<Tag>,
     in_figure: bool,
+    /// the paper's size (trim plus margin), what `y` counts down from
     page_w: f64,
+    /// where the trimmed page's top left sits on the paper, in mm (the margin for bleed and marks)
+    ox: f64,
+    oy: f64,
 }
 
 /// The fonts, pictures and transparency groups a content stream (a page or a form) draws, as its resources.
@@ -105,10 +145,10 @@ fn resources(res: &mut Resources, font_refs: &[Ref], fonts: &[usize], images: &[
 
 impl Writer<'_> {
     fn x(&self, mm: f64) -> f32 {
-        f(mm * PT)
+        f((mm + self.ox) * PT)
     }
     fn y(&self, mm: f64) -> f32 {
-        f((self.page_h - mm) * PT)
+        f((self.page_h - self.oy - mm) * PT)
     }
 
     /// One packed line (`Prim::Lines`): exactly what `path` writes for a stroked `M`, `L` path with no fill.
@@ -265,7 +305,7 @@ impl Writer<'_> {
             self.c.begin_text();
             self.c.set_fill_rgb(t.rgb[0] as f32 / 255.0, t.rgb[1] as f32 / 255.0, t.rgb[2] as f32 / 255.0);
             self.c.set_font(Name(name.as_bytes()), f(size_pt));
-            self.c.set_text_matrix([f(cos), f(sin), f(-sin), f(cos), f(x * PT), f((self.page_h - y) * PT)]);
+            self.c.set_text_matrix([f(cos), f(sin), f(-sin), f(cos), f((x + self.ox) * PT), f((self.page_h - self.oy - y) * PT)]);
             self.c.show(Str(&bytes));
             self.c.end_text();
             let w_mm = adv * t.size / 1000.0;
@@ -276,11 +316,41 @@ impl Writer<'_> {
 
     fn image(&mut self, im: &ImagePrim, pdf: &mut Pdf) -> Result<()> {
         let id = self.cx.alloc();
-        let data = zlib(im.rgb.as_raw())?;
-        let mut x = pdf.image_xobject(id, &data);
-        x.width(im.rgb.width() as i32).height(im.rgb.height() as i32).bits_per_component(8).filter(Filter::FlateDecode);
-        x.color_space().device_rgb();
-        x.finish();
+        let (w, h) = (im.rgb.width() as i32, im.rgb.height() as i32);
+        if let Some(jpeg) = &im.jpeg {
+            // the picture's own JPEG, as it is: no second lossy pass
+            let gray = super::ir::jpeg_components(jpeg) == Some(1);
+            let mut x = pdf.image_xobject(id, jpeg);
+            x.width(w).height(h).bits_per_component(8).filter(Filter::DctDecode);
+            if gray {
+                x.color_space().device_gray();
+            } else {
+                x.color_space().device_rgb();
+            }
+            x.finish();
+        } else {
+            let data = zlib(im.rgb.as_raw())?;
+            // opacity: a gray image of the alpha, as the picture's soft mask
+            let mask = match &im.alpha {
+                Some(a) if a.len() == (w as usize) * (h as usize) => {
+                    let mid = self.cx.alloc();
+                    let md = zlib(a)?;
+                    let mut m = pdf.image_xobject(mid, &md);
+                    m.width(w).height(h).bits_per_component(8).filter(Filter::FlateDecode);
+                    m.color_space().device_gray();
+                    m.finish();
+                    Some(mid)
+                }
+                _ => None,
+            };
+            let mut x = pdf.image_xobject(id, &data);
+            x.width(w).height(h).bits_per_component(8).filter(Filter::FlateDecode);
+            x.color_space().device_rgb();
+            if let Some(mid) = mask {
+                x.s_mask(mid);
+            }
+            x.finish();
+        }
         let n = self.images.len() + 1;
         self.images.push((n, id));
         self.c.save_state();
@@ -341,6 +411,31 @@ impl Writer<'_> {
         self.c.x_object(Name(format!("Fm{n}").as_bytes()));
         self.c.restore_state();
         Ok(())
+    }
+
+    /// Crop marks at the four corners of the trimmed page (`w` x `h` mm): a short rule on each side of each corner,
+    /// starting outside the bleed so no mark falls on the printed area.
+    fn crop_marks(&mut self, w: f64, h: f64, bleed: f64) {
+        let (gap, len) = (bleed + MARK_GAP_MM, MARK_LEN_MM);
+        self.c.begin_marked_content(Name(b"Artifact"));
+        self.c.save_state();
+        self.c.set_stroke_rgb(0.0, 0.0, 0.0);
+        self.c.set_line_width(f(0.25 * PT));
+        self.c.set_line_cap(LineCapStyle::ButtCap);
+        for (cx, sx) in [(0.0, -1.0), (w, 1.0)] {
+            for (cy, sy) in [(0.0, -1.0), (h, 1.0)] {
+                // along the page's side: a rule out from the corner across the top or bottom edge's line, and one across the side's
+                let (x0, y0, x1, y1) = (self.x(cx + sx * gap), self.y(cy), self.x(cx + sx * (gap + len)), self.y(cy));
+                self.c.move_to(x0, y0);
+                self.c.line_to(x1, y1);
+                let (x0, y0, x1, y1) = (self.x(cx), self.y(cy + sy * gap), self.x(cx), self.y(cy + sy * (gap + len)));
+                self.c.move_to(x0, y0);
+                self.c.line_to(x1, y1);
+                self.c.stroke();
+            }
+        }
+        self.c.restore_state();
+        self.c.end_marked_content();
     }
 
     fn prims(&mut self, items: &[Prim], pdf: &mut Pdf) -> Result<()> {
@@ -450,8 +545,17 @@ impl Writer<'_> {
     }
 }
 
-/// The PDF of `doc`: every page, in order.
+/// The PDF of `doc`: every page, in order (a bookmark for each, no bleed or marks).
 pub fn write(doc: &Doc) -> Result<Vec<u8>> {
+    write_opts(doc, &PdfOpts::default())
+}
+
+/// The PDF of `doc` with a printer's bleed and crop marks and a bookmarks panel as `opts` says.
+pub fn write_opts(doc: &Doc, opts: &PdfOpts) -> Result<Vec<u8>> {
+    if !opts.bleed_mm.is_finite() || !(0.0..=MAX_BLEED_MM).contains(&opts.bleed_mm) {
+        bail!("bleed is 0 to {MAX_BLEED_MM} mm");
+    }
+    let margin = opts.margin_mm();
     if doc.pages.is_empty() {
         bail!("nothing to write: no pages");
     }
@@ -461,19 +565,25 @@ pub fn write(doc: &Doc) -> Result<Vec<u8>> {
     let mut pdf = Pdf::new();
     let catalog = Ref::new(1);
     let tree = Ref::new(2);
-    let mut cx = Ctx { faces: (0..4).map(|_| None).collect(), font_refs: Vec::new(), next: 3 };
-    let font_refs: Vec<Ref> = (0..4).map(|_| cx.alloc()).collect();
+    let mut cx = Ctx { faces: (0..font::NFACES).map(|_| None).collect(), font_refs: Vec::new(), next: 3 };
+    let font_refs: Vec<Ref> = (0..font::NFACES).map(|_| cx.alloc()).collect();
     cx.font_refs = font_refs.clone();
     let mut kids = Vec::new();
     let mut outs: Vec<(Ref, Ref, PageOut, [f64; 2])> = Vec::new();
     for page in &doc.pages {
-        let mut w = Writer { c: Content::new(), cx: &mut cx, page_h: page.h, fonts: Vec::new(), images: Vec::new(), forms: Vec::new(), gstates: Vec::new(), tags: Vec::new(), in_figure: false, page_w: page.w };
+        let (mw, mh) = (page.w + 2.0 * margin, page.h + 2.0 * margin);
+        let mut w = Writer { c: Content::new(), cx: &mut cx, page_h: mh, fonts: Vec::new(), images: Vec::new(), forms: Vec::new(), gstates: Vec::new(), tags: Vec::new(), in_figure: false, page_w: mw, ox: margin, oy: margin };
         if let Some(bg) = page.bg {
+            // the paper color runs out through the bleed
+            let b = opts.bleed_mm;
             w.c.set_fill_rgb(bg[0] as f32 / 255.0, bg[1] as f32 / 255.0, bg[2] as f32 / 255.0);
-            w.c.rect(0.0, 0.0, f(page.w * PT), f(page.h * PT));
+            w.c.rect(f((margin - b) * PT), f((margin - b) * PT), f((page.w + 2.0 * b) * PT), f((page.h + 2.0 * b) * PT));
             w.c.fill_nonzero();
         }
         w.prims(&page.items, &mut pdf)?;
+        if opts.crop_marks {
+            w.crop_marks(page.w, page.h, opts.bleed_mm);
+        }
         let out = PageOut { content: w.c.finish().to_vec(), fonts: w.fonts, images: w.images, forms: w.forms, gstates: w.gstates, tags: w.tags };
         let (pid, cid) = (cx.alloc(), cx.alloc());
         kids.push(pid);
@@ -483,7 +593,13 @@ pub fn write(doc: &Doc) -> Result<Vec<u8>> {
         let data = zlib(&out.content)?;
         pdf.stream(*cid, &data).filter(Filter::FlateDecode);
         let mut p = pdf.page(*pid);
-        p.parent(tree).media_box(Rect::new(0.0, 0.0, f(w * PT), f(h * PT))).contents(*cid);
+        p.parent(tree).media_box(Rect::new(0.0, 0.0, f((w + 2.0 * margin) * PT), f((h + 2.0 * margin) * PT))).contents(*cid);
+        if margin > 0.0 {
+            // the finished page, and the page with its bleed: what a printer trims to and prints to
+            let b = opts.bleed_mm;
+            p.trim_box(Rect::new(f(margin * PT), f(margin * PT), f((margin + w) * PT), f((margin + h) * PT)));
+            p.bleed_box(Rect::new(f((margin - b) * PT), f((margin - b) * PT), f((margin + w + b) * PT), f((margin + h + b) * PT)));
+        }
         p.struct_parents(page_no as i32).tab_order(TabOrder::StructureOrder);
         let mut res = p.resources();
         resources(&mut res, &font_refs, &out.fonts, &out.images, &out.forms, &out.gstates);
@@ -569,9 +685,34 @@ pub fn write(doc: &Doc) -> Result<Vec<u8>> {
         d.pair(Name(b"K"), docelem);
         d.pair(Name(b"ParentTree"), ptree);
     }
+    // bookmarks: one per page, in order, named by the page's title
+    let outline = if opts.bookmarks && !outs.is_empty() {
+        let (root, items): (Ref, Vec<Ref>) = (cx.alloc(), outs.iter().map(|_| cx.alloc()).collect());
+        pdf.outline(root).first(items[0]).last(items[items.len() - 1]).count(items.len() as i32);
+        for (i, item) in items.iter().enumerate() {
+            let name = &doc.pages[i].title;
+            let title = if name.trim().is_empty() { format!("Page {}", i + 1) } else { name.clone() };
+            let mut o = pdf.outline_item(*item);
+            o.title(TextStr(&title)).parent(root);
+            if i > 0 {
+                o.prev(items[i - 1]);
+            }
+            if i + 1 < items.len() {
+                o.next(items[i + 1]);
+            }
+            o.dest().page(outs[i].0).fit();
+        }
+        Some(root)
+    } else {
+        None
+    };
     {
         let mut cat = pdf.catalog(catalog);
         cat.pages(tree);
+        if let Some(root) = outline {
+            cat.outlines(root);
+            cat.page_mode(PageMode::UseOutlines);
+        }
         cat.pair(Name(b"Lang"), TextStr(if doc.lang.is_empty() { "en" } else { &doc.lang }));
         cat.pair(Name(b"StructTreeRoot"), root);
         cat.mark_info().marked(true);
@@ -579,7 +720,7 @@ pub fn write(doc: &Doc) -> Result<Vec<u8>> {
     }
     pdf.pages(tree).kids(kids.iter().copied()).count(kids.len() as i32);
     // the fonts: only what the text used, as a CID font so any Unicode text works
-    for i in 0..4 {
+    for i in 0..font::NFACES {
         if cx.faces[i].is_none() {
             continue;
         }
@@ -600,7 +741,7 @@ pub fn write(doc: &Doc) -> Result<Vec<u8>> {
             .ascent(ascent)
             .descent(descent)
             .cap_height(cap)
-            .stem_v(if i >= 2 { 120.0 } else { 80.0 })
+            .stem_v(if font::is_bold_face(i) { 120.0 } else { 80.0 })
             .font_file2(file);
         let info = SystemInfo { registry: Str(b"Adobe"), ordering: Str(b"Identity"), supplement: 0 };
         pdf.type0_font(type0).base_font(Name(base.as_bytes())).encoding_predefined(Name(b"Identity-H")).descendant_font(cid).to_unicode(cmap);

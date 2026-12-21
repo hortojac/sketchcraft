@@ -240,8 +240,34 @@ struct Mat {
     color: [f32; 3],
     opacity: f32,
     pbr: (f32, f32),
+    /// glow brightness, 0..100 (none: does not glow)
+    emission: Option<f32>,
     /// the image file's name inside `<stem>_textures/`
     tex: Option<String>,
+    /// the normal map's file inside `<stem>_textures/`
+    normal: Option<String>,
+}
+
+/// -0.0 and +0.0 are one coordinate: hashed by bits they would be two, and a vertex on a zero plane would split.
+fn unsigned_zero(x: f64) -> f64 {
+    if x == 0.0 {
+        0.0
+    } else {
+        x
+    }
+}
+
+/// A picture of the material written to the textures folder (once per name); the file's name.
+fn write_picture(dir: &Path, written: &mut HashMap<String, String>, names: &mut crate::texmap::FileNames, key: &str, label: &str, data: &str) -> Option<String> {
+    if let Some(f) = written.get(key) {
+        return Some(f.clone());
+    }
+    let (ext, bytes) = crate::texmap::data_url_bytes(data).ok()?;
+    let name = names.name(label, ext);
+    std::fs::create_dir_all(dir).ok()?;
+    crate::safety::write_output(dir.join(&name), bytes).ok()?;
+    written.insert(key.to_string(), name.clone());
+    Some(name)
 }
 
 struct Part {
@@ -346,28 +372,31 @@ pub fn write_fbx(m: &Model, path: &str, binary: bool) -> Result<FbxStats> {
             let c = f.color.unwrap_or([0.95, 0.94, 0.91]);
             let tex = crate::texmap::of_face(m, f);
             let pbr = f.material.as_deref().and_then(|n| m.find_material(n).map(|mm| mm.pbr(n))).unwrap_or((0.85, 0.0));
+            let def = f.material.as_deref().and_then(|n| m.find_material(n));
+            // the whole identity: two materials differing in name, opacity, glow or normal map stay two
+            let opacity = match (&f.material, def) {
+                (Some(n), Some(mm)) => mm.solidity(n),
+                _ => 1.0,
+            };
+            let emission = def.and_then(|mm| mm.emission).filter(|e| *e > 0.0);
+            let normal = def.and_then(|mm| mm.maps.as_ref()).and_then(|mp| mp.normal.as_deref()).filter(|_| tex.is_some()); // a normal map needs the UVs a picture brings
+            let ident = format!("{}|o{:.4}|e{:?}|n{}", f.material.as_deref().unwrap_or(""), opacity, emission, normal.map(|d| d.len()).unwrap_or(0));
             let key = match tex {
-                Some((name, _)) => format!("t:{name}|{:.2},{:.2}", pbr.0, pbr.1),
-                None => format!("{}|{:.2},{:.2}", crate::export::color_id(c), pbr.0, pbr.1),
+                Some((name, _)) => format!("t:{name}|{:.2},{:.2}|{ident}", pbr.0, pbr.1),
+                None => format!("{}|{:.2},{:.2}|{ident}", crate::export::color_id(c), pbr.0, pbr.1),
             };
             let mi = *mat_ix.entry(key).or_insert_with(|| {
+                let dir = pth.with_file_name(&tex_dir);
                 let mut file = None;
                 if let Some((mname, t)) = tex {
-                    file = tex_written.get(mname).cloned();
-                    if file.is_none() {
-                        if let Ok((ext, data)) = crate::texmap::bytes(t) {
-                            let name = tex_files.name(mname, ext);
-                            let dir = pth.with_file_name(&tex_dir);
-                            if std::fs::create_dir_all(&dir).is_ok() && crate::safety::write_output(dir.join(&name), data).is_ok() {
-                                tex_written.insert(mname.to_string(), name.clone());
-                                file = Some(name);
-                            }
-                        }
-                    }
+                    file = write_picture(&dir, &mut tex_written, &mut tex_files, mname, mname, &t.data);
                 }
+                let nfile = normal.and_then(|d| {
+                    let label = format!("{}-normal", f.material.as_deref().unwrap_or("material"));
+                    write_picture(&dir, &mut tex_written, &mut tex_files, &format!("n:{label}"), &label, d)
+                });
                 let name = f.material.clone().filter(|x| !x.is_empty()).unwrap_or_else(|| if f.color.is_some() { crate::export::color_id(c) } else { "Default".into() });
-                let opacity = f.material.as_deref().and_then(|n| m.find_material(n)).map(|mm| mm.opacity).unwrap_or(1.0);
-                mats.push(Mat { name, color: if file.is_some() { [1.0; 3] } else { c }, opacity, pbr, tex: file });
+                mats.push(Mat { name, color: if file.is_some() { [1.0; 3] } else { c }, opacity, pbr, emission, tex: file, normal: nfile });
                 mats.len() - 1
             });
             let local = match local_mats.iter().position(|x| *x == mi) {
@@ -379,14 +408,14 @@ pub fn write_fbx(m: &Model, path: &str, binary: bool) -> Result<FbxStats> {
             };
             let map = if mats[mi].tex.is_some() { tex.map(|(_, t)| crate::texmap::FaceMap::of(t, f)) } else { None };
             any_uv |= map.is_some();
-            let nrm = y_up(f.normal);
+            let nrm = y_up(f.normal).map(unsigned_zero);
             let vc = crate::vertex_paint::CornerColors::of(f);
             any_vcol |= vc.any();
             let lm = crate::texmap::Lightmap::of(f);
             any_uv2 |= lm.any();
             for t in geom::triangulate(&f.outer, &f.holes, f.normal) {
                 for (k, pt) in t.iter().enumerate() {
-                    let v = y_up(*pt);
+                    let v = y_up(*pt).map(unsigned_zero);
                     let bits = [(v[0] as f32).to_bits(), (v[1] as f32).to_bits(), (v[2] as f32).to_bits()];
                     let vi = *vindex.entry(bits).or_insert_with(|| {
                         verts.extend_from_slice(&v);
@@ -496,20 +525,29 @@ pub fn write_fbx(m: &Model, path: &str, binary: bool) -> Result<FbxStats> {
         mat_ids.push(mid);
         let (r, g, b) = (mat.color[0] as f64, mat.color[1] as f64, mat.color[2] as f64);
         let shin = ((1.0 - mat.pbr.0.clamp(0.0, 1.0)) as f64 * 10.0).powi(2);
+        let mut props = vec![
+            p("DiffuseColor", "Color", "", "A", vec![V::F64(r), V::F64(g), V::F64(b)]),
+            p("DiffuseFactor", "Number", "", "A", vec![V::F64(1.0)]),
+            p("Opacity", "Number", "", "A", vec![V::F64(mat.opacity as f64)]),
+            p("TransparencyFactor", "Number", "", "A", vec![V::F64(1.0 - mat.opacity as f64)]),
+            p("TransparentColor", "Color", "", "A", vec![V::F64(1.0), V::F64(1.0), V::F64(1.0)]),
+            p("Shininess", "Number", "", "A", vec![V::F64(shin)]),
+            p("ShininessExponent", "Number", "", "A", vec![V::F64(shin)]),
+            p("ReflectionFactor", "Number", "", "A", vec![V::F64(mat.pbr.1 as f64)]),
+        ];
+        if let Some(e) = mat.emission {
+            // a glowing material shines in its own colour; the brightness 0..100 is the factor 0..1
+            props.push(p("EmissiveColor", "Color", "", "A", vec![V::F64(r), V::F64(g), V::F64(b)]));
+            props.push(p("EmissiveFactor", "Number", "", "A", vec![V::F64((e / 100.0).clamp(0.0, 1.0) as f64)]));
+        }
         objects.push(n("Material", vec![V::I64(mid), V::Obj("Material", mat.name.clone()), s("")], vec![
             n("Version", vec![V::I32(102)], vec![]),
             n("ShadingModel", vec![s("phong")], vec![]),
             n("MultiLayer", vec![V::I32(0)], vec![]),
-            props70(vec![
-                p("DiffuseColor", "Color", "", "A", vec![V::F64(r), V::F64(g), V::F64(b)]),
-                p("DiffuseFactor", "Number", "", "A", vec![V::F64(1.0)]),
-                p("Opacity", "Number", "", "A", vec![V::F64(mat.opacity as f64)]),
-                p("Shininess", "Number", "", "A", vec![V::F64(shin)]),
-                p("ShininessExponent", "Number", "", "A", vec![V::F64(shin)]),
-                p("ReflectionFactor", "Number", "", "A", vec![V::F64(mat.pbr.1 as f64)]),
-            ]),
+            props70(props),
         ]));
-        if let Some(file) = &mat.tex {
+        for (file, slot) in [(&mat.tex, "DiffuseColor"), (&mat.normal, "NormalMap")] {
+            let Some(file) = file else { continue };
             textures += 1;
             let (tid, vid) = (id(), id());
             let rel = format!("{tex_dir}/{file}");
@@ -533,7 +571,7 @@ pub fn write_fbx(m: &Model, path: &str, binary: bool) -> Result<FbxStats> {
                 n("Cropping", vec![V::I32(0), V::I32(0), V::I32(0), V::I32(0)], vec![]),
             ]));
             conns.push(n("C", vec![s("OO"), V::I64(vid), V::I64(tid)], vec![]));
-            conns.push(n("C", vec![s("OP"), V::I64(tid), V::I64(mid), s("DiffuseColor")], vec![]));
+            conns.push(n("C", vec![s("OP"), V::I64(tid), V::I64(mid), s(slot)], vec![]));
         }
     }
     for (model_id, list) in &uses {

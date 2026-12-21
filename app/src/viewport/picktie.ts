@@ -31,3 +31,11 @@ export function pickAmongTies(hits: readonly PickCandidate[]): number {
   }
   return best;
 }
+
+/**
+ * Whether a face nearer along the ray than a line's point hides it (#884). The slack is a sliver of the distance, so the
+ * edges of the very face that is hit (equal depth, give or take rounding) stay pickable while a far side of a box is not.
+ */
+export function edgeHidden(edgeDistance: number, faceDistance: number): boolean {
+  return edgeDistance - faceDistance > edgeDistance * 5e-4 + 1e-4;
+}

@@ -13,6 +13,10 @@ It's free.
 | **Windows, no installer** | the **portable ZIP**: unzip anywhere, open `SketchCraft.exe` | same as above |
 | **Linux** (x64 or arm64) | `.AppImage` (any distro), `.deb` or `.rpm`; pick `amd64` / `x86_64` for most PCs, `aarch64` / `arm64` for ARM machines | nothing special |
 
+On a Mac you can also use [Homebrew](https://brew.sh): `brew install --cask jasonsutter87/sketchcraft/sketchcraft`
+installs the app, and `brew install jasonsutter87/sketchcraft/sketchcraft-cli` the command-line version (Apple silicon
+only). The tap is updated from each release automatically.
+
 The website's **Try it** page runs SketchCraft in a browser tab with nothing to install. It has no plugin downloads and
 no Blender, and it reads only the files you open.
 
@@ -23,7 +27,7 @@ Microsoft yet; they only ask once.
 
 From version 0.3.3, SketchCraft updates itself. A few seconds after it opens,
 it checks for a new version and shows a card: **Update and restart**. Updates
-are checked before they install. **File › Check for updates…** looks right
+are checked before they install. **Help › Check for updates…** looks right
 away, and the bottom of the File menu shows the version you have.
 
 ## Your first model

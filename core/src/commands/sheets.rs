@@ -569,8 +569,12 @@ impl Engine {
                 if !self.model.sheets.contains_key(&sheet) {
                     bail!("no sheet {sheet}");
                 }
-                if anchors.len() < 2 || anchors.len() > MAX_DIM_ANCHORS {
-                    bail!("a dimension has 2 to {MAX_DIM_ANCHORS} anchors (two make one, more make a chain)");
+                match mode.unwrap_or_default() {
+                    DimMode::Angular if anchors.len() != 3 => bail!("an angular dimension has 3 anchors: the vertex, then a point on each ray"),
+                    DimMode::Radial | DimMode::Diameter if !(1..=2).contains(&anchors.len()) => bail!("a radial or diameter dimension has a curve anchor, then optionally a point that sets the leader's direction"),
+                    DimMode::Angular | DimMode::Radial | DimMode::Diameter => {}
+                    _ if anchors.len() < 2 || anchors.len() > MAX_DIM_ANCHORS => bail!("a dimension has 2 to {MAX_DIM_ANCHORS} anchors (two make one, more make a chain)"),
+                    _ => {}
                 }
                 let tol = tol.unwrap_or(1e-3);
                 if !(tol.is_finite() && tol > 0.0 && tol <= 1.0) {
@@ -594,6 +598,9 @@ impl Engine {
                 }
                 let made: Vec<Anchor> = anchors.iter().enumerate().map(|(i, a)| self.model.anchor_from(a, tol).map_err(|e| anyhow::anyhow!("anchor {i}: {e}"))).collect::<Result<_>>()?;
                 let d = Dimension { sheet, anchors: made, mode: mode.unwrap_or_default(), viewport, offset_mm: offset, style, text_override, made_by: self.made_by(), ..Default::default() };
+                if matches!(d.mode, DimMode::Radial | DimMode::Diameter) && !matches!(d.anchors[0].at, AnchorAt::CurveCenter(_)) {
+                    bail!("anchor 0 of a radial or diameter dimension is a {{\"curve\": id}} (an arc or circle)");
+                }
                 let measured = self.model.measure_dimension(&d);
                 let values: Vec<Option<f64>> = measured.segments.iter().map(|s| s.value).collect();
                 let id = self.model.new_id();
@@ -842,7 +849,7 @@ impl Engine {
                         // a dimension says what it measures now, and which of its anchors are broken (with where they were)
                         if let SheetItem::Known(ItemKind::Dimension(d)) = i {
                             let me = m.measure_dimension(d);
-                            let spans: Vec<Value> = me.segments.iter().map(|s| json!({"from": s.from, "to": s.to, "value_m": s.value, "text": s.value.map_or("?".to_string(), |v| crate::units::format(v, units))})).collect();
+                            let spans: Vec<Value> = me.segments.iter().map(|s| json!({"from": s.from, "to": s.to, "value_m": s.value, "text": s.value.map_or("?".to_string(), |v| crate::draft::dims::value_text(d.mode, v, units))})).collect();
                             let broken: Vec<Value> = m.broken_anchors(d).into_iter().map(|a| json!({"anchor": a, "last": d.anchors[a].last, "suggestions": m.anchors_at(DVec3::from(d.anchors[a].last), crate::anchors::REATTACH_TOL).into_iter().take(5).collect::<Vec<_>>()})).collect();
                             o.insert("measured".into(), json!({"spans": spans, "broken": broken, "attached": broken.is_empty()}));
                             // where its anchors are on the paper now (a broken one: where it last was), for the editor
@@ -876,7 +883,8 @@ impl Engine {
                 }
                 v
             }
-            Command::ExportSheets { path, format, sheet, project, pages, blueprint, notes, page } => {
+            Command::ExportSheets { path, format, sheet, project, pages, blueprint, notes, page, bleed_mm, crop_marks, bookmarks } => {
+                let pdf = crate::draft::pdf::PdfOpts { bleed_mm: bleed_mm.unwrap_or(0.0), crop_marks: crop_marks.unwrap_or(false), bookmarks: bookmarks.unwrap_or(true) };
                 if let Some(f) = format.as_deref().filter(|f| !matches!(f.to_ascii_lowercase().as_str(), "pdf" | "svg" | "dxf")) {
                     bail!("export_sheets writes pdf, svg or dxf (got {f:?})");
                 }
@@ -897,7 +905,7 @@ impl Engine {
                 if !specs.is_empty() || (m.sheets.is_empty() && saved.is_empty()) {
                     // the one-shot set: nothing saved
                     let paper = sheet.unwrap_or_else(|| "a3".into());
-                    let (n, warnings) = crate::layout::write_sheets_kept(m, &path, &paper, &project.unwrap_or_else(stem), specs.into_iter().cloned().collect(), blueprint.unwrap_or(false), &notes.unwrap_or_default(), true, page, Some(&self.drawings))?;
+                    let (n, warnings) = crate::layout::write_sheets_with(m, &path, &paper, &project.unwrap_or_else(stem), specs.into_iter().cloned().collect(), blueprint.unwrap_or(false), &notes.unwrap_or_default(), true, page, Some(&self.drawings), &pdf)?;
                     return Ok(json!({"path": path, "pages": n, "warnings": warnings}));
                 }
                 // from the saved sheets, in their order (or the ids given, in the order given)
@@ -913,18 +921,15 @@ impl Engine {
                 }
                 chosen.dedup();
                 let first = &m.sheets[&chosen[0]];
-                // the writer prints every page on one standard paper: refuse a set it would print wrongly, naming the sheets
+                // each page keeps its own paper (sizes and orientations can differ across a set); the set's paper, the
+                // first sheet's, only has to be a size the writer knows. Giving `sheet` prints every page on that one.
+                let forced = sheet.is_some();
                 let paper = match sheet {
                     Some(p) => p,
                     None => {
-                        let same = |a: &Paper, b: &Paper| (a.w_mm - b.w_mm).abs() < 0.5 && (a.h_mm - b.h_mm).abs() < 0.5;
                         let known = crate::layout::sheet_mm(&first.paper.name).ok().filter(|(w, h)| (w - first.paper.w_mm).abs() < 0.5 && (h - first.paper.h_mm).abs() < 0.5);
                         if known.is_none() {
-                            bail!("sheet {} is {} x {} mm ({}), not one of the standard sizes the writer knows (a4 to a0, letter, tabloid, arch a to e, ansi c to e); give `sheet` to print it on one of those", chosen[0], first.paper.w_mm, first.paper.h_mm, if first.paper.name.is_empty() { "custom" } else { &first.paper.name });
-                        }
-                        if let Some(odd) = chosen.iter().find(|id| !same(&m.sheets[*id].paper, &first.paper)) {
-                            let o = &m.sheets[odd];
-                            bail!("sheets {} and {} are different papers ({} x {} and {} x {} mm) and one PDF prints one size: export them separately with pages: [sheet ids], or give `sheet` to force one", chosen[0], odd, first.paper.w_mm, first.paper.h_mm, o.paper.w_mm, o.paper.h_mm);
+                            bail!("sheet {} is {} x {} mm ({}), not one of the standard sizes the writer knows (a4 to a0, letter, legal, tabloid, arch a to e, ansi c to e, portrait or landscape); give `sheet` to print it on one of those", chosen[0], first.paper.w_mm, first.paper.h_mm, if first.paper.name.is_empty() { "custom" } else { &first.paper.name });
                         }
                         first.paper.name.clone()
                     }
@@ -932,9 +937,12 @@ impl Engine {
                 let project = project.or_else(|| first.fields.get("project").cloned()).unwrap_or_else(stem);
                 let notes = notes.unwrap_or_else(|| first.fields.get("notes").map(|n| n.lines().map(str::to_string).collect()).unwrap_or_default());
                 let blueprint = blueprint.unwrap_or_else(|| first.fields.get("blueprint").is_some_and(|b| b == "true"));
-                let pages: Vec<PageSpec> = chosen.iter().map(|id| page_of(m, *id)).collect();
+                let mut pages: Vec<PageSpec> = chosen.iter().map(|id| page_of(m, *id)).collect();
+                if forced {
+                    pages.iter_mut().for_each(|p| p.size_mm = None);
+                }
                 // saved sheets are drawn as they are: an empty one stays empty
-                let (n, warnings) = crate::layout::write_sheets_kept(m, &path, &paper, &project, pages, blueprint, &notes, false, page, Some(&self.drawings))?;
+                let (n, warnings) = crate::layout::write_sheets_with(m, &path, &paper, &project, pages, blueprint, &notes, false, page, Some(&self.drawings), &pdf)?;
                 json!({"path": path, "pages": n, "paper": paper, "warnings": warnings})
             }
             other => unreachable!("command routed to the wrong group: {other:?}"),
@@ -968,7 +976,7 @@ pub(super) fn page_of(m: &Model, sheet: Id) -> PageSpec {
     let mut texts: Vec<(i32, Id, &Text)> = m.sheet_items.iter().filter_map(|(id, i)| if let SheetItem::Known(ItemKind::Text(t)) = &**i { (t.sheet == sheet).then_some((t.z, *id, t)) } else { None }).collect();
     texts.sort_by_key(|(z, id, _)| (*z, *id));
     let texts = texts.iter().map(|(_, _, t)| super::tables::text_draw(t)).collect();
-    PageSpec { title: s.name.clone(), viewports: vps.iter().map(|(_, _, v)| spec_of(m, v)).collect(), table: Vec::new(), dims, lines, texts, tables }
+    PageSpec { title: s.name.clone(), viewports: vps.iter().map(|(_, _, v)| spec_of(m, v)).collect(), table: Vec::new(), paper: None, size_mm: Some([s.paper.w_mm, s.paper.h_mm]), dims, lines, texts, tables }
 }
 
 /// The page description of an old-style viewport becomes a saved viewport. What the saved form has no field for

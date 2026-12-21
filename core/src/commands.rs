@@ -123,6 +123,7 @@ impl Command {
                 | Command::Volume { .. }
                 | Command::CheckSolid { .. }
                 | Command::PrintCheck { .. }
+                | Command::LintClearance { .. }
                 | Command::Photoreal { .. }
                 | Command::BlenderInfo { .. }
                 | Command::RenderBlender { .. }
@@ -192,12 +193,12 @@ impl Command {
                 | Command::FileStatus { .. }
                 | Command::ModelText
                 | Command::ExportObj { .. }
-                | Command::ExportGlb { .. }
+                | Command::ExportGlb { .. } | Command::ExportGltf { .. }
                 | Command::ExportWeb { .. }
                 | Command::ExportFbx { .. }
                 | Command::ExportStl { .. }
                 | Command::Export3mf { .. }
-                | Command::ExportDae { .. }
+                | Command::ExportDae { .. } | Command::ExportKmz { .. } | Command::Export3ds { .. } | Command::ExportUsdz { .. } | Command::SkpExportReport | Command::ExportSkp { .. }
                 | Command::ExportIfc { .. }
                 | Command::ExportSheets { .. }
                 | Command::SheetsInfo { .. }
@@ -962,6 +963,7 @@ impl Engine {
         let repair = model.repair_group_nesting();
         model.vet_pictures();
         model.vet_face_data();
+        model.vet_scene_state();
         model.vet_sheets();
         // a model over the size limits is restored for viewing and cutting down, like Open: the limits never block getting work back
         model.check_sane_with(false)?;
@@ -1025,7 +1027,9 @@ impl Engine {
             bail!(msg)
         };
         // the old one goes
-        let old: Vec<Id> = self.model.groups.iter().filter(|(_, g)| g.name.starts_with("Environment") && g.parent.is_none()).map(|(&k, _)| k).collect();
+        // Identify the generated environment by its "Environment" tag (set below), not by a name prefix,
+        // so a user's own top-level group merely named e.g. "Environment notes" is never unlocked and deleted (#846/#13).
+        let old: Vec<Id> = self.model.groups.iter().filter(|(_, g)| g.parent.is_none() && g.tag.as_deref() == Some("Environment")).map(|(&k, _)| k).collect();
         for g in &old {
             self.model.groups.get_mut(g).unwrap().locked = false;
         }
@@ -1145,7 +1149,7 @@ impl Engine {
         // else (repeat commands such as `array`, and anything an agent or a plugin runs) is held to MAX_GROWTH
         let grow_cap = if self.untrusted {
             crate::model::MAX_GROWTH
-        } else if matches!(cmd, Command::ImportObj { .. } | Command::ImportSkp { .. } | Command::ImportLayout { .. } | Command::ImportSketchcraft { .. } | Command::ImportDxf { .. } | Command::ImportDwg { .. } | Command::ImportFbx { .. } | Command::ImportIfc { .. } | Command::ImportCloud { .. } | Command::ImportScan { .. } | Command::TerrainGrid { .. } | Command::TerrainFromContours { .. } | Command::Open { .. }) {
+        } else if matches!(cmd, Command::ImportObj { .. } | Command::ImportStl { .. } | Command::Import3mf { .. } | Command::ImportSkp { .. } | Command::ImportLayout { .. } | Command::ImportSketchcraft { .. } | Command::ImportDxf { .. } | Command::ImportDwg { .. } | Command::ImportFbx { .. } | Command::ImportGltf { .. } | Command::ImportIfc { .. } | Command::ImportCloud { .. } | Command::ImportScan { .. } | Command::TerrainGrid { .. } | Command::TerrainFromContours { .. } | Command::Open { .. }) {
             crate::model::MAX_ENTITIES
         } else {
             crate::model::MAX_GROWTH
@@ -1437,7 +1441,7 @@ impl Engine {
                 Command::Text3d { .. } | Command::Subd { .. } | Command::CageEdit { .. } |
                 Command::Subdivide { .. } | Command::FlipEdge { .. } | Command::Bevel { .. } | Command::RoundCorner { .. } |
                 Command::Deform(..) | Command::Divide { .. } | Command::Slice { .. } | Command::Intersect { .. } | Command::Flip { .. } |
-                Command::Solid { .. } | Command::Volume { .. } | Command::FixModel { .. } | Command::Decimate { .. } | Command::CheckSolid { .. } | Command::PrintCheck { .. }
+                Command::Solid { .. } | Command::Volume { .. } | Command::FixModel { .. } | Command::Decimate { .. } | Command::CheckSolid { .. } | Command::PrintCheck { .. } | Command::MakeGear { .. } | Command::LintClearance { .. }
             ) => self.run_shape(c),
             c @ (
                 Command::RaiseWalls { .. } | Command::DoorSwing { .. } | Command::TerrainFromContours { .. } |
@@ -1476,7 +1480,7 @@ impl Engine {
             c @ (
                 Command::Photoreal { .. } | Command::Render { .. } | Command::Environment { .. } |
                 Command::BlenderInfo { .. } | Command::RenderBlender { .. } | Command::BlenderStatus { .. } | Command::BlenderStop |
-                Command::Sun { .. } | Command::AddLocation { .. } | Command::MapTile { .. } | Command::Thumbnail { .. } |
+                Command::Sun { .. } | Command::AddLocation { .. } | Command::SetLocation { .. } | Command::MapTile { .. } | Command::Thumbnail { .. } |
                 Command::SaveImage { .. } | Command::AnimRender { .. } | Command::AnimRenderStatus { .. } | Command::AnimRenderStop | Command::AnimRenderFrames { .. }
             ) => self.run_rendering(c),
             c @ (Command::ImportScan { .. } | Command::PhotoScanInfo { .. } | Command::PhotoScan { .. } | Command::PhotoScanStatus | Command::PhotoScanStop) => self.run_scanning(c),
@@ -1487,18 +1491,18 @@ impl Engine {
             c @ (Command::CutStock { .. } | Command::CutPlan { .. } | Command::ExportCutDiagrams { .. } | Command::ExportCutLabels { .. } | Command::ExportCutList { .. } | Command::CutPart { .. } | Command::ExportCnc { .. } | Command::Dado { .. } | Command::Rabbet { .. } | Command::Tenon { .. }) => self.run_woodworker(c),
             c @ (
                 Command::Guide { .. } | Command::Dimension { .. } | Command::DimensionEdit { .. } | Command::Text { .. } | Command::Units { .. } |
-                Command::ClearGuides { .. } | Command::ShowView { .. } | Command::SaveView { .. } |
+                Command::ClearGuides { .. } | Command::ShowView { .. } | Command::SaveView { .. } | Command::SceneState { .. } | Command::ShadowFlags { .. } |
                 Command::MatchPhoto { .. } | Command::DeleteView { .. } | Command::Parts { .. } | Command::Quantities { .. } | Command::PluginData { .. } | Command::PartsLayout { .. } | Command::LayOutParts { .. } |
                 Command::Info { .. } | Command::ProjectPhoto { .. } | Command::PhotoSolve { .. } |
                 Command::Finish { .. } | Command::Options { .. } | Command::Report { .. }
             ) => self.run_annotate(c),
             c @ (
-                Command::Save { .. } | Command::FileStatus { .. } | Command::ModelText | Command::Open { .. } | Command::ExportGlb { .. } | Command::ExportWeb { .. } | Command::ExportFbx { .. } | Command::ExportStl { .. } | Command::Export3mf { .. } |
+                Command::Save { .. } | Command::FileStatus { .. } | Command::ModelText | Command::Open { .. } | Command::ExportGlb { .. } | Command::ExportGltf { .. } | Command::ExportWeb { .. } | Command::ExportFbx { .. } | Command::ExportStl { .. } | Command::Export3mf { .. } |
                 Command::ImportDxf { .. } | Command::ImportDwg { .. } | Command::ExportDwg { .. } |
-                Command::ExportIfc { .. } | Command::ExportDae { .. } | Command::ExportDxf { .. } | Command::ExportViewDxf { .. } |
-                Command::ExportPdf { .. } | Command::ImportObj { .. } | Command::ImportSkp { .. } | Command::ImportLayout { .. } | Command::ImportSketchcraft { .. } |
+                Command::ExportIfc { .. } | Command::ExportDae { .. } | Command::ExportKmz { .. } | Command::Export3ds { .. } | Command::ExportUsdz { .. } | Command::SkpExportReport | Command::ExportSkp { .. } | Command::ExportDxf { .. } | Command::ExportViewDxf { .. } |
+                Command::ExportPdf { .. } | Command::ImportObj { .. } | Command::ImportStl { .. } | Command::Import3mf { .. } | Command::ImportSkp { .. } | Command::ImportLayout { .. } | Command::ImportSketchcraft { .. } |
                 Command::ImportCloud { .. } | Command::CloudData { .. } | Command::Cloud { .. } |
-                Command::ImportIfc { .. } | Command::ImportFbx { .. } | Command::ExportObj { .. }
+                Command::ImportIfc { .. } | Command::ImportFbx { .. } | Command::ImportGltf { .. } | Command::ExportObj { .. }
             ) => self.run_files(c),
             c @ (
                 Command::Plugins { .. } | Command::PluginEnable { .. } | Command::PluginNetwork { .. } | Command::PluginFetch { .. } | Command::InstallPlugin { .. } |
@@ -1586,10 +1590,16 @@ pub struct KnownLength {
 
 #[derive(serde::Serialize)]
 struct SunAt {
+    /// the true compass bearing of the sun (degrees clockwise from north), for showing the direction
     azimuth: f64,
+    /// where the sun sits in the model: the compass azimuth turned by the location's true north, so +Y need
+    /// not point north. This is what positions the sun in the scene and in a render.
+    scene_azimuth: f64,
     altitude: f64,
     lat: f64,
     lon: f64,
+    /// degrees clockwise from +Y to true north (0 when no location is set)
+    north: f64,
     /// false: no location set, so a default (40 N, 98 W) was used
     located: bool,
     utc_offset: f64,
@@ -1598,7 +1608,7 @@ struct SunAt {
 /// The real sun for the model's location at a local date ("2026-06-21") and time ("15:30").
 fn sun_at(model: &Model, date: Option<&str>, time: Option<&str>, utc_offset: Option<f64>) -> Result<SunAt> {
     let located = model.location.is_some();
-    let (lat, lon) = model.location.as_ref().map(|l| (l.lat, l.lon)).unwrap_or((40.0, -98.0));
+    let (lat, lon, north) = model.location.as_ref().map(|l| (l.lat, l.lon, l.north)).unwrap_or((40.0, -98.0, 0.0));
     let parts: Vec<&str> = date.unwrap_or("2026-06-21").split('-').collect();
     let num = |i: usize| parts.get(i).and_then(|s| s.trim().parse::<i64>().ok());
     let (Some(y), Some(mo), Some(da)) = (num(0), num(1), num(2)) else { bail!("date is year-month-day, like 2026-06-21") };
@@ -1610,13 +1620,45 @@ fn sun_at(model: &Model, date: Option<&str>, time: Option<&str>, utc_offset: Opt
     let m = hm.get(1).and_then(|s| s.trim().parse::<f64>().ok()).unwrap_or(0.0);
     let utc_offset = utc_offset.unwrap_or((lon / 15.0).round());
     let (azimuth, altitude) = crate::pt::solar_position(lat, lon, y as i32, mo as u32, da as u32, h + m / 60.0, utc_offset);
-    Ok(SunAt { azimuth, altitude, lat, lon, located, utc_offset })
+    // the sun's place in the model turns with true north, so +Y need not point north
+    let scene_azimuth = crate::geo::norm_north(azimuth + north);
+    Ok(SunAt { azimuth, scene_azimuth, altitude, lat, lon, north, located, utc_offset })
 }
 
-/// The sun for a sun-study frame: [azimuth, altitude] from the model's location.
+/// A scene's or the model's shadow date and time must be ones `sun` can read.
+pub(crate) fn check_sun_when(w: &crate::model::SunWhen) -> Result<()> {
+    // the reader stops at the first parts it needs, so anything after them would otherwise ride along unchecked
+    if w.date.len() > 32 || w.time.len() > 16 {
+        bail!("date is year-month-day, like 2026-06-21, and time is hours:minutes, like 15:30");
+    }
+    sun_at(&Model::default(), Some(&w.date), Some(&w.time), None).map(|_| ())
+}
+
+/// The sun for a sun-study frame: [azimuth, altitude] in model space (turned by true north) from the model's location.
 fn timeline_sun(model: &Model, date: &str, time: &str) -> Result<[f64; 2]> {
     let s = sun_at(model, Some(date), Some(time), None)?;
-    Ok([s.azimuth, s.altitude])
+    Ok([s.scene_azimuth, s.altitude])
+}
+
+#[cfg(test)]
+mod sun_tests {
+    use super::*;
+
+    #[test]
+    fn true_north_turns_the_scene_sun_but_not_the_compass_bearing() {
+        let mut m = Model::default();
+        crate::geo::set_location(&mut m, 37.8199, -122.4783, 0.0).unwrap(); // San Francisco, +Y north
+        let base = sun_at(&m, Some("2026-06-21"), Some("15:00"), Some(-7.0)).unwrap();
+        assert_eq!(base.scene_azimuth, base.azimuth, "no north turn: sun sits at its compass bearing");
+
+        // turn true north 90° clockwise of +Y: the sun's compass bearing is unchanged, but it sits 90° further
+        // around in the model
+        crate::geo::set_location(&mut m, 37.8199, -122.4783, 90.0).unwrap();
+        let turned = sun_at(&m, Some("2026-06-21"), Some("15:00"), Some(-7.0)).unwrap();
+        assert!((turned.azimuth - base.azimuth).abs() < 1e-9, "the real compass direction doesn't change");
+        assert!((turned.scene_azimuth - crate::geo::norm_north(base.azimuth + 90.0)).abs() < 1e-9);
+        assert_eq!(turned.north, 90.0);
+    }
 }
 
 /// Where a video's frames wait to be encoded (a session name is letters and digits only).

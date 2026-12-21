@@ -90,6 +90,7 @@ pub fn parse_model(text: &str, name: &str) -> Result<(Model, GroupRepair)> {
     let repair = m.repair_group_nesting();
     m.vet_pictures();
     m.vet_face_data();
+    m.vet_scene_state();
     m.check_sane_with(false)?;
     Ok((m, repair))
 }

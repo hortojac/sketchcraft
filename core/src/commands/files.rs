@@ -171,6 +171,7 @@ impl Engine {
                 let group_repair = opened.repair_group_nesting();
                 opened.vet_pictures();
                 opened.vet_face_data();
+                opened.vet_scene_state();
                 let sheets_clamped = opened.vet_sheets();
                 if self.untrusted && opened.size_estimate() > crate::model::MAX_MODEL_BYTES_UNTRUSTED {
                     bail!("{path} is a model of about {} MB; an agent or a plugin can open models up to {} MB (the person can open larger ones)", opened.size_estimate() >> 20, crate::model::MAX_MODEL_BYTES_UNTRUSTED >> 20);
@@ -193,6 +194,7 @@ impl Engine {
                 group_repair.add_to(&mut v);
                 v
             }
+            Command::ExportGltf { path, only } => json!({"path": path, "triangles": export::write_gltf_only(&self.model, &path, &only, true)?}),
             Command::ExportGlb { path, only } => json!({"path": path, "triangles": export::write_glb_only(&self.model, &path, &only)?}),
             Command::ExportWeb { path, title, background, auto_rotate, start, style, camera, controls, assets, file_only, dry_run } => {
                 let req = crate::webexport::Request { title: title.unwrap_or_default(), background, auto_rotate, start, style, camera, controls, file_only };
@@ -249,6 +251,27 @@ impl Engine {
                 json!({"path": path, "elements": crate::ifc::write_ifc(&self.model, &path, &project)?})
             }
             Command::ExportDae { path } => json!({"path": path, "triangles": crate::export2::write_dae(&self.model, &path)?}),
+            Command::ExportKmz { path } => json!({"path": path, "triangles": crate::export3::write_kmz(&self.model, &path)?}),
+            Command::Export3ds { path } => {
+                let (tris, parts, notes) = crate::export3::write_3ds(&self.model, &path)?;
+                json!({"path": path, "triangles": tris, "meshes": parts, "notes": notes})
+            }
+            Command::ExportUsdz { path } => json!({"path": path, "triangles": crate::export3::write_usdz(&self.model, &path)?}),
+            Command::SkpExportReport => {
+                if self.ctx.is_some() { bail!("Close the component before exporting a SketchUp copy."); }
+                json!({"report": crate::skp_export::report(&self.model)?})
+            }
+            Command::ExportSkp { path } => {
+                if self.ctx.is_some() { bail!("Close the component before exporting a SketchUp copy."); }
+                let dest = std::path::Path::new(&path);
+                if !dest.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("skp")) {
+                    bail!("Choose a file name ending in .skp.");
+                }
+                if dest.try_exists()? { bail!("Choose a new file name for the SketchUp copy. The existing file was left alone."); }
+                let bytes = crate::skp_export::encode(&self.model)?;
+                save_checked(dest, &bytes, Expect::Missing)?;
+                json!({"path": path, "bytes": bytes.len()})
+            }
             Command::ExportDxf { path } => json!({"path": path, "triangles": crate::export2::write_dxf(&self.model, &path)?}),
             Command::ExportViewDxf { path, view, camera, beyond } => {
                 let spec = crate::layout::ViewportSpec { view: view.unwrap_or_else(|| "iso".into()), camera, beyond, ..Default::default() };
@@ -277,6 +300,19 @@ impl Engine {
                 let p = path.as_deref().map(std::path::Path::new);
                 let label = name.or_else(|| p.and_then(|p| p.file_stem()).map(|s| tidy_name(&s.to_string_lossy()))).unwrap_or_else(|| "Imported".into());
                 let r = crate::import::import_obj(m, &text, p.and_then(|p| p.parent()), &label, up.eq_ignore_ascii_case("y"), scale, v3(at))?;
+                json!({"instance": r.instance, "component": r.component, "groups": r.groups, "faces": r.faces, "skipped": r.skipped})
+            }
+            Command::ImportStl { path, data, units, merge_coplanar, at, name } => {
+                let bytes = mesh_file_bytes("import_stl", "STL", data, &path)?;
+                let (_, per_metre) = crate::threemf::unit_scale(units.as_deref().unwrap_or("millimeter"), &m.units)?;
+                let label = name.or_else(|| path.as_deref().and_then(|p| std::path::Path::new(p).file_stem()).map(|s| tidy_name(&s.to_string_lossy()))).unwrap_or_else(|| "STL model".into());
+                let r = crate::importmesh::import_stl(m, &bytes, &label, 1.0 / per_metre, v3(at), merge_coplanar)?;
+                json!({"instance": r.instance, "component": r.component, "groups": r.groups, "faces": r.faces, "skipped": r.skipped})
+            }
+            Command::Import3mf { path, data, merge_coplanar, at, name } => {
+                let bytes = mesh_file_bytes("import_3mf", "3MF", data, &path)?;
+                let label = name.or_else(|| path.as_deref().and_then(|p| std::path::Path::new(p).file_stem()).map(|s| tidy_name(&s.to_string_lossy()))).unwrap_or_else(|| "3MF model".into());
+                let r = crate::importmesh::import_3mf(m, &bytes, &label, v3(at), merge_coplanar)?;
                 json!({"instance": r.instance, "component": r.component, "groups": r.groups, "faces": r.faces, "skipped": r.skipped})
             }
             Command::ImportSkp { path, data, at, name, top_level } => {
@@ -420,6 +456,24 @@ impl Engine {
                 let r = crate::ifcin::import(m, std::path::Path::new(&path))?;
                 json!({"group": r.group, "elements": r.elements, "faces": r.faces, "storeys": r.storeys, "schema": r.schema})
             }
+            Command::ImportGltf { path, data, at, name } => {
+                use base64::Engine as _;
+                use std::io::Read;
+                const MAX: u64 = 256 << 20;
+                let bytes = match (data, &path) {
+                    (Some(b64), _) if b64.len() as u64 <= MAX / 3 * 4 + 4 => base64::engine::general_purpose::STANDARD.decode(b64.trim())?,
+                    (Some(_), _) => bail!("glTF file exceeds 256 MB"),
+                    (None, Some(p)) => {
+                        let mut bytes = Vec::new();
+                        std::fs::File::open(p)?.take(MAX + 1).read_to_end(&mut bytes)?;
+                        bytes
+                    }
+                    _ => bail!("import_gltf needs a path or data"),
+                };
+                if bytes.len() as u64 > MAX { bail!("glTF file exceeds 256 MB"); }
+                let label = name.or_else(|| path.as_deref().and_then(|p| std::path::Path::new(p).file_stem()).map(|s| tidy_name(&s.to_string_lossy()))).unwrap_or_else(|| "glTF model".into());
+                crate::gltf::import(m, &bytes, &label, v3(at))?
+            }
             Command::ImportFbx { path, data, at, name } => {
                 use base64::Engine as _;
                 let bytes = match (data, &path) {
@@ -531,3 +585,20 @@ fn skp_report(r: &crate::skp::ImportSummary) -> Value {
         "skipped": skipped,
     })
 }
+
+/// The bytes of an STL or 3MF file: base64 `data`, or the file at `path` (refused over the size an import holds).
+fn mesh_file_bytes(cmd: &str, what: &str, data: Option<String>, path: &Option<String>) -> Result<Vec<u8>> {
+        use base64::Engine as _;
+        Ok(match (data, path) {
+            (Some(b64), _) if b64.len() as u64 > MAX_OBJ_BYTES / 3 * 4 + 4 => bail!("{what} file exceeds {} MB", MAX_OBJ_BYTES >> 20),
+            (Some(b64), _) => base64::engine::general_purpose::STANDARD.decode(b64.trim())?,
+            (None, Some(p)) => {
+                let len = std::fs::metadata(p)?.len();
+                if len > MAX_OBJ_BYTES {
+                    bail!("{p} is {} MB; SketchCraft imports {what} files up to {} MB", len >> 20, MAX_OBJ_BYTES >> 20);
+                }
+                std::fs::read(p)?
+            }
+            _ => bail!("{cmd} needs a path or data"),
+        })
+    }

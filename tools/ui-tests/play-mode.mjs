@@ -175,11 +175,14 @@ check(await until(async () => (await play((s) => s.body.z)) > 0.5), 'Space jumps
 check(await until(async () => (await play((s) => s.body.grounded)) === true), 'and you land');
 check(near(await play((s) => s.body.z), 0, 0.05), 'on the floor');
 
-// 9. look by dragging (pointer lock is not available headless), then walk the way you look
-const yaw0 = await play((s) => s.body.yaw);
+// 9. look by dragging, then walk the way you look. Some headless browsers grant pointer lock and some don't: with it,
+// every mouse move turns the view, so the yaw is read once the mouse is already down in the middle, and only the
+// drag itself is measured (not the move there from wherever the last click left it)
 const r = await p.locator('.viewport canvas').first().boundingBox();
 await p.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
 await p.mouse.down();
+await wait(100);
+const yaw0 = await play((s) => s.body.yaw);
 await p.mouse.move(r.x + r.width / 2 + 200, r.y + r.height / 2, { steps: 8 });
 await p.mouse.up();
 check(await until(async () => Math.abs((await play((s) => s.body.yaw)) - yaw0) > 0.2), 'the mouse turns the view');

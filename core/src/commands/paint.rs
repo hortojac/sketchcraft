@@ -7,8 +7,20 @@ impl Engine {
     pub(super) fn run_paint(&mut self, cmd: Command) -> Result<Value> {
         let m: &mut Model = active_model!(self);
         Ok(match cmd {
-            Command::Paint { ids, color, material, scope, through } => {
+            Command::Paint { ids, color, material, scope, through, back } => {
                 m.check_unlocked(&ids)?;
+                if back {
+                    if scope.as_deref().is_some_and(|s| s != "face") || through {
+                        bail!("back paint works on the faces given (scope face)");
+                    }
+                    let name = match (material, color) {
+                        (Some(name), _) => Some(name),
+                        (None, Some(c)) => Some(m.color_material(c)),
+                        _ => None,
+                    };
+                    m.paint_back_material(&ids, name.as_deref())?;
+                    return Ok(json!({"back_material": name}));
+                }
                 let spreads = scope.as_deref().is_some_and(|s| s != "face");
                 if !spreads && !through {
                     return Ok(match (material, color) {

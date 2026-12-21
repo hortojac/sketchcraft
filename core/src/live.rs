@@ -275,8 +275,18 @@ pub fn default_doc() -> PathBuf {
             return doc.clone();
         }
     }
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
+    let home = home_dir(std::env::var_os("HOME"), std::env::var_os("USERPROFILE"), cfg!(windows));
     doc_path(std::env::var_os("SKETCHCRAFT_DOC"), running_as_cargo_test(), home)
+}
+
+/// The person's home folder, from the environment. On Windows `USERPROFILE` is the real home and comes
+/// first: a Unix-style `HOME` is set there by Git for Windows, MSYS and many developer setups, often on
+/// another drive or with forward slashes, and preferring it put the Documents folder somewhere that
+/// doesn't exist, so every autosave failed with "The system cannot find the file specified" (#840).
+/// Everywhere else `HOME` is the home folder and `USERPROFILE` is only a fallback.
+pub fn home_dir(home: Option<std::ffi::OsString>, userprofile: Option<std::ffi::OsString>, windows: bool) -> Option<PathBuf> {
+    let (first, second) = if windows { (userprofile, home) } else { (home, userprofile) };
+    first.or(second).map(PathBuf::from)
 }
 
 impl Live {
@@ -1452,7 +1462,7 @@ impl Live {
             n += 1;
         };
         // whole or not at all: a crash or a full disk must not leave a half file that counts as a slot
-        if write_atomic(&target, &bytes).is_ok() {
+        if crate::safety::write_atomic_own(&target, &bytes).is_ok() {
             // a backup is as private as the model's own side files
             #[cfg(unix)]
             {
@@ -1548,7 +1558,7 @@ impl Live {
         let now = epoch(crate::clock::system_now());
         let n = old["saves"].as_u64().unwrap_or(0).saturating_add(1);
         let first = old["first"].as_u64().unwrap_or(now);
-        let _ = crate::safety::write_atomic(&p, json!({"saves": n, "first": first, "last": now}).to_string().as_bytes());
+        let _ = crate::safety::write_atomic_own(&p, json!({"saves": n, "first": first, "last": now}).to_string().as_bytes());
     }
 
     /// This is the person's own window: it tells them about agent changes (once), including ones made while
@@ -1873,5 +1883,20 @@ mod tests {
         assert_eq!(doc_path(Some("/x/y.sketchcraft".into()), true, None), PathBuf::from("/x/y.sketchcraft"));
         // and this very process is recognized as a test program
         assert!(running_as_cargo_test());
+    }
+
+    #[test]
+    fn windows_prefers_userprofile_over_a_unix_home() {
+        let home = || Some(std::ffi::OsString::from("/d/3dprinter"));
+        let profile = || Some(std::ffi::OsString::from(r"C:\Users\bern"));
+        // Windows: USERPROFILE is the real home; a stray Unix-style HOME must not win (#840)
+        assert_eq!(home_dir(home(), profile(), true), Some(PathBuf::from(r"C:\Users\bern")));
+        // elsewhere HOME is the home folder
+        assert_eq!(home_dir(home(), profile(), false), Some(PathBuf::from("/d/3dprinter")));
+        // each still falls back to the other when its first choice is missing
+        assert_eq!(home_dir(None, profile(), true), Some(PathBuf::from(r"C:\Users\bern")));
+        assert_eq!(home_dir(home(), None, true), Some(PathBuf::from("/d/3dprinter")));
+        assert_eq!(home_dir(None, profile(), false), Some(PathBuf::from(r"C:\Users\bern")));
+        assert_eq!(home_dir(None, None, true), None);
     }
 }

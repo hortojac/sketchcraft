@@ -330,7 +330,7 @@ fn vertex_colours_from_a_file_are_in_range() {
 }
 
 #[test]
-fn two_materials_of_one_colour_are_one_entry_in_the_obj_materials() {
+fn two_materials_of_one_colour_are_two_entries_in_the_obj_materials() {
     let dir = Tmp::new("mtl");
     let mut e = Engine::new();
     ok(&mut e, json!({"cmd": "rect", "from": [0, 0, 0], "to": [1, 1, 0]}));
@@ -340,5 +340,7 @@ fn two_materials_of_one_colour_are_one_entry_in_the_obj_materials() {
     let path = dir.path().join("m.obj");
     ok(&mut e, json!({"cmd": "export_obj", "path": path}));
     let mtl = std::fs::read_to_string(dir.path().join("m.mtl")).unwrap();
-    assert_eq!(mtl.matches("newmtl c_ff00ff").count(), 1, "{mtl}");
+    // each material keeps its own entry (by name), and no name is written twice
+    assert_eq!(mtl.matches("newmtl Pink\n").count(), 1, "{mtl}");
+    assert_eq!(mtl.matches("newmtl AlsoPink\n").count(), 1, "{mtl}");
 }

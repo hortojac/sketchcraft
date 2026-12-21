@@ -162,6 +162,7 @@ const WRITES: &[(&str, &str, &[&str])] = &[
     ("save", "path", &["sketchcraft"]),
     ("export_obj", "path", &["obj"]),
     ("export_glb", "path", &["glb"]),
+    ("export_gltf", "path", &["gltf"]),
     ("export_fbx", "path", &["fbx"]),
     ("export_stl", "path", &["stl"]),
     ("export_3mf", "path", &["3mf"]),
@@ -170,6 +171,10 @@ const WRITES: &[(&str, &str, &[&str])] = &[
     ("export_cut_list", "path", &["csv"]),
     ("export_cnc", "path", &["zip", "dxf"]),
     ("export_dae", "path", &["dae"]),
+    ("export_kmz", "path", &["kmz"]),
+    ("export_3ds", "path", &["3ds"]),
+    ("export_usdz", "path", &["usdz"]),
+    ("export_skp", "path", &["skp"]),
     ("export_dxf", "path", &["dxf"]),
     ("export_view_dxf", "path", &["dxf"]),
     ("export_dwg", "path", &["dwg"]),
@@ -195,7 +200,7 @@ const LIBRARY: [&str; 3] = ["library", "save_to_library", "library_add"];
 
 /// Commands that only change or inspect the model: safe for plugins.
 const MODEL: &[&str] = &[
-    "rect", "polygon", "polygons", "line", "circle", "torus", "arc", "spline", "bezier", "curve_points", "curve_edit", "make_faces", "flatten", "offset", "follow_me", "loft", "scad", "pushpull", "push_pull", "move", "rotate", "scale", "duplicate", "array", "delete", "reverse", "paint", "texture", "vertex_paint", "vertex_paint_clear", "vertex_colors", "begin_group", "end_group", "group", "faces", "triangles", "pick", "copy", "info", "parts", "quantities", "plugin_data", "parts_layout", "lay_out_parts", "cut_stock", "cut_part", "cut_plan", "dado", "rabbet", "tenon", "make_component", "place", "place_many", "path_points", "component_cuts", "component_face_me", "edit", "close", "explode", "components", "hide", "unhide", "tag", "tag_visible", "tag_lock", "tag_color", "tag_style", "edge_style", "hatch_pattern", "hatch_patterns", "rename_tag", "set_parent", "ungroup", "lock", "soften", "rename", "guide", "clear_guides", "units", "dimension", "dimension_edit", "text", "save_view", "show_view", "delete_view", "sheets", "sheet_add", "sheet_edit", "sheet_delete", "viewport_add", "viewport_edit", "viewport_look", "sheet_item_delete", "sheet_dim", "sheet_reattach", "sheet_line", "sheet_text", "sheet_table", "sheet_table_paste", "sheet_trim", "sheet_extend", "sheet_offset", "sheets_info", "drafting_status", "sheet_ir", "sheet_duplicate", "sheet_order", "viewport_points", "dimension_auto", "layout_preset", "render", "door_swing", "levels", "solid", "intersect", "flip", "section", "terrain_from_contours", "terrain_grid", "smoove", "stamp", "drape", "flip_edge", "match_photo", "set_attrs", "cloud_data", "cloud", "connected", "same_as", "entities", "select_loop", "select_ring", "select_grow", "insert_loop", "inset", "extrude_faces", "thicken", "joint_pushpull", "merge_vertices", "merge_by_distance", "collapse_edge", "dissolve", "knife", "resize", "section_plane", "section_edit", "section_off", "set_axes", "align_axes", "finish", "options", "report", "classify", "bevel", "round_corner", "divide", "slice", "material", "hdri", "hdri_info", "subd", "cage_edit", "subdivide", "timeline", "timeline_frames", "anim_key", "anim_clear", "anim_show", "anim_curve", "anim_range", "anim_info", "anim_eval", "weld", "explode_curve", "make_unique", "deform", "orient_faces", "fix_model", "decimate", "check_solid", "print_check", "text_3d", "text3d", "gif_frames", "trace_plan", "image_heights", "opacity", "environment", "sun", "volume", "wall", "wall_pull", "wall_info", "part_info", "rebuild", "profile_sweep", "railing", "opening", "opening_info", "opening_edit", "room_rect", "room_preview", "rooms", "stairs", "roof", "column", "insert", "assets", "raise_walls", "project_photo", "photo_solve", "purge", "texture_project", "texture_uv", "texture_paint_new", "texture_paint_stroke", "texture_paint_status", "texture_pixels", "floorplan_build", "room_info", "check",
+    "rect", "polygon", "polygons", "line", "circle", "torus", "arc", "spline", "bezier", "curve_points", "curve_edit", "make_faces", "flatten", "offset", "follow_me", "loft", "scad", "pushpull", "push_pull", "move", "rotate", "scale", "duplicate", "array", "delete", "reverse", "paint", "texture", "vertex_paint", "vertex_paint_clear", "vertex_colors", "begin_group", "end_group", "group", "faces", "triangles", "pick", "copy", "info", "parts", "quantities", "plugin_data", "parts_layout", "lay_out_parts", "cut_stock", "cut_part", "cut_plan", "dado", "rabbet", "tenon", "make_component", "place", "place_many", "path_points", "component_cuts", "component_face_me", "edit", "close", "explode", "components", "hide", "unhide", "tag", "tag_visible", "tag_lock", "tag_color", "tag_style", "edge_style", "hatch_pattern", "hatch_patterns", "rename_tag", "set_parent", "ungroup", "lock", "soften", "rename", "guide", "clear_guides", "units", "dimension", "dimension_edit", "text", "save_view", "scene_state", "shadow_flags", "show_view", "delete_view", "sheets", "sheet_add", "sheet_edit", "sheet_delete", "viewport_add", "viewport_edit", "viewport_look", "sheet_item_delete", "sheet_dim", "sheet_reattach", "sheet_line", "sheet_text", "sheet_table", "sheet_table_paste", "sheet_trim", "sheet_extend", "sheet_offset", "sheets_info", "drafting_status", "sheet_ir", "sheet_duplicate", "sheet_order", "viewport_points", "dimension_auto", "layout_preset", "render", "door_swing", "levels", "solid", "intersect", "flip", "section", "terrain_from_contours", "terrain_grid", "smoove", "stamp", "drape", "flip_edge", "match_photo", "set_attrs", "cloud_data", "cloud", "connected", "same_as", "entities", "select_loop", "select_ring", "select_grow", "insert_loop", "inset", "extrude_faces", "thicken", "joint_pushpull", "merge_vertices", "merge_by_distance", "collapse_edge", "dissolve", "knife", "resize", "section_plane", "section_edit", "section_off", "set_axes", "align_axes", "finish", "options", "report", "classify", "bevel", "round_corner", "divide", "slice", "material", "hdri", "hdri_info", "subd", "cage_edit", "subdivide", "timeline", "timeline_frames", "anim_key", "anim_clear", "anim_show", "anim_curve", "anim_range", "anim_info", "anim_eval", "weld", "explode_curve", "make_unique", "deform", "orient_faces", "fix_model", "decimate", "check_solid", "print_check", "make_gear", "lint_clearance", "text_3d", "text3d", "gif_frames", "trace_plan", "image_heights", "opacity", "environment", "sun", "set_location", "volume", "wall", "wall_pull", "wall_info", "part_info", "rebuild", "profile_sweep", "railing", "opening", "opening_info", "opening_edit", "room_rect", "room_preview", "rooms", "stairs", "roof", "column", "insert", "assets", "raise_walls", "project_photo", "photo_solve", "purge", "texture_project", "texture_uv", "texture_paint_new", "texture_paint_stroke", "texture_paint_status", "texture_pixels", "floorplan_build", "room_info", "check",
     "texture_position", "texture_frame", "uv_seam", "uv_unwrap", "uv_pack", "uv_lightmap", "uv_set", "uv_transform", "uv_info",
 ];
 
@@ -206,7 +211,7 @@ const MODEL: &[&str] = &[
 /// other network-reaching commands are the person's alone. An agent that wants a real site asks the person to add the
 /// location (Model > Add location), or imports terrain it already has as a file (`import_obj`, `terrain_from_contours`).
 const FILES: &[&str] = &[
-    "save", "open", "new", "export_obj", "export_glb", "export_fbx", "export_stl", "export_3mf", "export_cut_diagrams", "export_cut_labels", "export_cut_list", "export_cnc", "export_dae", "export_dxf", "export_view_dxf", "export_pdf", "export_ifc", "import_obj", "import_skp", "import_layout", "import_cloud", "import_dxf", "import_fbx", "export_sheets", "sheet_render", "blueprint", "photoreal", "thumbnail", "insert_file", "save_to_library", "library_add", "library", "save_image",
+    "save", "open", "new", "export_obj", "export_glb", "export_gltf", "export_fbx", "export_stl", "export_3mf", "export_cut_diagrams", "export_cut_labels", "export_cut_list", "export_cnc", "export_dae", "export_kmz", "export_3ds", "export_usdz", "export_skp", "export_dxf", "export_view_dxf", "export_pdf", "export_ifc", "import_obj", "import_stl", "import_3mf", "import_skp", "import_layout", "import_cloud", "import_dxf", "import_fbx", "import_gltf", "export_sheets", "sheet_render", "blueprint", "photoreal", "thumbnail", "insert_file", "save_to_library", "library_add", "library", "save_image",
 ];
 
 /// Commands only an agent may add to `MODEL`. `undo`/`redo` are not a plugin's: a plugin run is already one undo step
@@ -238,11 +243,20 @@ pub fn permits(caller: &Caller, cmd: &str) -> bool {
 /// curl take them), a pipe, a device.
 pub fn looks_remote(s: &str) -> bool {
     let t = s.trim();
-    if t.starts_with('|') || t.starts_with("\\\\.\\") || t.starts_with("\\\\?\\") {
+    // Pipes, and Windows UNC / device / verbatim paths: "\\server\share", "\\.\", "\\?\", and the
+    // forward-slash UNC form "//server/share". These can reach the network (SMB) when canonicalized.
+    if t.starts_with('|') || t.starts_with("\\\\") || t.starts_with("//") {
+        return true;
+    }
+    let b = t.as_bytes();
+    // A Windows drive-RELATIVE path ("c:file" — relative to the current directory on drive C) can escape
+    // confinement. A drive-ABSOLUTE path ("C:\dir" or "C:/dir") is a normal local path, left to the
+    // confinement check below. (#846/#1)
+    if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && b.get(2).map_or(true, |&c| c != b'\\' && c != b'/') {
         return true;
     }
     match t.find(':') {
-        // "C:\dir" is a drive; "http:", "pipe:", "file:", "concat:" are not files
+        // "http:", "pipe:", "file:", "concat:" are not files
         Some(i) if i > 1 => {
             let scheme = &t[..i];
             scheme.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+.-_".contains(c))
@@ -698,10 +712,13 @@ mod tests {
 
     #[test]
     fn remote_paths() {
-        for s in ["http://x/y.ts", "pipe:1", "concat:a|b", "file:///etc/passwd", "|cat", "tcp://1.2.3.4:5", "rtmp://a/b"] {
+        for s in ["http://x/y.ts", "pipe:1", "concat:a|b", "file:///etc/passwd", "|cat", "tcp://1.2.3.4:5", "rtmp://a/b",
+            // UNC / device shares and drive-relative paths (#846/#1)
+            "\\\\server\\share\\x.obj", "\\\\.\\PhysicalDrive0", "\\\\?\\C:\\x", "//server/share/x.obj", "c:relative.obj", "C:oops", "z:"] {
             assert!(looks_remote(s), "{s}");
         }
-        for s in ["/tmp/a.mp4", "C:\\Users\\a\\b.mp4", "rel/dir/x.obj", "a-b.mp4", "./x:y"] {
+        // drive-ABSOLUTE paths stay local (handled by confinement, not treated as remote)
+        for s in ["/tmp/a.mp4", "C:\\Users\\a\\b.mp4", "C:/Users/a/b.mp4", "rel/dir/x.obj", "a-b.mp4", "./x:y"] {
             assert!(!looks_remote(s), "{s}");
         }
     }
@@ -825,17 +842,17 @@ mod tests {
         for c in MODEL {
             assert!(seen.insert(*c), "{c} is in MODEL twice");
         }
-        let expected = "align_axes anim_clear anim_curve anim_show anim_eval anim_info anim_key anim_range arc array assets begin_group bevel bezier cage_edit check check_solid circle classify clear_guides close cloud cloud_data column component_cuts \
+        let expected = "lint_clearance make_gear align_axes anim_clear anim_curve anim_show anim_eval anim_info anim_key anim_range arc array assets begin_group bevel bezier cage_edit check check_solid circle classify clear_guides close cloud cloud_data column component_cuts \
             component_face_me components connected copy curve_edit curve_points cut_part cut_plan cut_stock dado decimate delete delete_view dimension deform dimension_auto dimension_edit divide door_swing drafting_status drape \
             duplicate edge_style edit end_group entities environment explode explode_curve faces finish fix_model flatten flip flip_edge floorplan_build follow_me gif_frames group guide image_heights \
             hatch_pattern hatch_patterns hide info insert intersect layout_preset levels line lock loft make_component make_unique match_photo \
             material hdri hdri_info lay_out_parts make_faces move offset opacity options orient_faces paint part_info parts parts_layout photo_solve pick place place_many polygon polygons plugin_data print_check path_points profile_sweep project_photo purge \
             push_pull quantities rabbet railing rebuild tenon opening opening_info opening_edit \
             pushpull raise_walls rect rename rename_tag render report resize reverse roof round_corner room_preview room_rect rooms rotate same_as room_info select_loop select_ring select_grow insert_loop inset extrude_faces thicken joint_pushpull merge_vertices merge_by_distance collapse_edge dissolve knife \
-            save_view scad scale section section_edit section_off section_plane set_attrs set_axes set_parent sheet_add sheet_delete sheet_dim \
+            save_view scene_state shadow_flags scad scale section section_edit section_off section_plane set_attrs set_axes set_parent sheet_add sheet_delete sheet_dim \
             sheet_duplicate sheet_edit sheet_extend sheet_ir sheet_item_delete sheet_line sheet_offset sheet_order sheet_reattach \
             sheet_table sheet_table_paste sheet_text sheet_trim sheets sheets_info show_view slice smoove soften solid spline stairs stamp subd \
-            subdivide sun tag tag_color tag_lock tag_style tag_visible terrain_from_contours terrain_grid text text3d text_3d texture texture_frame \
+            subdivide sun set_location tag tag_color tag_lock tag_style tag_visible terrain_from_contours terrain_grid text text3d text_3d texture texture_frame \
             texture_paint_new texture_paint_status texture_paint_stroke texture_pixels texture_position texture_project texture_uv \
             timeline timeline_frames torus trace_plan triangles ungroup unhide units uv_info uv_lightmap uv_pack uv_seam uv_set uv_transform uv_unwrap vertex_colors \
             vertex_paint vertex_paint_clear viewport_add viewport_edit viewport_look viewport_points volume wall wall_info wall_pull weld";

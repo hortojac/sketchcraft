@@ -164,7 +164,44 @@ impl Engine {
                 m.apply_view(&v);
                 serde_json::to_value(&v)?
             }
-            Command::SaveView { name, eye, target, fov, photo, style, section, camera_only, only } => {
+            Command::SceneState { sun_date, sun_time, active_tag, set_tag } => {
+                if sun_date.is_some() || sun_time.is_some() {
+                    let w = crate::model::SunWhen { date: sun_date.unwrap_or_else(|| "2026-06-21".into()), time: sun_time.unwrap_or_else(|| "15:00".into()) };
+                    crate::commands::check_sun_when(&w)?;
+                    m.sun_when = Some(w);
+                } else if !set_tag {
+                    m.sun_when = None;
+                }
+                if set_tag {
+                    if let Some(t) = &active_tag {
+                        if t.is_empty() || t.len() > 200 {
+                            bail!("a tag name is 1 to 200 characters");
+                        }
+                    }
+                    m.active_tag = active_tag;
+                }
+                json!({"sun": m.sun_when, "active_tag": m.active_tag})
+            }
+            Command::ShadowFlags { ids, cast, receive } => {
+                m.check_unlocked(&ids)?;
+                for id in &ids {
+                    if !(m.faces.contains_key(id) || m.edges.contains_key(id) || m.groups.contains_key(id) || m.instances.contains_key(id)) {
+                        bail!("no entity {id}");
+                    }
+                }
+                for id in &ids {
+                    let mut f = m.shadow_flags(*id);
+                    f.cast = cast.unwrap_or(f.cast);
+                    f.receive = receive.unwrap_or(f.receive);
+                    if f.cast && f.receive {
+                        m.shadows.remove(id);
+                    } else {
+                        m.shadows.insert(*id, f);
+                    }
+                }
+                json!({"shadows": ids.iter().map(|i| (i.to_string(), m.shadow_flags(*i))).collect::<std::collections::BTreeMap<_, _>>()})
+            }
+            Command::SaveView { name, eye, target, fov, photo, style, section, camera_only, only, axes, sun_date, sun_time, active_tag } => {
                 // an agent or a plugin keeps to a few hundred scenes and lists of what a scene shows that fit a
                 // model; every scene is copied into each undo step
                 if self.untrusted {
@@ -207,14 +244,34 @@ impl Engine {
                     None
                 } else {
                     section.or_else(|| {
-                        m.active_section.and_then(|id| m.sections.iter().find(|s| s.id == id)).map(|s| {
+                        m.active_sections.iter().find_map(|id| m.sections.iter().find(|s| s.id == *id)).map(|s| {
                             let (o, n) = (s.origin, s.normal);
                             [o[0], o[1], o[2], n[0], n[1], n[2]]
                         })
                     })
                 };
                 let style = if camera_only { None } else { style };
-                m.views.push(crate::model::View { name, eye, target, fov, photo, style, tags, hidden, section, only });
+                // the custom axes it was saved with: the caller's, or the model's own if it has moved them
+                let axes = if camera_only { None } else { axes.or(m.axes) };
+                // the same check `set_axes` makes (finite, two different directions); a good frame is kept exactly as
+                // given, so the scene brings back the very axes it saw (normalising again would move them by a bit)
+                if let Some([o, x, y]) = axes {
+                    crate::model::axes_frame(o, x, y)?;
+                }
+                if active_tag.as_ref().is_some_and(|t| t.is_empty() || t.len() > crate::model::MAX_TAG_NAME) {
+                    bail!("a tag name is 1 to {} characters", crate::model::MAX_TAG_NAME);
+                }
+                // the shadow date and time and the active tag it was saved with: the caller's, or the model's own
+                let sun = match (sun_date, sun_time) {
+                    (None, None) => m.sun_when.clone(),
+                    (d, t) => {
+                        let w = crate::model::SunWhen { date: d.unwrap_or_else(|| "2026-06-21".into()), time: t.unwrap_or_else(|| "15:00".into()) };
+                        crate::commands::check_sun_when(&w)?;
+                        Some(w)
+                    }
+                };
+                let (sun, active_tag) = if camera_only { (None, None) } else { (sun, active_tag.or_else(|| m.active_tag.clone())) };
+                m.views.push(crate::model::View { name, eye, target, fov, photo, style, tags, hidden, section, only, axes, sun, active_tag });
                 json!({})
             }
             Command::MatchPhoto { name, width, height, red, green, blue, origin, distance, photo, known, measure } => {
@@ -255,7 +312,7 @@ impl Engine {
                     measured.push(json!({"dimension": id, "length": round(a.distance(b)), "from": a.to_array().map(round), "to": b.to_array().map(round)}));
                 }
                 m.views.retain(|v| v.name != name);
-                m.views.push(crate::model::View { name: name.clone(), eye: eye.to_array(), target: target.to_array(), fov: cam.fov, photo, style: None, tags: None, hidden: None, section: None, only: None });
+                m.views.push(crate::model::View { name: name.clone(), eye: eye.to_array(), target: target.to_array(), fov: cam.fov, photo, style: None, tags: None, hidden: None, section: None, only: None, axes: None, sun: None, active_tag: None });
                 json!({"view": name, "eye": eye.to_array(), "target": target.to_array(), "fov": cam.fov, "distance": round(distance), "measured": measured, "raised": round(up.z)})
             }
             Command::DeleteView { name } => {

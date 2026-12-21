@@ -1397,6 +1397,32 @@ fn a_model_over_the_limit_opens_and_can_be_cut_down() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// #71: a model over the old 2 million limit but under the current one opens whole (not flagged oversize), and the memory
+/// guard (the byte budget) still sits above what the entity limit can reach, so the count can't be a way round it.
+#[test]
+fn a_model_between_the_old_and_new_entity_limit_opens() {
+    use sketchcraft::model::{Model, Vertex, MAX_ENTITIES, MAX_MODEL_BYTES};
+    const OLD_LIMIT: usize = 2_000_000;
+    assert!(MAX_ENTITIES > OLD_LIMIT);
+    assert!(MAX_MODEL_BYTES <= 512 << 20, "the byte cap is kept");
+    assert!(MAX_ENTITIES * 100 < MAX_MODEL_BYTES, "the entity limit is reachable inside the byte budget");
+    let dir = scratch("between-limits");
+    let doc = dir.join("live.sketchcraft");
+    let mut m = Model::default();
+    let g = m.begin_group("Big".into());
+    let n = OLD_LIMIT + 100_000;
+    for i in 0..n {
+        m.vertices.insert((1000 + i) as sketchcraft::Id, Vertex { p: glam::DVec3::new(i as f64, 0.0, 0.0), group: Some(g) });
+    }
+    m.next_id = (1000 + n) as sketchcraft::Id;
+    m.active_group = None;
+    std::fs::write(&doc, serde_json::to_vec(&m).unwrap()).unwrap();
+    let live = Live::open(doc.clone());
+    assert!(!live.engine.oversize, "opened whole under the new limit");
+    assert!(live.engine.model.entity_count() > OLD_LIMIT);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// R4-MBK-004: one command can't add a million entities (the per-command limit), whatever it is.
 #[test]
 fn one_command_cannot_add_more_than_the_growth_limit() {

@@ -11,18 +11,20 @@ const inTauri = "__TAURI_INTERNALS__" in window;
 const nonEmpty = (v: string | null) => v?.trim() || null;
 
 export async function pickOpen(): Promise<string | null> {
-  if (!inTauri) return nonEmpty(await ask("Open which file?", "", "The full path on this computer: .sketchcraft, .skp, .layout, .dwg, .dxf, .ifc, .fbx, .obj, or a .ply / .las / .xyz / .pts scan."));
+  if (!inTauri) return nonEmpty(await ask("Open which file?", "", "The full path on this computer: .sketchcraft, .skp, .layout, .dwg, .dxf, .ifc, .gltf, .glb, .fbx, .obj, .stl, .3mf, or a .ply / .las / .xyz / .pts scan."));
   const r = await open({
     multiple: false,
     filters: [
-      { name: "Models, drawings and scans", extensions: ["sketchcraft", "skp", "layout", "dwg", "dxf", "ifc", "fbx", "obj", "ply", "las", "xyz", "pts"] },
+      { name: "Models, drawings and scans", extensions: ["sketchcraft", "skp", "layout", "dwg", "dxf", "ifc", "gltf", "glb", "fbx", "obj", "stl", "3mf", "ply", "las", "xyz", "pts"] },
       { name: "SketchCraft", extensions: ["sketchcraft"] },
       { name: "SketchUp", extensions: ["skp"] },
       { name: "SketchUp LayOut", extensions: ["layout"] },
       { name: "AutoCAD (DWG, DXF)", extensions: ["dwg", "dxf"] },
       { name: "IFC (Revit, ArchiCAD, BIM)", extensions: ["ifc"] },
+      { name: "glTF 2.0", extensions: ["gltf", "glb"] },
       { name: "FBX (binary)", extensions: ["fbx"] },
       { name: "OBJ", extensions: ["obj"] },
+      { name: "STL and 3MF (3D printing)", extensions: ["stl", "3mf"] },
       { name: "Point clouds (PLY, LAS, XYZ, PTS, TXT)", extensions: ["ply", "las", "laz", "xyz", "pts", "txt"] },
     ],
   });

@@ -90,6 +90,11 @@ pub struct PageSpec {
     pub viewports: Vec<ViewportSpec>,
     /// a table on the page (first row is the header), e.g. a schedule
     pub table: Vec<Vec<String>>,
+    /// this page's paper when it differs from the set's ("a4", "a3 portrait", "letter landscape"...); none: the set's
+    pub paper: Option<String>,
+    /// this page's paper in millimetres (a saved sheet's own size, custom ones too); set when a saved sheet is exported
+    #[serde(skip)]
+    pub size_mm: Option<[f64; 2]>,
     /// saved dimensions worked out against the live model (set when a saved sheet is exported; never in a command)
     #[serde(skip)]
     pub dims: Vec<crate::draft::dims::DimDraw>,
@@ -148,9 +153,15 @@ pub fn write_sheets_notes(m: &Model, path: &str, sheet: &str, project: &str, pag
 /// `write_sheets_notes`, taking drawings kept in `cache` (the engine's) and keeping the ones it draws.
 #[allow(clippy::too_many_arguments)]
 pub fn write_sheets_kept(m: &Model, path: &str, sheet: &str, project: &str, pages: Vec<PageSpec>, blueprint: bool, notes: &[String], fill: bool, page: Option<usize>, cache: Option<&crate::draft::cache::Drawings>) -> Result<(usize, Vec<String>)> {
+    write_sheets_with(m, path, sheet, project, pages, blueprint, notes, fill, page, cache, &crate::draft::pdf::PdfOpts::default())
+}
+
+/// `write_sheets_kept`, with the PDF's bleed, crop marks and bookmarks (`pdf`; a `.svg` or `.dxf` ignores them).
+#[allow(clippy::too_many_arguments)]
+pub fn write_sheets_with(m: &Model, path: &str, sheet: &str, project: &str, pages: Vec<PageSpec>, blueprint: bool, notes: &[String], fill: bool, page: Option<usize>, cache: Option<&crate::draft::cache::Drawings>, pdf: &crate::draft::pdf::PdfOpts) -> Result<(usize, Vec<String>)> {
     let mut doc = crate::draft::sheet::build_opts(m, sheet, project, pages, blueprint, notes, &today(), fill, crate::draft::sheet::Opts { cache, ..Default::default() })?;
     doc.lang = locale_lang();
-    write_doc(&doc, path, page)?;
+    write_doc_with(&doc, path, page, pdf)?;
     Ok((doc.pages.len(), export_warnings(&doc, path, page)))
 }
 
@@ -215,6 +226,11 @@ fn locale_lang() -> String {
 
 /// A built set to a file, by its extension: PDF (every page), SVG or DXF (one page).
 pub fn write_doc(doc: &Doc, path: &str, page: Option<usize>) -> Result<()> {
+    write_doc_with(doc, path, page, &crate::draft::pdf::PdfOpts::default())
+}
+
+/// `write_doc`, with the PDF's bleed, crop marks and bookmarks.
+pub fn write_doc_with(doc: &Doc, path: &str, page: Option<usize>, pdf: &crate::draft::pdf::PdfOpts) -> Result<()> {
     let ext = std::path::Path::new(path).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     let bytes: Vec<u8> = match ext.as_str() {
         "svg" | "dxf" => {
@@ -222,7 +238,7 @@ pub fn write_doc(doc: &Doc, path: &str, page: Option<usize>) -> Result<()> {
             let Some(p) = n.checked_sub(1).and_then(|i| doc.pages.get(i)) else { bail!("there is no page {n} (the set has {})", doc.pages.len()) };
             if ext == "svg" { crate::draft::svg::page(p).into_bytes() } else { crate::draft::dxf::page(p).into_bytes() }
         }
-        _ => crate::draft::pdf::write(doc)?,
+        _ => crate::draft::pdf::write_opts(doc, pdf)?,
     };
     if let Some(dir) = std::path::Path::new(path).parent() {
         std::fs::create_dir_all(dir).ok();

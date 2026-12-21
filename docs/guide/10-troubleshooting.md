@@ -44,7 +44,7 @@ work, so SketchCraft skips it. Your earlier steps are still there.
 **Where are my files?** Wherever you saved them. SketchCraft's own folder is
 `Documents/SketchCraft`: the live model, themes and plugins.
 
-**How do I update?** It updates itself from 0.3.3; **File › Check for updates…**
+**How do I update?** It updates itself from 0.3.3; **Help › Check for updates…**
 checks now. The portable Windows ZIP points you to the new ZIP instead.
 
 **Something's wrong.** Please [open an issue](https://github.com/jasonsutter87/sketchcraft/issues)

@@ -10,11 +10,11 @@ import { hasFilePath, MAX_CMD_BYTES, OP_FRAME_BYTES, type Cmd } from "./wire";
 
 /** The commands that do not change the model (the complement of `mutates()`, which tests/group-filter.test.ts keeps in step). */
 export const NON_MODEL: ReadonlySet<string> = new Set([
-  "faces", "triangles", "volume", "check_solid", "print_check", "photoreal", "blender_info", "render_blender", "blender_status", "blender_stop", "photo_scan_info", "photo_scan", "photo_scan_status", "photo_scan_stop", "save_image", "sun", "library", "thumbnail",
+  "faces", "triangles", "volume", "check_solid", "lint_clearance", "print_check", "photoreal", "blender_info", "render_blender", "blender_status", "blender_stop", "photo_scan_info", "photo_scan", "photo_scan_status", "photo_scan_stop", "save_image", "sun", "library", "thumbnail",
   "save_to_library", "library_add", "reveal", "skins", "save_skin", "report", "options", "cloud_data", "connected", "select_loop", "select_ring", "select_grow", "same_as", "entities", "section",
   "info", "parts", "quantities", "parts_layout", "cut_plan", "export_cut_diagrams", "export_cut_labels", "export_cut_list", "export_cnc", "lay_out_parts", "room_info", "plugins", "plugin_enable", "plugin_network",
   "plugin_fetch", "map_tile", "install_plugin", "pack_plugin", "community_preview", "community_pack", "curve_points", "plugin_sample", "remove_plugin", "plugin_library", "plugin_library_install", "plugin_library_picture", "warehouse", "warehouse_get", "warehouse_picture", "save_text", "components", "pick",
-  "begin_batch", "end_batch", "render", "save", "file_status", "model_text", "export_obj", "export_glb", "export_web", "export_fbx", "export_stl", "export_3mf", "export_dae", "export_ifc", "export_sheets",
+  "begin_batch", "end_batch", "render", "save", "file_status", "model_text", "export_obj", "export_glb", "export_gltf", "export_web", "export_fbx", "export_stl", "export_3mf", "export_dae", "export_kmz", "export_3ds", "export_usdz", "skp_export_report", "export_skp", "export_ifc", "export_sheets",
   "sheets_info", "viewport_points", "sheet_render", "sheet_ir", "drafting_status", "hatch_patterns", "blueprint", "levels", "animate", "timeline_frames", "anim_info", "anim_show", "anim_curve",
   "anim_eval", "anim_render", "anim_render_status", "anim_render_stop", "anim_render_frames", "video_frame", "video_finish", "gif_frames", "trace_plan", "image_heights", "flipbook_export",
   "export_dwg", "export_dxf", "export_view_dxf", "export_pdf", "assets", "wall_info", "part_info", "opening_info", "room_preview", "rooms", "check", "texture_uv", "vertex_colors", "texture_frame", "uv_info",

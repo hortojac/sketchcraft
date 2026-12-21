@@ -1054,7 +1054,7 @@ impl Model {
             let uv2 = lanes_uv2.filter(|_| flags & 2 != 0).map(|o| FaceUv { outer: two(o), holes: vec![] });
             let vcol = lanes_vcol.filter(|_| flags & 4 != 0).map(|o| FaceColors { outer: poly.corners.iter().map(|c| [at(c)[o], at(c)[o + 1], at(c)[o + 2], at(c)[o + 3]].map(|x| x.clamp(0.0, 1.0))).collect(), holes: vec![] });
             actual += drawn;
-            let face = Face { outer: ids.clone(), holes: vec![], material, group, hidden, tex, uv, vcol, uv2 };
+            let face = Face { outer: ids.clone(), holes: vec![], material, back_material: None, group, hidden, tex, uv, vcol, uv2 };
             let fid = self.new_id();
             self.faces.insert(fid, face);
             for i in 0..ids.len() {

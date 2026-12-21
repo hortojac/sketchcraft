@@ -87,7 +87,14 @@ pub fn build_opts_size(m: &Model, sw: f64, sh: f64, project: &str, mut pages: Ve
     pens.world = Some(o.cache.map_or_else(Default::default, |c| c.world()));
     let total = o.total.unwrap_or(pages.len());
     let mut doc = Doc { title: project.to_string(), lang: String::new(), pages: Vec::new() };
+    let set_size = (sw, sh);
     for (pi, page) in pages.iter_mut().enumerate() {
+        // a page may be on paper of its own (a size or an orientation different from the set's)
+        let (sw, sh) = match (&page.paper, page.size_mm) {
+            (Some(name), _) => sheet_mm(name)?,
+            (None, Some([w, h])) if w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 => (w, h),
+            _ => set_size,
+        };
         place(&mut page.viewports, sw, sh);
         let mut cv = Cv::new(sh);
         // sheet border

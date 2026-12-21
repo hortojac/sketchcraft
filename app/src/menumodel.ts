@@ -14,7 +14,7 @@ import { PLUGINS_UI } from "./pluginsui";
 export type MenuItem =
   | { sep: true }
   /** runs an action. `label` is a message id (locale-en.ts), `text` a name that is the same in every language. */
-  | { id: string; label?: string; text?: string; kind?: "check" | "radio"; tool?: boolean; /** a key shown beside it when the shortcuts list has none (the Key menu's, which the animation handles itself) */ hint?: string }
+  | { id: string; label?: string; text?: string; title?: string; kind?: "check" | "radio"; tool?: boolean; /** a key shown beside it when the shortcuts list has none (the Key menu's, which the animation handles itself) */ hint?: string }
   | { label: string; items: MenuItem[] }
   /** items that come and go: the commands of the plugins that are on */
   | { slot: "plugins" };
@@ -34,11 +34,16 @@ const tool = (name: string, label = `tool.${name}`): MenuItem => ({ id: `tool:${
 /** the formats of File > Export: [engine format, name]; the same name in every language */
 export const EXPORT_FORMATS: [string, string][] = [
   ["glb", "glTF (.glb)…"],
+  ["gltf", "glTF (.gltf)…"],
   ["fbx", "FBX (.fbx)…"],
   ["obj", "OBJ…"],
   ["stl", "STL (mm)…"],
   ["3mf", "3MF (mm)…"],
+  ["skp", "SketchUp (.skp)…"],
   ["dae", "Collada (.dae)…"],
+  ["kmz", "Google Earth (.kmz)…"],
+  ["3ds", "3D Studio (.3ds)…"],
+  ["usdz", "USDZ (.usdz)…"],
   ["dxf", "3D DXF (mm)…"],
   ["dwg", "DWG (AutoCAD)…"],
   ["ifc", "IFC (BIM)…"],

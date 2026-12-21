@@ -19,6 +19,8 @@ pub struct Mesh<'a> {
     seen: std::collections::HashSet<Vec<Id>>,
     pub faces: usize,
     pub skipped: usize,
+    /// the back material the next faces get (an import that knows both sides of a face)
+    pub back: Option<String>,
 }
 
 /// Points closer than this (meters) become one vertex.
@@ -27,7 +29,15 @@ const CELL: f64 = 1e-5;
 impl<'a> Mesh<'a> {
     /// Build into `m` (its existing contents aren't welded to).
     pub fn new(m: &'a mut Model, group: Option<Id>) -> Self {
-        Mesh { m, group, points: HashMap::new(), edges: HashMap::new(), seen: Default::default(), faces: 0, skipped: 0 }
+        Mesh { m, group, points: HashMap::new(), edges: HashMap::new(), seen: Default::default(), faces: 0, skipped: 0, back: None }
+    }
+
+    /// Start an independent mesh without smoothing all preceding groups again.
+    /// Keep the edge map for the single smoothing pass in finish().
+    pub(crate) fn start_group(&mut self, group: Id) {
+        self.group = Some(group);
+        self.points.clear();
+        self.seen.clear();
     }
 
     /// An error once there is more in the model than it may hold: an import says so right away, instead of building all of
@@ -135,7 +145,7 @@ impl<'a> Mesh<'a> {
             let at = |r: &Vec<Id>| r.iter().map(|v| f(self.m.vertices[v].p)).collect::<Vec<_>>();
             crate::model::FaceUv { outer: at(&ring), holes: holes.iter().map(at).collect() }
         });
-        self.m.faces.insert(id, Face { outer: ring, holes, material, group: self.group, hidden, tex: None, uv, vcol: None, uv2: None });
+        self.m.faces.insert(id, Face { outer: ring, holes, material, back_material: self.back.clone(), group: self.group, hidden, tex: None, uv, vcol: None, uv2: None });
         self.faces += 1;
     }
 

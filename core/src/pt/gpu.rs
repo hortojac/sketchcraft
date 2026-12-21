@@ -154,7 +154,7 @@ impl Gpu {
             return None;
         }
         let nodes: Vec<[f32; 4]> = s.bvh.nodes.iter().flat_map(|n| [v4(n.b.lo, bits(n.start)), v4(n.b.hi, bits(n.count))]).collect();
-        let tris: Vec<[f32; 4]> = s.bvh.tris.iter().flat_map(|t| [v4(t.a, bits(t.mat)), v4(t.e1, 0.0), v4(t.e2, 0.0)]).collect();
+        let tris: Vec<[f32; 4]> = s.bvh.tris.iter().flat_map(|t| [v4(t.a, bits(t.mat)), v4(t.e1, 0.0), v4(t.e2, 0.0), v4(t.ns[0], 0.0), v4(t.ns[1], 0.0), v4(t.ns[2], 0.0), v4(t.tint[0], 0.0), v4(t.tint[1], 0.0), v4(t.tint[2], 0.0)]).collect();
         // the textures' places come after the materials (6 entries each) in the same table
         let first = s.mats.len() as u32 * 6;
         let tex = |i: Option<usize>| bits(i.map_or(NONE, |i| first + i as u32));
@@ -300,9 +300,17 @@ fn check_scene() -> Scene {
     let quad = |a: [f32; 3], e1: [f32; 3], e2: [f32; 3], mat: u32| {
         let (a, e1, e2) = (Vec3::from(a), Vec3::from(e1), Vec3::from(e2));
         let n = e1.cross(e2).normalize();
-        [Tri { a, e1, e2: e1 + e2, n, mat }, Tri { a, e1: e1 + e2, e2, n, mat }]
+        [Tri::flat(a, e1, e1 + e2, n, mat), Tri::flat(a, e1 + e2, e2, n, mat)]
     };
     let mat = |kind, color: [f32; 3], rough, metal| Mat { kind, color: color.into(), rough, metal, tex: None, maps: None };
+    // the floor has soft corners and a vertex-colour tint, so the card's blending of both is compared too
+    let soft = |mut t: Tri| {
+        if t.mat == 0 {
+            t.ns = [t.n, (t.n + Vec3::new(0.5, 0.2, 0.0)).normalize(), (t.n + Vec3::new(-0.2, 0.5, 0.0)).normalize()];
+            t.tint = [Vec3::ONE, Vec3::new(1.0, 0.4, 0.4), Vec3::new(0.5, 0.8, 1.0)];
+        }
+        t
+    };
     let mut wall = mat(Kind::Paint, [0.5; 3], 0.6, 0.0);
     wall.tex = Some((0, Vec3::Y, Vec3::Z, Vec3::ZERO, 1.5, 1.0));
     Scene {
@@ -315,7 +323,10 @@ fn check_scene() -> Scene {
                 quad([0.5, 0.5, 0.0], [2.0, 0.0, 0.0], [0.0, 0.0, 2.0], 3),
                 quad([-2.0, 0.0, 1.0], [0.6, 0.0, 0.0], [0.0, 0.6, 0.0], 4),
             ]
-            .concat(),
+            .concat()
+            .into_iter()
+            .map(soft)
+            .collect(),
         ),
         mats: vec![mat(Kind::Paint, [0.7, 0.4, 0.3], 0.8, 0.0), wall, mat(Kind::Metal, [0.8, 0.7, 0.5], 0.3, 1.0), mat(Kind::Glass, [0.6, 0.7, 0.8], 0.1, 0.0), mat(Kind::Light, [1.0, 0.9, 0.7], 0.6, 0.0)],
         textures: vec![Texture { w: 2, h: 2, px: vec![Vec3::new(0.8, 0.1, 0.1), Vec3::new(0.1, 0.8, 0.1), Vec3::new(0.1, 0.1, 0.8), Vec3::splat(0.6)] }],
