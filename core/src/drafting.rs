@@ -569,6 +569,14 @@ pub enum DimMode {
     Horizontal,
     Vertical,
     Baseline,
+    /// three anchors: the vertex, then a point on each ray; the value is degrees. `offset_mm` is the arc's radius on
+    /// paper; a negative one measures the other (reflex) side
+    Angular,
+    /// a `curve` anchor (an arc or circle), then optionally a point that sets the leader's direction; the value is
+    /// the radius. `offset_mm` is how far the leader runs past the curve
+    Radial,
+    /// like `Radial`, drawn across the whole circle; the value is the diameter
+    Diameter,
 }
 
 /// A dimension attached to the model: two anchors make one, more make a chain. The value is never stored.

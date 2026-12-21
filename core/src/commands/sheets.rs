@@ -569,8 +569,12 @@ impl Engine {
                 if !self.model.sheets.contains_key(&sheet) {
                     bail!("no sheet {sheet}");
                 }
-                if anchors.len() < 2 || anchors.len() > MAX_DIM_ANCHORS {
-                    bail!("a dimension has 2 to {MAX_DIM_ANCHORS} anchors (two make one, more make a chain)");
+                match mode.unwrap_or_default() {
+                    DimMode::Angular if anchors.len() != 3 => bail!("an angular dimension has 3 anchors: the vertex, then a point on each ray"),
+                    DimMode::Radial | DimMode::Diameter if !(1..=2).contains(&anchors.len()) => bail!("a radial or diameter dimension has a curve anchor, then optionally a point that sets the leader's direction"),
+                    DimMode::Angular | DimMode::Radial | DimMode::Diameter => {}
+                    _ if anchors.len() < 2 || anchors.len() > MAX_DIM_ANCHORS => bail!("a dimension has 2 to {MAX_DIM_ANCHORS} anchors (two make one, more make a chain)"),
+                    _ => {}
                 }
                 let tol = tol.unwrap_or(1e-3);
                 if !(tol.is_finite() && tol > 0.0 && tol <= 1.0) {
@@ -594,6 +598,9 @@ impl Engine {
                 }
                 let made: Vec<Anchor> = anchors.iter().enumerate().map(|(i, a)| self.model.anchor_from(a, tol).map_err(|e| anyhow::anyhow!("anchor {i}: {e}"))).collect::<Result<_>>()?;
                 let d = Dimension { sheet, anchors: made, mode: mode.unwrap_or_default(), viewport, offset_mm: offset, style, text_override, made_by: self.made_by(), ..Default::default() };
+                if matches!(d.mode, DimMode::Radial | DimMode::Diameter) && !matches!(d.anchors[0].at, AnchorAt::CurveCenter(_)) {
+                    bail!("anchor 0 of a radial or diameter dimension is a {{\"curve\": id}} (an arc or circle)");
+                }
                 let measured = self.model.measure_dimension(&d);
                 let values: Vec<Option<f64>> = measured.segments.iter().map(|s| s.value).collect();
                 let id = self.model.new_id();
@@ -842,7 +849,7 @@ impl Engine {
                         // a dimension says what it measures now, and which of its anchors are broken (with where they were)
                         if let SheetItem::Known(ItemKind::Dimension(d)) = i {
                             let me = m.measure_dimension(d);
-                            let spans: Vec<Value> = me.segments.iter().map(|s| json!({"from": s.from, "to": s.to, "value_m": s.value, "text": s.value.map_or("?".to_string(), |v| crate::units::format(v, units))})).collect();
+                            let spans: Vec<Value> = me.segments.iter().map(|s| json!({"from": s.from, "to": s.to, "value_m": s.value, "text": s.value.map_or("?".to_string(), |v| crate::draft::dims::value_text(d.mode, v, units))})).collect();
                             let broken: Vec<Value> = m.broken_anchors(d).into_iter().map(|a| json!({"anchor": a, "last": d.anchors[a].last, "suggestions": m.anchors_at(DVec3::from(d.anchors[a].last), crate::anchors::REATTACH_TOL).into_iter().take(5).collect::<Vec<_>>()})).collect();
                             o.insert("measured".into(), json!({"spans": spans, "broken": broken, "attached": broken.is_empty()}));
                             // where its anchors are on the paper now (a broken one: where it last was), for the editor
