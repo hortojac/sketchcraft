@@ -207,7 +207,7 @@ impl Engine {
                     None
                 } else {
                     section.or_else(|| {
-                        m.active_section.and_then(|id| m.sections.iter().find(|s| s.id == id)).map(|s| {
+                        m.active_sections.iter().find_map(|id| m.sections.iter().find(|s| s.id == *id)).map(|s| {
                             let (o, n) = (s.origin, s.normal);
                             [o[0], o[1], o[2], n[0], n[1], n[2]]
                         })

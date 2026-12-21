@@ -830,7 +830,8 @@ fn rest_of_scene(root: &Model, ctx: Option<u32>, m: &Model, t: glam::DMat4, text
     let model_axes = json!(root.axes);
     let mut out = json!({
         "sections": root.sections,
-        "activeSection": root.active_section,
+        "activeSection": root.active_sections.first(),
+        "activeSections": root.active_sections,
         "axes": axes_shown(root, ctx),
         "clouds": clouds,
         "textures": textures,

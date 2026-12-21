@@ -381,7 +381,7 @@ pub fn changes(before: &Model, after: &Model) -> Dirty {
         location,
         clouds,
         sections,
-        active_section,
+        active_sections,
         axes: _,
         drafting,
         // what the cut plan buys is never drawn on a sheet
@@ -399,7 +399,7 @@ pub fn changes(before: &Model, after: &Model) -> Dirty {
     if *units != after.units || drafting.line_types != after.drafting.line_types || drafting.extra != after.drafting.extra {
         return Dirty::everything();
     }
-    d.raster = *materials != after.materials || *environment != after.environment || *tag_colors != after.tag_colors || !json_eq(location, &after.location) || !json_eq(clouds, &after.clouds) || !json_eq(sections, &after.sections) || *active_section != after.active_section;
+    d.raster = *materials != after.materials || *environment != after.environment || *tag_colors != after.tag_colors || !json_eq(location, &after.location) || !json_eq(clouds, &after.clouds) || !json_eq(sections, &after.sections) || *active_sections != after.active_sections;
     d.views = !json_eq(views, &after.views);
     if !json_eq(annotations, &after.annotations) {
         d.raster = true;

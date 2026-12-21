@@ -245,15 +245,19 @@ mod tests {
         let body = &body[..body.find("\n}\n").expect("end of Model")];
         let mut out = vec![];
         let mut skipped = false;
+        let mut renamed: Option<String> = None;
         for line in body.lines().skip(1) {
             let t = line.trim();
             if t.starts_with("#[serde(skip)]") {
                 skipped = true;
+            } else if let Some(r) = t.strip_prefix("#[serde(rename = \"") {
+                renamed = r.split('"').next().map(str::to_string);
             } else if let Some(rest) = t.strip_prefix("pub ") {
                 if !skipped {
-                    out.push(rest.split(':').next().unwrap().trim().to_string());
+                    out.push(renamed.take().unwrap_or_else(|| rest.split(':').next().unwrap().trim().to_string()));
                 }
                 skipped = false;
+                renamed = None;
             }
         }
         out

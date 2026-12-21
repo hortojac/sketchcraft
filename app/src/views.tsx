@@ -23,9 +23,9 @@ function SectionList({ scene, run }: { scene: Scene; run: Run }) {
       </div>
       <ul className="layers views-list">
         {list.map((p) => {
-          const on = scene.activeSection === p.id;
+          const on = (scene.activeSections ?? (scene.activeSection != null ? [scene.activeSection] : [])).includes(p.id);
           return (
-            <li key={p.id} className={on ? "on" : ""} onClick={() => run(on ? { cmd: "section_off" } : { cmd: "section_edit", id: p.id, active: true })} onDoubleClick={() => rename(p.id, p.name)} title={on ? t("views.cuttingTip") : t("views.cutTip")}>
+            <li key={p.id} className={on ? "on" : ""} onClick={(e) => (e.shiftKey || e.ctrlKey || e.metaKey ? run({ cmd: "section_edit", id: p.id, active: !on }) : run(on ? { cmd: "section_off" } : { cmd: "section_edit", id: p.id, active: true, exclusive: true }))} onDoubleClick={() => rename(p.id, p.name)} title={on ? t("views.cuttingTip") : t("views.cutTip")}>
               <Icons.section />
               <span className="name">{p.name}</span>
               {on && <span className="muted small">{t("views.cutting")}</span>}

@@ -636,8 +636,11 @@ pub struct Model {
     /// Section planes (SketchUp's), and the one cutting now
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sections: Vec<SectionPlane>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub active_section: Option<Id>,
+    /// The section planes cutting now (several can cut at once; the kept region is the intersection of each plane's
+    /// keep side). Saved under the old key `active_section`: nothing, one id (exactly the old file) or, with several, a
+    /// list; an old file's single id or null reads into this list. The first is the primary plane (fills, 2D views).
+    #[serde(rename = "active_section", default, skip_serializing_if = "Vec::is_empty", with = "active_sections_serde")]
+    pub active_sections: Vec<Id>,
     /// Drawing axes moved with the Axes tool: origin, red and green directions
     /// (blue is red × green). None: the model's own axes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -675,6 +678,18 @@ pub struct SectionPlane {
     pub name: String,
     pub origin: [f64; 3],
     pub normal: [f64; 3],
+}
+
+impl Model {
+    /// The planes cutting now, as (origin, unit normal), the primary first; ids that match no plane are skipped.
+    pub fn active_section_planes(&self) -> Vec<(DVec3, DVec3)> {
+        self.active_sections.iter().filter_map(|id| self.sections.iter().find(|s| s.id == *id)).map(|s| (DVec3::from(s.origin), DVec3::from(s.normal).normalize_or_zero())).collect()
+    }
+
+    /// Is `p` kept by the section cut? With several planes cutting, only what is on the keep side of every one stays.
+    pub fn section_keeps(&self, p: DVec3) -> bool {
+        self.active_section_planes().iter().all(|(o, n)| (p - *o).dot(*n) >= -1e-9)
+    }
 }
 
 /// Where the model's origin is on Earth. By default +Y is true north; `north` turns that, so the model
@@ -4418,7 +4433,7 @@ impl Model {
         let mut hi = top(self.vertices.keys().next_back()).max(top(self.edges.keys().next_back())).max(top(self.faces.keys().next_back())).max(top(self.groups.keys().next_back())).max(top(self.instances.keys().next_back())).max(top(self.definitions.keys().next_back())).max(top(self.clouds.keys().next_back())).max(top(self.cages.keys().next_back())).max(top(self.classes.keys().next_back())).max(top(self.sheets.keys().next_back())).max(top(self.sheet_items.keys().next_back())).max(top(self.title_blocks.keys().next_back()));
         hi = hi.max(self.sheets.values().filter_map(|s| s.title_block).max().unwrap_or(0)).max(self.sheet_items.values().map(|i| i.max_id()).max().unwrap_or(0));
         hi = hi.max(self.guides.iter().map(|g| g.id).max().unwrap_or(0)).max(self.annotations.iter().map(Annotation::id).max().unwrap_or(0)).max(self.sections.iter().map(|s| s.id).max().unwrap_or(0)).max(self.photo_guides.iter().copied().max().unwrap_or(0));
-        hi = hi.max(self.edges.values().filter_map(|e| e.curve).max().unwrap_or(0)).max(self.active_group.unwrap_or(0)).max(self.active_section.unwrap_or(0));
+        hi = hi.max(self.edges.values().filter_map(|e| e.curve).max().unwrap_or(0)).max(self.active_group.unwrap_or(0)).max(self.active_sections.iter().copied().max().unwrap_or(0));
         hi
     }
 
@@ -4799,4 +4814,37 @@ struct Piece {
     group: Option<Id>,
     points: HashSet<Id>,
     closed: bool,
+}
+
+/// `Model::active_sections` on disk: one plane is written as the bare id the single-plane format always had, several
+/// as a list; reading takes null, an id or a list.
+mod active_sections_serde {
+    use super::Id;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        One(Id),
+        Many(Vec<Id>),
+        None,
+    }
+
+    pub fn serialize<S: Serializer>(v: &[Id], s: S) -> Result<S::Ok, S::Error> {
+        match v {
+            [one] => one.serialize(s),
+            many => many.serialize(s),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Id>, D::Error> {
+        let mut ids = match Option::<Saved>::deserialize(d)?.unwrap_or(Saved::None) {
+            Saved::One(id) => vec![id],
+            Saved::Many(v) => v,
+            Saved::None => Vec::new(),
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        ids.retain(|id| seen.insert(*id));
+        Ok(ids)
+    }
 }
