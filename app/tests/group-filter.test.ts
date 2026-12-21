@@ -76,7 +76,7 @@ function engineCommands(): string[] {
   const src = fs.readFileSync(path.resolve(__dirname, "../../core/src/commands/command.rs"), "utf8");
   const from = src.indexOf("pub enum Command {");
   const body = src.slice(from, src.indexOf("\n}\n", from));
-  const snake = (n: string) => n.replace(/(?<!^)(?=[A-Z])/g, "_").toLowerCase().replace("export3mf", "export_3mf").replace("text3d", "text_3d");
+  const snake = (n: string) => n.replace(/(?<!^)(?=[A-Z])/g, "_").toLowerCase().replace("export3mf", "export_3mf").replace("import3mf", "import_3mf").replace("text3d", "text_3d");
   return [...body.matchAll(/^    ([A-Z]\w*)\s*(?:[{(,]|$)/gm)].map((m) => snake(m[1]));
 }
 
