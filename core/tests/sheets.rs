@@ -514,7 +514,7 @@ fn changing_a_viewports_view_drops_the_old_style_options() {
 }
 
 #[test]
-fn export_refuses_papers_the_writer_would_print_wrongly() {
+fn export_refuses_a_first_sheet_the_writer_cant_name_and_prints_mixed_papers_each_as_it_is() {
     let dir = scratch("paper");
     let mut e = with_sheets(); // an a3 sheet and a custom 600 x 400 one
     let ids: Vec<u32> = e.model.sheets.keys().copied().collect();
@@ -528,10 +528,11 @@ fn export_refuses_papers_the_writer_would_print_wrongly() {
     let r = e.exec_json(&json!({"cmd": "export_sheets", "path": p, "pages": [ids[1]]}).to_string());
     assert_eq!(r["ok"], false);
     assert!(r["error"].as_str().unwrap().contains(&format!("sheet {}", ids[1])) && r["error"].as_str().unwrap().contains("600"), "{r}");
-    // a mixed set: both named
-    let r = e.exec_json(&json!({"cmd": "export_sheets", "path": p, "pages": [ids[0], ids[1]]}).to_string());
-    assert_eq!(r["ok"], false);
-    assert!(r["error"].as_str().unwrap().contains("different papers"), "{r}");
+    // a mixed set prints each page on its own paper (#855)
+    ok(&mut e, json!({"cmd": "export_sheets", "path": p, "pages": [ids[0], ids[1]]}));
+    let pdf = pdftext::parse(&std::fs::read(&p).unwrap());
+    let sizes: Vec<(i64, i64)> = pdf.pages().iter().map(|pg| { let b = pdf.media_box(*pg); ((b[2] / sketchcraft::draft::ir::PT).round() as i64, (b[3] / sketchcraft::draft::ir::PT).round() as i64) }).collect();
+    assert_eq!(sizes, vec![(420, 297), (600, 400)]);
     // forcing a paper is allowed; the a3 sheet alone exports
     ok(&mut e, json!({"cmd": "export_sheets", "path": p, "pages": [ids[0], ids[1]], "sheet": "a2"}));
     ok(&mut e, json!({"cmd": "export_sheets", "path": dir.join("y.pdf"), "pages": [ids[0]]}));

@@ -781,6 +781,15 @@ pub enum Command {
         /// a `.svg` or `.dxf` path writes one page of the set: which one, from 1 (default 1)
         #[serde(default)]
         page: Option<usize>,
+        /// PDF only: printer's bleed in mm past each page's edge (0 to 20, default 0); the page's own size is kept as the trim box
+        #[serde(default)]
+        bleed_mm: Option<f64>,
+        /// PDF only: crop (trim) marks at each corner, outside the bleed (default false)
+        #[serde(default)]
+        crop_marks: Option<bool>,
+        /// PDF only: a bookmarks panel with one entry per page, named by the page's title (default true)
+        #[serde(default)]
+        bookmarks: Option<bool>,
     },
     /// A new empty drawing sheet in the model.
     SheetAdd {
@@ -860,6 +869,7 @@ pub enum Command {
         /// the viewport whose drawing plane it is measured in (default: the topmost on the sheet that frames it)
         #[serde(default)]
         viewport: Option<Id>,
+        /// how the line ends: tick (default, a 45 degree stroke), arrow, dot, slash or none
         #[serde(default)]
         style: Option<String>,
         #[serde(default)]

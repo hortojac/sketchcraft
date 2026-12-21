@@ -7,6 +7,12 @@ What changed in each SketchCraft release, newest first. The format follows
 ## [Unreleased]
 
 ### Added
+- **Print-ready PDF sheets.** `export_sheets` takes `bleed_mm` and `crop_marks` (the page stays the trim box, with a bleed
+  box and corner marks outside it) and writes a bookmarks panel with one entry per page. Pages of a set can be different
+  papers and orientations: saved sheets keep their own size, a described page takes `paper` ("a4 portrait"), and `legal`
+  and "ANSI A" join the standard sizes. A JPEG picture is embedded as it came, a picture with opacity gets a soft mask,
+  and a dimension's `style` can end its line with an arrow, dot, slash or nothing instead of the 45 degree tick.
+  CMYK, PDF/X and PDF/A are not written yet. (Refs #855)
 - **Set a location without importing terrain.** Add location (File › Add location…) now sets just the latitude and
   longitude by default, so the sun is real for your place without downloading ground or map tiles — handy when you
   only want correct light and shadows. Importing real terrain and map imagery is still there, one checkbox away.

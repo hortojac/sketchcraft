@@ -246,6 +246,69 @@ pub struct ImagePrim {
     pub rgb: Arc<image::RgbImage>,
     /// x, y, w, h in mm
     pub rect: [f64; 4],
+    /// the picture's own JPEG bytes (baseline, gray or RGB) when it came as one: a PDF embeds them as they are
+    /// (DCTDecode), not re-encoded; `rgb` is the same picture decoded, for the other outputs
+    pub jpeg: Option<Arc<Vec<u8>>>,
+    /// one 8-bit opacity per pixel (row by row, `rgb`'s size) when the picture isn't opaque; a PDF writes it as a soft mask
+    pub alpha: Option<Arc<Vec<u8>>>,
+}
+
+impl ImagePrim {
+    /// An opaque picture of pixels.
+    pub fn new(rgb: image::RgbImage, rect: [f64; 4]) -> Self {
+        ImagePrim { rgb: Arc::new(rgb), rect, jpeg: None, alpha: None }
+    }
+
+    /// A picture with opacity: the color and the alpha apart (a fully opaque one has no alpha at all).
+    pub fn from_rgba(img: &image::RgbaImage, rect: [f64; 4]) -> Self {
+        let (w, h) = img.dimensions();
+        let mut rgb = image::RgbImage::new(w, h);
+        let mut alpha = Vec::with_capacity((w * h) as usize);
+        for (x, y, p) in img.enumerate_pixels() {
+            rgb.put_pixel(x, y, image::Rgb([p[0], p[1], p[2]]));
+            alpha.push(p[3]);
+        }
+        let any = alpha.iter().any(|a| *a != 255);
+        ImagePrim { rgb: Arc::new(rgb), rect, jpeg: None, alpha: any.then(|| Arc::new(alpha)) }
+    }
+
+    /// A picture that is already a JPEG: kept as it is for a PDF (no second lossy pass), decoded for the rest.
+    /// A JPEG a PDF can't take as it is (CMYK has 4 components) is still a picture, just without the passthrough.
+    pub fn from_jpeg(bytes: Vec<u8>, rect: [f64; 4]) -> anyhow::Result<Self> {
+        let rgb = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg)?.to_rgb8();
+        let keep = jpeg_components(&bytes).is_some_and(|c| c == 1 || c == 3);
+        Ok(ImagePrim { rgb: Arc::new(rgb), rect, jpeg: keep.then(|| Arc::new(bytes)), alpha: None })
+    }
+}
+
+/// How many color components a JPEG has (from its frame header), if it has one we can read.
+pub fn jpeg_components(b: &[u8]) -> Option<u8> {
+    if b.len() < 4 || b[0] != 0xFF || b[1] != 0xD8 {
+        return None;
+    }
+    let mut i = 2;
+    while i + 4 <= b.len() {
+        if b[i] != 0xFF {
+            i += 1;
+            continue;
+        }
+        let m = b[i + 1];
+        if m == 0xFF {
+            i += 1;
+            continue;
+        }
+        if m == 0x01 || (0xD0..=0xD8).contains(&m) {
+            i += 2;
+            continue;
+        }
+        let len = u16::from_be_bytes([b[i + 2], b[i + 3]]) as usize;
+        // SOF0..SOF15 except DHT (C4), JPG (C8) and DAC (CC)
+        if (0xC0..=0xCF).contains(&m) && !matches!(m, 0xC4 | 0xC8 | 0xCC) {
+            return b.get(i + 9).copied();
+        }
+        i += 2 + len;
+    }
+    None
 }
 
 #[derive(Clone, Debug)]

@@ -876,7 +876,8 @@ impl Engine {
                 }
                 v
             }
-            Command::ExportSheets { path, format, sheet, project, pages, blueprint, notes, page } => {
+            Command::ExportSheets { path, format, sheet, project, pages, blueprint, notes, page, bleed_mm, crop_marks, bookmarks } => {
+                let pdf = crate::draft::pdf::PdfOpts { bleed_mm: bleed_mm.unwrap_or(0.0), crop_marks: crop_marks.unwrap_or(false), bookmarks: bookmarks.unwrap_or(true) };
                 if let Some(f) = format.as_deref().filter(|f| !matches!(f.to_ascii_lowercase().as_str(), "pdf" | "svg" | "dxf")) {
                     bail!("export_sheets writes pdf, svg or dxf (got {f:?})");
                 }
@@ -897,7 +898,7 @@ impl Engine {
                 if !specs.is_empty() || (m.sheets.is_empty() && saved.is_empty()) {
                     // the one-shot set: nothing saved
                     let paper = sheet.unwrap_or_else(|| "a3".into());
-                    let (n, warnings) = crate::layout::write_sheets_kept(m, &path, &paper, &project.unwrap_or_else(stem), specs.into_iter().cloned().collect(), blueprint.unwrap_or(false), &notes.unwrap_or_default(), true, page, Some(&self.drawings))?;
+                    let (n, warnings) = crate::layout::write_sheets_with(m, &path, &paper, &project.unwrap_or_else(stem), specs.into_iter().cloned().collect(), blueprint.unwrap_or(false), &notes.unwrap_or_default(), true, page, Some(&self.drawings), &pdf)?;
                     return Ok(json!({"path": path, "pages": n, "warnings": warnings}));
                 }
                 // from the saved sheets, in their order (or the ids given, in the order given)
@@ -913,18 +914,15 @@ impl Engine {
                 }
                 chosen.dedup();
                 let first = &m.sheets[&chosen[0]];
-                // the writer prints every page on one standard paper: refuse a set it would print wrongly, naming the sheets
+                // each page keeps its own paper (sizes and orientations can differ across a set); the set's paper, the
+                // first sheet's, only has to be a size the writer knows. Giving `sheet` prints every page on that one.
+                let forced = sheet.is_some();
                 let paper = match sheet {
                     Some(p) => p,
                     None => {
-                        let same = |a: &Paper, b: &Paper| (a.w_mm - b.w_mm).abs() < 0.5 && (a.h_mm - b.h_mm).abs() < 0.5;
                         let known = crate::layout::sheet_mm(&first.paper.name).ok().filter(|(w, h)| (w - first.paper.w_mm).abs() < 0.5 && (h - first.paper.h_mm).abs() < 0.5);
                         if known.is_none() {
-                            bail!("sheet {} is {} x {} mm ({}), not one of the standard sizes the writer knows (a4 to a0, letter, tabloid, arch a to e, ansi c to e); give `sheet` to print it on one of those", chosen[0], first.paper.w_mm, first.paper.h_mm, if first.paper.name.is_empty() { "custom" } else { &first.paper.name });
-                        }
-                        if let Some(odd) = chosen.iter().find(|id| !same(&m.sheets[*id].paper, &first.paper)) {
-                            let o = &m.sheets[odd];
-                            bail!("sheets {} and {} are different papers ({} x {} and {} x {} mm) and one PDF prints one size: export them separately with pages: [sheet ids], or give `sheet` to force one", chosen[0], odd, first.paper.w_mm, first.paper.h_mm, o.paper.w_mm, o.paper.h_mm);
+                            bail!("sheet {} is {} x {} mm ({}), not one of the standard sizes the writer knows (a4 to a0, letter, legal, tabloid, arch a to e, ansi c to e, portrait or landscape); give `sheet` to print it on one of those", chosen[0], first.paper.w_mm, first.paper.h_mm, if first.paper.name.is_empty() { "custom" } else { &first.paper.name });
                         }
                         first.paper.name.clone()
                     }
@@ -932,9 +930,12 @@ impl Engine {
                 let project = project.or_else(|| first.fields.get("project").cloned()).unwrap_or_else(stem);
                 let notes = notes.unwrap_or_else(|| first.fields.get("notes").map(|n| n.lines().map(str::to_string).collect()).unwrap_or_default());
                 let blueprint = blueprint.unwrap_or_else(|| first.fields.get("blueprint").is_some_and(|b| b == "true"));
-                let pages: Vec<PageSpec> = chosen.iter().map(|id| page_of(m, *id)).collect();
+                let mut pages: Vec<PageSpec> = chosen.iter().map(|id| page_of(m, *id)).collect();
+                if forced {
+                    pages.iter_mut().for_each(|p| p.size_mm = None);
+                }
                 // saved sheets are drawn as they are: an empty one stays empty
-                let (n, warnings) = crate::layout::write_sheets_kept(m, &path, &paper, &project, pages, blueprint, &notes, false, page, Some(&self.drawings))?;
+                let (n, warnings) = crate::layout::write_sheets_with(m, &path, &paper, &project, pages, blueprint, &notes, false, page, Some(&self.drawings), &pdf)?;
                 json!({"path": path, "pages": n, "paper": paper, "warnings": warnings})
             }
             other => unreachable!("command routed to the wrong group: {other:?}"),
@@ -968,7 +969,7 @@ pub(super) fn page_of(m: &Model, sheet: Id) -> PageSpec {
     let mut texts: Vec<(i32, Id, &Text)> = m.sheet_items.iter().filter_map(|(id, i)| if let SheetItem::Known(ItemKind::Text(t)) = &**i { (t.sheet == sheet).then_some((t.z, *id, t)) } else { None }).collect();
     texts.sort_by_key(|(z, id, _)| (*z, *id));
     let texts = texts.iter().map(|(_, _, t)| super::tables::text_draw(t)).collect();
-    PageSpec { title: s.name.clone(), viewports: vps.iter().map(|(_, _, v)| spec_of(m, v)).collect(), table: Vec::new(), dims, lines, texts, tables }
+    PageSpec { title: s.name.clone(), viewports: vps.iter().map(|(_, _, v)| spec_of(m, v)).collect(), table: Vec::new(), paper: None, size_mm: Some([s.paper.w_mm, s.paper.h_mm]), dims, lines, texts, tables }
 }
 
 /// The page description of an old-style viewport becomes a saved viewport. What the saved form has no field for
