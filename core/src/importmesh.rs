@@ -23,13 +23,18 @@ const MAX_TRIANGLES: usize = 20_000_000;
 /// Most the model part of a 3MF may inflate to (about 1.5 M triangles with their points; a zip can say 1000:1, and the
 /// whole part is held in memory and then parsed).
 const MAX_MODEL_BYTES: u64 = 128 << 20;
-/// Most build items one 3MF may list. Each makes its own group, so this bounds the groups too.
-const MAX_ITEMS: usize = 10_000;
+/// Most build items one 3MF may list. Each makes its own group, so this bounds the groups too (and building many
+/// groups gets slower than linear: 10,000 took half a minute).
+const MAX_ITEMS: usize = 2_000;
 /// Most object visits (the build items and every component reached from them) one 3MF import makes. A leaf with no
 /// triangles counts nothing else, so without this a few hundred bytes of nested components run for hours.
 const MAX_VISITS: usize = 1_000_000;
-/// Most points all the flattened objects may hold together (components copy their object's points per use).
-const MAX_EMITTED_POINTS: usize = MAX_TRIANGLES;
+/// Most points all the flattened objects may hold together (components copy their object's points per use). A few
+/// KB of components can reach this, so it is what bounds a hostile file: 20 M took 4.6 GB and 20 s, 4 M is under 1 GB
+/// and still far more than the 128 MB model part holds without reuse.
+const MAX_EMITTED_POINTS: usize = 4_000_000;
+/// Most triangles all the flattened objects may hold together, for the same reason.
+const MAX_EMITTED_TRIANGLES: usize = 8_000_000;
 
 /// One object's triangles, points in metres. `class` per triangle: 0 is unpainted, k is `palette[k - 1]`.
 #[derive(Default)]
@@ -355,6 +360,9 @@ struct Budget {
     triangles: usize,
     points: usize,
     visits: usize,
+    /// where each colour already is in the palette: a file with many colours looked each one up in a list for
+    /// every triangle (100k colours took seconds, a million minutes)
+    palette_at: HashMap<[u32; 3], u32>,
 }
 
 /// Add object `id`'s triangles (and its components') to `soup`, moved by `m`.
@@ -375,25 +383,32 @@ fn flatten(objects: &HashMap<u32, Obj>, colors: &HashMap<u32, Vec<Option<[f32; 3
             bail!("this 3MF file expands to more than {MAX_EMITTED_POINTS} points");
         }
         budget.triangles += o.tris.len();
-        if budget.triangles > MAX_TRIANGLES {
-            bail!("this 3MF file expands to more than {MAX_TRIANGLES} triangles");
+        if budget.triangles > MAX_EMITTED_TRIANGLES {
+            bail!("this 3MF file expands to more than {MAX_EMITTED_TRIANGLES} triangles");
         }
         let base = soup.pos.len() as u32;
-        soup.pos.extend(o.verts.iter().map(|v| m.transform_point3(*v)));
+        for (k, v) in o.verts.iter().enumerate() {
+            if k % 4096 == 0 {
+                crate::deadline::poll();
+            }
+            soup.pos.push(m.transform_point3(*v));
+        }
         // a mirrored placement turns every triangle inside out: wind them back
         let flip = m.determinant() < 0.0;
-        for (t, paint) in &o.tris {
+        for (k, (t, paint)) in o.tris.iter().enumerate() {
+            if k % 4096 == 0 {
+                crate::deadline::poll();
+            }
             if t.iter().any(|&i| i as usize >= o.verts.len()) {
                 continue;
             }
             let (pid, idx) = paint.map(|(p, i)| (Some(p), i)).unwrap_or((o.pid, o.pindex));
             let col = pid.and_then(|p| colors.get(&p)).and_then(|l| l.get(idx).copied().flatten());
-            let class = col.map_or(0, |c| match palette.iter().position(|p| *p == c) {
-                Some(k) => k as u32 + 1,
-                None => {
+            let class = col.map_or(0, |c| {
+                *budget.palette_at.entry(c.map(f32::to_bits)).or_insert_with(|| {
                     palette.push(c);
                     palette.len() as u32
-                }
+                })
             });
             let [a, b, c] = *t;
             soup.tris.push(if flip { [base + a, base + c, base + b] } else { [base + a, base + b, base + c] });

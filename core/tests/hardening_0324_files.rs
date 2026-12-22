@@ -42,3 +42,19 @@ fn the_legacy_index_link_and_a_dangling_new_name_link_are_not_followed() {
     assert_eq!(std::fs::read_to_string(&arr).unwrap(), r#"["plan.unsaved-1700000000.sketchcraft"]"#);
     std::fs::remove_dir_all(&d).ok();
 }
+
+/// Security round 2: a FIFO at the index name (a tar can carry one) reads as no index, rather than waiting forever
+/// for a writer on every backup.
+#[test]
+fn a_fifo_at_the_index_name_is_not_waited_on() {
+    let d = dir("fifo");
+    let doc = d.join("plan.sketchcraft");
+    let name = sketchcraft::backups::index_path(&doc);
+    assert!(std::process::Command::new("mkfifo").arg(&name).status().unwrap().success());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let doc2 = doc.clone();
+    std::thread::spawn(move || tx.send(sketchcraft::backups::read_index_checked(&doc2)).ok());
+    let r = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("reading the index waited on the FIFO");
+    assert_eq!(r, Some(vec![]));
+    std::fs::remove_dir_all(&d).ok();
+}

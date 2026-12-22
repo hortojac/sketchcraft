@@ -246,6 +246,42 @@ fn fan_model(depth: usize, fan: usize, leaf_tri: bool) -> String {
     s + r#"</resources><build><item objectid="1"/></build></model>"#
 }
 
+/// Security round 2: a few KB of components that copy a many-pointed object until it would hold millions of points
+/// is refused quickly, before the points are made (20 M of them took 4.6 GB and 20 s).
+#[test]
+fn a_3mf_whose_components_copy_millions_of_points_is_refused_quickly() {
+    let mut s = String::from(r#"<model unit="millimeter"><resources><object id="3"><mesh><vertices>"#);
+    for i in 0..1000 {
+        s += &format!(r#"<vertex x="{i}" y="0" z="0"/>"#);
+    }
+    s += r#"</vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object>"#;
+    s += &format!(r#"<object id="2"><components>{}</components></object>"#, r#"<component objectid="3"/>"#.repeat(100));
+    s += &format!(r#"<object id="1"><components>{}</components></object>"#, r#"<component objectid="2"/>"#.repeat(100));
+    s += r#"</resources><build><item objectid="1"/></build></model>"#;
+    let (r, secs) = import_3mf_data(&s);
+    assert!(refused(&r).contains("points"), "{r}");
+    assert!(secs < 5.0, "took {secs}s");
+}
+
+/// Security round 3: a file with a few hundred thousand colours, one per triangle, imports in a moment (each colour
+/// was looked up in a list for every triangle: 200k colours took 16 s, a million minutes)
+#[test]
+fn a_3mf_with_very_many_colours_imports_quickly() {
+    let n = 300_000;
+    let mut s = String::from(r#"<model unit="millimeter"><resources><basematerials id="9">"#);
+    for i in 0..n {
+        s += &format!(r##"<base name="a" displaycolor="#{:06X}"/>"##, i);
+    }
+    s += r#"</basematerials><object id="1"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/><vertex x="0" y="0" z="1"/></vertices><triangles>"#;
+    for i in 0..n {
+        s += &format!(r#"<triangle v1="0" v2="1" v3="{}" pid="9" p1="{i}"/>"#, 2 + (i % 2));
+    }
+    s += r#"</triangles></mesh></object></resources><build><item objectid="1"/></build></model>"#;
+    let (r, secs) = import_3mf_data(&s);
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(secs < 20.0, "took {secs}s");
+}
+
 #[test]
 fn a_3mf_with_a_huge_build_list_is_refused() {
     let mut s = String::from(r#"<model><resources><object id="1"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/></vertices><triangles><triangle v1="0" v2="0" v3="1"/></triangles></mesh></object></resources><build>"#);

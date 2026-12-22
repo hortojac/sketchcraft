@@ -1554,7 +1554,7 @@ impl Live {
             return;
         }
         let p = self.agent_note_path();
-        let old: Value = std::fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+        let old: Value = crate::safety::read_own_small(&p, 64 << 10).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
         let now = epoch(crate::clock::system_now());
         let n = old["saves"].as_u64().unwrap_or(0).saturating_add(1);
         let first = old["first"].as_u64().unwrap_or(now);
@@ -1573,7 +1573,7 @@ impl Live {
             return;
         }
         let p = self.agent_note_path();
-        let Some(v) = std::fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else {
+        let Some(v) = crate::safety::read_own_small(&p, 64 << 10).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else {
             return;
         };
         let _ = std::fs::remove_file(&p);
