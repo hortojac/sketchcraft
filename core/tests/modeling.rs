@@ -1462,6 +1462,20 @@ fn component_library() {
 }
 
 #[test]
+fn library_entries_carry_the_files_modification_time() {
+    let dir = std::env::temp_dir().join(format!("sketchcraft-lib-time-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("Chair.sketchcraft");
+    std::fs::write(&file, "{}").unwrap();
+    let at = std::time::UNIX_EPOCH + std::time::Duration::from_millis(1_700_000_000_123);
+    std::fs::File::options().write(true).open(&file).unwrap().set_modified(at).unwrap();
+    let mut e = Engine::new();
+    let lib = run(&mut e, json!({"cmd":"library","dir":dir.to_string_lossy()}));
+    assert_eq!(lib["entries"][0]["modified"], 1_700_000_000_123u64);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn parallel_elevations_hide_edges_behind_walls() {
     // a wall with a small box well behind it: in a parallel front view the
     // box's edges must not show through the wall
