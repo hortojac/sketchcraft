@@ -8,6 +8,8 @@ import { TEXTURING_SET, setSizeText } from "./texturing-set";
 import { BuiltinMaterials } from "./builtinmaterials";
 import { useLocale } from "./locale";
 import { pickOpen } from "./files";
+import { watchLibrary } from "./librarywatch";
+import { matches } from "./textmatch";
 import { Icons } from "./icons";
 import { type Run } from "./panelkit";
 
@@ -50,6 +52,7 @@ interface LibEntry {
   path: string;
   name: string;
   collection: string;
+  modified: number;
 }
 
 export function Library({
@@ -80,8 +83,9 @@ export function Library({
   };
   useEffect(() => {
     void reload();
+    return watchLibrary(window, document, () => void reload());
   }, []);
-  const match = (name: string) => !q.trim() || name.toLowerCase().includes(q.trim().toLowerCase());
+  const match = (name: string) => matches(name, q);
   // in the model: placed things first; parts of other components only when searching
   const used = scene.components.filter((c) => match(c.name) && (c.placed > 0 || (q.trim() !== "" && (c.inside ?? 0) > 0)));
   const unused = scene.components.filter((c) => c.placed === 0 && (c.inside ?? 0) === 0);
@@ -226,7 +230,7 @@ export function Library({
       {[...collections.entries()].map(([col, items]) => (
         <details key={col || "_top"} className="collection" open>
           <summary>{col || t("library.unsorted")}</summary>
-          <div className="tiles">{items.map((e) => tile(`file:${e.path}`, e.name, `f:${e.path}`, { path: e.path }, `${e.name}. ${t("library.placeIt")}`))}</div>
+          <div className="tiles">{items.map((e) => tile(`file:${e.path}`, e.name, `f:${e.path}:${e.modified}`, { path: e.path }, `${e.name}. ${t("library.placeIt")}`))}</div>
         </details>
       ))}
 

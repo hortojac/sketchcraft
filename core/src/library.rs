@@ -23,6 +23,8 @@ pub struct Entry {
     pub name: String,
     /// the subfolder it's in ("" at the top)
     pub collection: String,
+    /// when the file last changed, in milliseconds since 1970 (0 if the system won't say)
+    pub modified: u64,
 }
 
 /// A readable name from a file name ("Sink+Base+Cabinet_261102" -> "Sink Base Cabinet").
@@ -37,6 +39,10 @@ pub fn nice_name(stem: &str) -> String {
     }
     let name = words[start..end].join(" ");
     if name.is_empty() { stem.to_string() } else { name }
+}
+
+fn modified_millis(meta: &std::fs::Metadata) -> u64 {
+    meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
 /// Everything placeable in the library folder (two levels of collections).
@@ -58,7 +64,8 @@ pub fn list(dir: &Path) -> Vec<Entry> {
                 }
             } else if p.extension().and_then(|x| x.to_str()).map_or(false, |x| EXTS.contains(&x.to_ascii_lowercase().as_str())) {
                 let collection = p.parent().and_then(|par| par.strip_prefix(base).ok()).map(|r| r.to_string_lossy().to_string()).unwrap_or_default();
-                out.push(Entry { path: p.to_string_lossy().to_string(), name: nice_name(&p.file_stem().unwrap_or_default().to_string_lossy()), collection });
+                let modified = std::fs::metadata(&p).map_or(0, |m| modified_millis(&m));
+                out.push(Entry { path: p.to_string_lossy().to_string(), name: nice_name(&p.file_stem().unwrap_or_default().to_string_lossy()), collection, modified });
             }
         }
     }
@@ -274,7 +281,7 @@ pub fn thumbnail_of(root: &Model, def: Id, px: u32) -> Result<Vec<u8>> {
 /// Thumbnail of a library file, cached next to the library (by path and date).
 pub fn thumbnail_of_file(path: &str, px: u32) -> Result<Vec<u8>> {
     let meta = std::fs::metadata(path)?;
-    let stamp = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+    let stamp = modified_millis(&meta);
     let key: String = format!("{path}-{stamp}-{px}").chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
     let cache = crate::safety::cache_dir("thumbs");
     std::fs::create_dir_all(&cache).ok();
