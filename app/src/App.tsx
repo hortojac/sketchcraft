@@ -597,8 +597,19 @@ function ModelingApp() {
 
   // a command that takes more than a moment (a big model's undo, a group opened, a tag turned off) shows a small sign that it is working (#559)
   const [working, setWorking] = useState(0);
+  const pendingActions = useRef(0);
+  // The dialog captures its camera at mount. Don't capture the blank startup
+  // view or the previous file while an open is still waiting for its scene.
+  const requestRender = useCallback((mode: "photo" | "blender") => {
+    if (!sceneRef.current || pendingActions.current) {
+      say(trRef.current(!sceneRef.current ? "web.shell.loading" : "app.working"));
+      return;
+    }
+    setShowRender(mode);
+  }, [say]);
   const withBusy = useCallback(
     async <T,>(work: () => Promise<T>): Promise<T> => {
+      pendingActions.current++;
       let shown = false;
       const timer = window.setTimeout(() => ((shown = true), setWorking((n) => n + 1)), BUSY_AFTER_MS);
       try {
@@ -614,6 +625,7 @@ function ModelingApp() {
           });
           setWorking((n) => Math.max(0, n - 1));
         }
+        pendingActions.current--;
       }
     },
     []
@@ -1448,7 +1460,7 @@ function ModelingApp() {
       { label: tr("menu.restore"), hint: hn("menu.file", "palette.d.backup"), run: () => setShowRestore(true) },
       { id: "file.import", label: tr("palette.import"), hint: hn("menu.file", "palette.d.import"), run: file.import },
       ...(["glb", "gltf", "fbx", "obj", "stl", "3mf", "skp", "dae", "kmz", "3ds", "usdz", "dxf", "dwg", "pdf", "ifc"] as const).map((k) => ({ label: tr("palette.exportFmt").replace("{fmt}", () => String(k.toUpperCase())), hint: tr("menu.file"), run: () => file.export(k) })),
-      { id: "file.render", label: tr("menu.render"), hint: tr("palette.d.render"), run: () => setShowRender("photo") },
+      { id: "file.render", label: tr("menu.render"), hint: tr("palette.d.render"), run: () => requestRender("photo") },
       ...(photocraftHere ? [{ id: "file.rendercraft", label: tr("menu.renderCraft"), hint: tr("palette.d.renderCraft"), run: askRenderCraft }] : []),
       { id: "file.timeline", label: tr("menu.timeline"), hint: tr("palette.d.timeline"), run: () => setShowTimeline(true) },
       { label: tr("menu.sheets"), hint: tr("menu.file"), run: () => setShowSheets(true) },
@@ -1718,8 +1730,8 @@ function ModelingApp() {
       dopeSheet: () => setAnim({ sheet: true }),
       displaySettings: () => setShowDisplay(true),
       restore: () => setShowRestore(true),
-      render: () => setShowRender("photo"),
-      renderBlender: () => setShowRender("blender"),
+      render: () => requestRender("photo"),
+      renderBlender: () => requestRender("blender"),
       renderCraft: askRenderCraft,
       sheets: () => setShowSheets(true),
       layout: openLayout,
@@ -1967,7 +1979,7 @@ function ModelingApp() {
       styles={styles}
       setStyles={(patch) => setStyles((s) => ({ ...s, ...patch }))}
       setWalk={() => chooseTool("walk")}
-      onRender={() => setShowRender("photo")}
+      onRender={() => requestRender("photo")}
       onToast={say}
       onLocation={() => setShowLocation(true)}
       name={(currentFile?.split("/").pop() ?? "model").replace(/\.sketchcraft$/, "")}
@@ -2210,8 +2222,8 @@ function ModelingApp() {
             styles={styles}
             setStyles={setStyles}
             onLocation={() => setShowLocation(true)}
-            onRender={() => setShowRender("photo")}
-            onBlender={blenderHere ? () => setShowRender("blender") : undefined}
+            onRender={() => requestRender("photo")}
+            onBlender={blenderHere ? () => requestRender("blender") : undefined}
             onTimeline={() => setShowTimeline(true)}
             paint={
               <>
@@ -2437,7 +2449,7 @@ function ModelingApp() {
               <Icons.redo />
             </button>
             <input ref={fileRef} type="file" accept=".obj,.skp,.layout,.gltf,.glb,.fbx,.dxf,.stl,.3mf" hidden onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} />
-            <button className="btn primary" onClick={() => setShowRender("photo")} title={tr("app.renderTip")}>
+            <button className="btn primary" onClick={() => requestRender("photo")} title={tr("app.renderTip")}>
               <Icons.camera /> <span className="btn-label">{tr("app.render")}</span>
             </button>
           </div>
@@ -2557,7 +2569,7 @@ function ModelingApp() {
               <button className="su-icon" onClick={() => setShowSkins(true)} title={tr("app.themesTip")} aria-label={tr("app.themes")}>
                 <Icons.theme />
               </button>
-              <button className="su-icon" onClick={() => setShowRender("photo")} title={tr("app.renderTip2")} aria-label={tr("app.render")}>
+              <button className="su-icon" onClick={() => requestRender("photo")} title={tr("app.renderTip2")} aria-label={tr("app.render")}>
                 <Icons.camera />
               </button>
             </div>
@@ -2718,7 +2730,7 @@ function ModelingApp() {
             section={section}
             setSection={setSectionOn}
             floorsInPanel={showSide && curTab === "floors"}
-            actions={{ blueprint: file.blueprint, sheets: () => setShowSheets(true), layout: openLayout, location: () => setShowLocation(true), render: () => setShowRender("photo"), animation: () => setShowTimeline((v) => !v), showView: (v) => showView(v), sceneProps, roundCorner: askRoundCorner }}
+            actions={{ blueprint: file.blueprint, sheets: () => setShowSheets(true), layout: openLayout, location: () => setShowLocation(true), render: () => requestRender("photo"), animation: () => setShowTimeline((v) => !v), showView: (v) => showView(v), sceneProps, roundCorner: askRoundCorner }}
           />
         )}
         <UpdateCard />

@@ -4,33 +4,63 @@
 /* photoreal render window */
 
 .sheet.render-dlg {
+  display: flex;
+  flex-direction: column;
   width: min(980px, calc(100vw - 32px));
 }
 
 .render-view {
   @include grid-center;
-  min-height: 300px;
+  flex: 0 1 56vh;
+  min-height: min(130px, 24vh);
   margin-bottom: 12px;
   border-radius: 10px;
   overflow: hidden;
   background: var(--line);
 
+  container-type: size;
+
   img {
     display: block;
-    max-width: 100%;
-    max-height: 60vh;
+    max-width: 100cqw;
+    max-height: 100cqh;
   }
 }
-/* room for the settings below while they're open */
 
-.render-dlg.more {
-  .render-view img {
-    max-height: 40vh;
-  }
+.render-frame {
+  position: relative;
 
-  .render-view {
-    min-height: 200px;
+  &.empty {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
   }
+}
+
+.render-frame .render-progress {
+  flex-wrap: wrap;
+
+  span {
+    flex-basis: 120px;
+  }
+}
+
+.render-next {
+  flex: none;
+  margin-top: 8px;
+  font-size: $font-m;
+  font-weight: 600;
+}
+
+.render-settings .seg button.on {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.render-dlg.more .render-view {
+  flex-basis: 35vh;
 }
 
 .render-empty {
@@ -39,14 +69,50 @@
 }
 
 .render-controls {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 8px 16px;
-  align-items: center;
+  flex: none;
+  max-height: 58vh;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
 
-  .row {
-    grid-column: 1 / -1;
+// Keep the actions outside the scrolling settings. Each group wraps independently
+// of wide labels, paths and error messages on other rows.
+.render-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  overflow: auto;
+  max-height: 40vh;
+  padding: 2px;
+
+  > .seg, > .field, > .render-frames {
+    flex-wrap: wrap;
+    margin: 0;
   }
+
+  > .field {
+    justify-content: flex-start;
+  }
+
+  > .render-more, > .render-blender, > .render-frames {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+
+  > .field select {
+    width: auto;
+  }
+
+  > .seg button {
+    flex: auto;
+  }
+}
+
+.render-controls .render-actions {
+  flex: none;
+  flex-wrap: wrap;
 }
 
 .seg {
@@ -73,8 +139,7 @@
 /* the Render dialog's "More settings" */
 
 .render-controls .render-more-toggle {
-  grid-column: 1 / -1;
-  justify-self: start;
+  margin-right: auto;
 }
 
 .render-more {
@@ -130,6 +195,11 @@
   align-items: center;
   gap: 6px 10px;
 
+  .render-blender-pick {
+    flex-wrap: wrap;
+    margin: 0;
+  }
+
   .render-blender-error,
   .render-blender-at {
     flex: 1 1 220px;
@@ -159,4 +229,14 @@
     font-size: $font-m;
     color: var(--muted);
   }
+}
+
+.render-view .render-progress.waiting {
+  bottom: 50%;
+  transform: translateY(50%);
+  margin-inline: auto;
+  width: fit-content;
+  max-width: calc(100% - 20px);
+  padding: 10px 16px;
+  background: var(--panel);
 }

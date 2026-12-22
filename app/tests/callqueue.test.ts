@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { callQueue, oneAtATime } from "../src/callqueue";
+import { callQueue, oneAtATime, waitForPass } from "../src/callqueue";
 
 const never = () => new Promise<never>(() => {});
 
@@ -57,5 +57,40 @@ describe("the desktop poll stays out of the commands' line", () => {
     void never(); // the poll runs outside `free`
     await free.inOrder(async () => void (clicked2 = true));
     expect(clicked2).toBe(true);
+  });
+});
+
+describe("Stop during a progressive render", () => {
+  it("releases the panel before the previous command replies and skips the cancelled pass", async () => {
+    const queue = callQueue();
+    const stop = new AbortController();
+    let release!: () => void;
+    const held = new Promise<void>((done) => { release = done; });
+    void queue.inOrder(() => held);
+    let started = false;
+    const pending = waitForPass(stop.signal, queue.inOrder, async () => (started = true));
+    stop.abort();
+    expect(await pending).toBeUndefined();
+    release();
+    await queue.inOrder(async () => {});
+    expect(started).toBe(false);
+  });
+
+  it("ignores late results without letting another command overtake native work", async () => {
+    const queue = callQueue();
+    const stop = new AbortController();
+    let release!: () => void;
+    const held = new Promise<void>((done) => { release = done; });
+    const pending = waitForPass(stop.signal, queue.inOrder, async () => {
+      stop.abort();
+      await held;
+      return "late image";
+    });
+    let next = false;
+    const after = queue.inOrder(async () => (next = true));
+    expect(await pending).toBeUndefined();
+    expect(next).toBe(false);
+    release();
+    expect(await after).toBe(true);
   });
 });

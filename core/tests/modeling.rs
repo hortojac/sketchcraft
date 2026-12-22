@@ -1611,6 +1611,7 @@ fn photoreal_sharpens_progressively() {
     let pr = json!({"cmd":"photoreal","width":64,"height":48,"samples":2,"progressive":true,"view":"iso"});
     let a = run(&mut e, pr.clone());
     assert_eq!(a["spp"], 2);
+    assert_eq!(a["pass_device"], "CPU", "tiny passes stay on the processor even on machines with a GPU");
     let b = run(&mut e, pr.clone());
     assert_eq!(b["spp"], 4, "the second pass adds to the first");
     // a different camera starts over

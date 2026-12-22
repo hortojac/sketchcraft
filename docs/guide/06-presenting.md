@@ -131,6 +131,11 @@ background color and the ground. **Remove grain** (on at first) clears the speck
 computer and offline, so a **Preview** is often all you need. **Finish** in the right panel sets each
 material: matte, satin, gloss, metal, glass, glow.
 
+A timer starts as soon as you request a picture, including while the first image is being prepared.
+After each pass the progress bar shows how many samples have finished. **CPU** or **GPU** tells you which
+device traced the latest pass. Hover over that label to see the total time the engine reported for this run.
+If you click **Stop**, the current pass may need to finish before the picture stops changing.
+
 ### PBR sets: roughness, metalness and normal maps
 
 A material with a picture can also carry the other pictures of a free PBR set (for example a CC0 set from

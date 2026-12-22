@@ -11,7 +11,7 @@ export { decodeScene };
 import { invoke } from "@tauri-apps/api/core";
 import type { HatchUseInfo } from "./hatchswatch";
 import { settleSaves } from "./androidsave";
-import { callQueue } from "./callqueue";
+import { callQueue, waitForPass } from "./callqueue";
 
 export type Vec3 = [number, number, number];
 
@@ -442,6 +442,18 @@ const noteReplaced = (cmd: Record<string, unknown>, r: Promise<Reply>): Promise<
 
 /** Run an engine command as the person using the app. */
 export const exec = (cmd: Record<string, unknown>): Promise<Reply> => noteReplaced(cmd, roomGate?.(cmd, () => execHere(cmd)) ?? execHere(cmd));
+
+/** Progressive stills can be dropped before dispatch or ignored after Stop.
+ * Keep the room gate outside the desktop queue, just like exec. */
+export function renderPass(cmd: Record<string, unknown> & { cmd: "photoreal" }, signal: AbortSignal): Promise<Reply | undefined> {
+  if (!inTauri) return waitForPass(signal, (start) => start(), () => exec(cmd));
+  const local = async (): Promise<Reply> => {
+    const reply = await waitForPass<Reply>(signal, inOrder, () => invoke<Reply>("exec", { cmd }));
+    if (!reply) return { ok: true, cancelled: true };
+    return noteRev(onMobileApp ? await settleSaves(cmd, reply) : reply);
+  };
+  return roomGate?.(cmd, local) ?? followCommand(cmd, local());
+}
 /**
  * Run an engine command that plugin code asked for (JavaScript or SketchUp
  * Ruby). The engine only lets these model: no files, programs, network or

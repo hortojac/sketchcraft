@@ -270,12 +270,14 @@ impl Engine {
                 .limited();
                 let t0 = crate::clock::Instant::now();
                 let mut spp = po.samples;
+                let mut device = None;
                 let img = if progressive {
                     // same picture as last time? keep adding to it
                     // switching to or from the laid-out parts changes the picture, though not the model
                     let key = format!("{}{}|{:?}|{:?}|{}|{}|{}|{}|{}", self.revision, self.laid_out.as_ref().map(|r| format!("L{:?}{:?}", r.ids, r.gap)).unwrap_or_default() + &format!("A{:?}", self.anim_at), po.camera.eye, po.camera.target, po.camera.fov, po.width, po.height, po.sun, po.bounces) + &format!("|{}|{}|{}|{:?}|{}|{:?}|{}", po.sun_strength, po.exposure, po.sky_strength, po.background, po.ground, po.ground_color, po.warmth);
                     let (p, img) = crate::pt::progressive(self.pt.take(), key, model, &po, last_pass);
                     spp = p.spp;
+                    device = Some(p.last_device);
                     self.pt = Some(p);
                     img
                 } else {
@@ -294,7 +296,7 @@ impl Engine {
                     img.write_to(&mut buf, image::ImageFormat::Png)?;
                     Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(buf.into_inner())))
                 };
-                json!({"out": out, "data": data, "seconds": secs, "spp": spp, "sun": sun_note, "camera": {"eye": camera.eye, "target": camera.target, "fov": camera.fov}})
+                json!({"out": out, "data": data, "seconds": secs, "spp": spp, "pass_device": device, "sun": sun_note, "camera": {"eye": camera.eye, "target": camera.target, "fov": camera.fov}})
             }
             Command::Render { out, opts } => {
                 // laid out, a render shows what the view shows

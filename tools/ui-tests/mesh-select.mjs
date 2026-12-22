@@ -269,8 +269,14 @@ await reload(2);
     await btn.click();
     const shown = await until(async () => ((await p.locator('.render-view img').getAttribute('src').catch(() => '')) ?? '').startsWith('data:image/png'), 180000);
     check(shown, `Blender (${info.version}) renders the view and the picture shows`);
-  } else {
-    console.log('note: Blender is not installed here; only the button is checked');
+  } else if (!info.path) {
+    // SketchCraft renders by itself: no Blender is a quiet note, and a problem only once it is asked for
+    const problem = p.locator('.render-blender-error');
+    check(await until(async () => p.getByText('Blender is optional').isVisible()), 'without Blender, the window says it is optional');
+    check((await problem.count()) === 0, 'and shows no error');
+    check(await p.getByRole('button', { name: 'Locate Blender…' }).isVisible(), 'Locate Blender… is there');
+    await btn.click();
+    check(await until(async () => problem.isVisible()), 'asking for Blender says why it can\'t be used');
   }
   await p.keyboard.press('Escape');
 }
