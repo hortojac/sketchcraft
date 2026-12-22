@@ -5,6 +5,10 @@
 **File › Save** writes a `.sketchcraft` file. SketchCraft also keeps a live
 copy as you work, so a crash doesn't lose your model.
 
+On desktop, **File › Open Recent** lists the last 30 models you opened or saved.
+The welcome screen shows the same list. Hover over a name to see its full path.
+**Clear Recent Files** clears both lists and leaves your files on disk.
+
 ## Files from a newer SketchCraft
 
 Every `.sketchcraft` file says which version of the file format it uses. If you open a
@@ -95,18 +99,31 @@ says which one and why.
 
 | Format | From | Notes |
 | --- | --- | --- |
-| `.sketchcraft` | SketchCraft | your own models (**Import…** is named for it: **Import SketchCraft, SketchUp, LayOut, CAD or OBJ…**) |
+| `.sketchcraft` | SketchCraft | your own models (**Import…** is named for it: **Import SketchCraft, SketchUp, glTF/GLB, LayOut, CAD or OBJ…**) |
 | `.skp` | SketchUp 6 to 8 and 2013 onward | geometry, groups, components, colors and textures |
 | `.layout` | SketchUp LayOut | each page becomes editable linework, labels, dimensions, filled shapes and picture faces; layers become tags |
 | `.dwg`, `.dxf` | AutoCAD and most CAD apps | DXF works on its own. DWG needs a free helper (below) |
 | `.ifc` | Revit, ArchiCAD and other BIM apps | needs a free helper (below). Each element becomes a group, tagged by storey |
+| `.gltf`, `.glb` | glTF 2.0 | static triangle meshes with embedded buffers and images |
 | `.fbx`, `.obj` | Blender, game and 3D apps | |
 | `.ply`, `.las`, `.xyz`, `.pts` | 3D scans | point clouds in color; drawing tools snap to scan points |
 
 **File › Open…** of a `.skp` starts from the camera SketchUp saved with it (where it stood, where it looked), so
 the model looks as it did in SketchUp. **Import…** keeps your current view. Pictures sit where SketchUp puts them, and
 a component shaped like a hole (a socket, a bench dog hole) shows its face with the outline cut out, so you can see into it.
-After importing from SketchUp, OBJ or FBX, **Tools › Mesh › Merge by distance** joins points that sit on top of each other.
+
+You can also drop a **glTF 2.0** file on the view. The selected scene comes in as one component, with
+nested groups for the nodes. Meshes keep their placement, base colors, blend opacity, roughness, metalness
+and first UV set with embedded PNG or JPEG base-color textures. For a file with separate images or a
+`.bin` file, export a self-contained GLB or glTF with embedded resources first.
+The view shows the rest pose. Imported translation, rotation and scale clips stay with the component
+when you save and reopen a SketchCraft file. Use **File › Export › glTF (.gltf)** or **glTF (.glb)** to
+write the edited geometry and those clips together. Choose a new name to keep your original.
+These clips are separate from the Animate timeline. Keep the imported component and its animated groups intact.
+The import notice counts unsupported channels. Skinning, morph targets, lights and cameras are left out.
+Compressed meshes and sparse accessors are not supported.
+
+After importing from SketchUp, glTF, OBJ or FBX, **Tools › Mesh › Merge by distance** joins points that sit on top of each other.
 
 A SketchUp LayOut `.layout` file opens as a new, unsaved SketchCraft model and the Layout workspace opens with it: every
 page is a sheet showing the page at its own size, with its text and dimensions as editable items on the paper. The page's
@@ -164,11 +181,34 @@ FBX, keep the `<name>_textures` folder beside it.
 
 ## Exporting
 
-**File › Export ▸**: glTF (`.glb`), FBX (`.fbx`), OBJ, STL and 3MF (for 3D printing, in millimetres: see [Print check](03-shaping.md#print-check-ready-for-a-slicer)), Collada
+**File › Export ▸**: glTF (`.glb` or embedded `.gltf`), FBX (`.fbx`), OBJ, STL and 3MF (for 3D printing, in millimetres: see [Print check](03-shaping.md#print-check-ready-for-a-slicer)), Collada
 (`.dae`), 3D DXF, DWG, IFC, a PDF or PNG of the view, **Export texture…**, a scene tour (MP4), a flipbook (GIF or MP4), a web
 page, and section cuts (SVG, DXF). **2D DXF (current view)…** writes the view you are looking at as flat lines for CAD
 (greyed out in the Layout workspace, which has no model view to write). Also on the File menu: **Make blueprint (PDF)**,
 **Drawing sheets (PDF)** at true scale, **Timeline (video)…**, **Add location…**, **3D Text…** and **Generate report (CSV)**.
+
+### Saving a SketchUp copy
+
+Choose **File › Export › SketchUp (.skp)** and give the copy a new name. This experimental
+export targets the SketchUp 2026 file format. The engine refuses to replace an existing file.
+Keep your original and save your work as a `.sketchcraft` file too. Export leaves the project
+open and your usual Save command still writes the project.
+
+If the exporter detects a loss, it lists affected features and counts before you choose a
+destination. For example, a staircase keeps its geometry but loses its step controls. A saved
+scene keeps its camera even when its style is omitted. The warning also flags texture mappings that need a fallback.
+Shared definitions are counted once. Cancel to save the native project first, or continue
+to write the copy. With no known losses, the file picker opens directly on desktop.
+
+The copy includes edges, faces with holes, groups, component placements, tags, colors and
+embedded texture images. Curves become edges. Non-affine UVs can revert to planar mapping.
+Saved scenes keep their order, names, cameras and tag and object visibility. A scene that
+shows only a selection stores the result at export time. Scene photos and cuts are omitted.
+Check the copy in SketchUp before sharing it. Annotations, guides, section planes,
+styles, advanced rendering settings, dynamic behavior and extension data are omitted.
+Anything lost on import also stays out of the copy.
+
+### Other formats
 
 **FBX** is for game engines and 3D tools (Unity, Unreal, Blender, Maya). Every group and
 component becomes its own object, nested the way it is nested in your model and

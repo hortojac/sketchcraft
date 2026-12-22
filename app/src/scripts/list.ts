@@ -20,7 +20,7 @@ export function readList(raw: string | null): Script[] | null {
   const seen = new Set<string>();
   const out: Script[] = [];
   for (const x of parsed as Partial<Script>[]) {
-    if (!x || typeof x.id !== "string" || !x.id || seen.has(x.id) || typeof x.code !== "string" || (x.lang !== "javascript" && x.lang !== "ruby")) continue;
+    if (!x || typeof x.id !== "string" || !x.id || seen.has(x.id) || typeof x.code !== "string" || (x.lang !== "javascript" && x.lang !== "ruby" && x.lang !== "openscad")) continue;
     seen.add(x.id);
     const p = x.plugin;
     const plugin = p && [p.description, p.author, p.version].every((v) => typeof v === "string") ? { plugin: { description: p.description.slice(0, 300), author: p.author.slice(0, 80), version: p.version.slice(0, 20) } } : {};

@@ -241,6 +241,8 @@ export function mount(page: PageData, { setTitle, onFail = notice }: MountOption
     clearCaps();
     if (!cut) return;
     clip.push(cut.plane);
+    // the other planes the model was saved cutting by cut with it (several at once); only the chosen one gets a drawn cut
+    if (planAt == null && sectionOn) page.sections.forEach((s, i) => i !== sectionAt && s.active && clip.push(toPlane(s)));
     if (cut.cut) caps.add(...sectionCap(cut.cut, cut.plane, { width: stage.clientWidth, height: stage.clientHeight }));
   };
 

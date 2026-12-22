@@ -534,7 +534,7 @@ pub(crate) fn flat_view(m: &Model, v: &ViewportSpec, pens: &Pens) -> Result<Page
     let cut = clip_of(v)
         .or_else(|| section_of(v))
         .or_else(|| m.views.iter().find(|s| s.name == v.view).and_then(|s| s.section).map(|c| (DVec3::new(c[0], c[1], c[2]), DVec3::new(c[3], c[4], c[5]))))
-        .or_else(|| m.active_section.and_then(|id| m.sections.iter().find(|s| s.id == id)).map(|s| (DVec3::from(s.origin), DVec3::from(s.normal))))
+        .or_else(|| m.active_sections.iter().find_map(|id| m.sections.iter().find(|s| s.id == *id)).map(|s| (DVec3::from(s.origin), DVec3::from(s.normal))))
         .map(|(o, n)| (o, n.normalize_or_zero()))
         .filter(|(_, n)| n.length_squared() > 0.5);
     let hv = View { m, proj: proj.clone(), rect, clip: cut, beyond: v.beyond, pens, inject_panic: false, cover: true };
@@ -597,5 +597,5 @@ fn raster(cv: &mut Cv, m: &Model, v: &ViewportSpec, pens: &Pens, sec: Option<(DV
         }
     }
     let img = render::render(m, &o);
-    cv.push(Prim::Group(Group { clip: Some([v.x, v.y, v.w, v.h]), alt: None, opacity: 1.0, children: std::sync::Arc::new(vec![Prim::Image(ImagePrim { rgb: std::sync::Arc::new(img), rect: [v.x, v.y, v.w, v.h] })]) }));
+    cv.push(Prim::Group(Group { clip: Some([v.x, v.y, v.w, v.h]), alt: None, opacity: 1.0, children: std::sync::Arc::new(vec![Prim::Image(ImagePrim::new(img, [v.x, v.y, v.w, v.h]))]) }));
 }

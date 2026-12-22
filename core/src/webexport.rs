@@ -38,7 +38,7 @@ const MAX_BASE_PICTURE_BYTES: usize = 192 << 20;
 const MAX_TITLE_CHARS: usize = 120;
 const FOV_RANGE: std::ops::RangeInclusive<f64> = 5.0..=120.0;
 /// The most section planes a page carries (each holds its cut's triangles).
-const MAX_SECTIONS: usize = 12;
+const MAX_SECTIONS: usize = crate::model::MAX_ACTIVE_SECTIONS;
 /// The most a section's cut may weigh as text: a plane whose cut is bigger is still listed, but without its fills.
 const MAX_CUT_BYTES: usize = 1 << 20;
 /// Decimals a cut's numbers keep: a hundredth of a millimetre, far under what shows.
@@ -153,13 +153,13 @@ fn rounded(v: &mut Value) {
 /// or listed without fills. `on`: the model had a section cutting.
 fn sections(model: &Model) -> (Vec<Value>, bool) {
     let mut planes: Vec<&crate::model::SectionPlane> = model.sections.iter().filter(|s| s.origin.iter().chain(&s.normal).all(|x| x.is_finite()) && s.normal.iter().any(|&x| x != 0.0)).collect();
-    planes.sort_by_key(|s| model.active_section != Some(s.id));
+    planes.sort_by_key(|s| !model.active_sections.contains(&s.id));
     let list = planes
         .into_iter()
         .take(MAX_SECTIONS)
-        .map(|s| json!({"name": clean_title(&s.name), "origin": s.origin, "normal": s.normal, "cut": cut_at(model, s.origin, s.normal)}))
+        .map(|s| json!({"active": model.active_sections.contains(&s.id), "name": clean_title(&s.name), "origin": s.origin, "normal": s.normal, "cut": cut_at(model, s.origin, s.normal)}))
         .collect();
-    (list, model.active_section.is_some_and(|id| model.sections.iter().any(|s| s.id == id)))
+    (list, model.active_sections.iter().any(|id| model.sections.iter().any(|s| s.id == *id)))
 }
 
 /// The cut the app draws where the plane through `origin` facing `normal` meets the model (fills, hatches, outlines),

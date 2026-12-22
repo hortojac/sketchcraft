@@ -374,13 +374,14 @@ pub fn changes(before: &Model, after: &Model) -> Dirty {
         views,
         timeline: _,
         anim: _,
+        gltf_motion: _,
         annotations,
         units,
         classes,
         location,
         clouds,
         sections,
-        active_section,
+        active_sections,
         axes: _,
         drafting,
         // what the cut plan buys is never drawn on a sheet
@@ -391,6 +392,10 @@ pub fn changes(before: &Model, after: &Model) -> Dirty {
         title_blocks: _,
         deadline: _,
         remaps: _,
+        // shadows and the active tag are never drawn on paper
+        sun_when: _,
+        active_tag: _,
+        shadows: _,
     } = before;
     // (cages are drawn through the faces they make; guides, photo points, the timeline, the animation keys and the axes are never
     // drawn on paper; sheets and their items are drawn per page, and a viewport's own settings are its cache key)
@@ -398,7 +403,7 @@ pub fn changes(before: &Model, after: &Model) -> Dirty {
     if *units != after.units || drafting.line_types != after.drafting.line_types || drafting.extra != after.drafting.extra {
         return Dirty::everything();
     }
-    d.raster = *materials != after.materials || *environment != after.environment || *tag_colors != after.tag_colors || !json_eq(location, &after.location) || !json_eq(clouds, &after.clouds) || !json_eq(sections, &after.sections) || *active_section != after.active_section;
+    d.raster = *materials != after.materials || *environment != after.environment || *tag_colors != after.tag_colors || !json_eq(location, &after.location) || !json_eq(clouds, &after.clouds) || !json_eq(sections, &after.sections) || *active_sections != after.active_sections;
     d.views = !json_eq(views, &after.views);
     if !json_eq(annotations, &after.annotations) {
         d.raster = true;

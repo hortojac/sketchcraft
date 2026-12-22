@@ -74,7 +74,7 @@ function useSun() {
 const compassOf = (a: number) => ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(((a % 360) + 360) % 360 / 45) % 8];
 
 /** The Sun choices: which sun, and its direction, height, date or time. */
-function SunControls({ sun, busy }: { sun: ReturnType<typeof useSun>; busy: boolean }) {
+function SunControls({ sun, busy, onLocation }: { sun: ReturnType<typeof useSun>; busy: boolean; onLocation?: () => void }) {
   const { t } = useLocale();
   const { sunMode, setSunMode, az, setAz, alt, setAlt, date, setDate, minutes, setMinutes, real, clock12, sunDown } = sun;
   const compass = compassOf(az);
@@ -115,7 +115,19 @@ function SunControls({ sun, busy }: { sun: ReturnType<typeof useSun>; busy: bool
                 : sunDown
                   ? t("render.sun.down")
                   : t("render.sun.at").replace("{compass}", () => String(compassOf(real.azimuth))).replace("{alt}", () => String(String(Math.round(real.altitude))))}
-              {real && !real.located && t("render.sun.noLoc")}
+              {real && !real.located && (
+                <>
+                  {t("render.sun.noLoc")}
+                  {onLocation && (
+                    <>
+                      {" "}
+                      <button className="link" onClick={onLocation}>
+                        {t("menu.location")}
+                      </button>
+                    </>
+                  )}
+                </>
+              )}
             </span>
           </>
         )}
@@ -285,7 +297,7 @@ function MoreSettings({ adv, setAdv, sun, busy, hdri, run, onToast }: { adv: Ren
   );
 }
 
-export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, onToast, startBlender, onRenderCraft }: { camera: () => Cam; /** the model's HDRI (a model setting: Render and Render with Blender both use it) */ hdri: Scene["hdri"]; run: Run; aspect: number; name: string; /** the model's keys: with any, the window can render the animation as a video */ anim?: AnimData | null; onClose: () => void; onToast: (t: string, bad?: boolean) => void; /** File › Render with Blender…: start Blender as the window opens */ startBlender?: boolean; /** show the model in RenderCraft (computers only) */ onRenderCraft?: () => void }) {
+export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, onToast, onLocation, startBlender, onRenderCraft }: { camera: () => Cam; /** the model's HDRI (a model setting: Render and Render with Blender both use it) */ hdri: Scene["hdri"]; run: Run; aspect: number; name: string; /** the model's keys: with any, the window can render the animation as a video */ anim?: AnimData | null; onClose: () => void; onToast: (t: string, bad?: boolean) => void; /** open Add location (shown when the real sun has no place set) */ onLocation?: () => void; /** File › Render with Blender…: start Blender as the window opens */ startBlender?: boolean; /** show the model in RenderCraft (computers only) */ onRenderCraft?: () => void }) {
   const { t } = useLocale();
   const QUALITY = [
     { id: "preview", label: t("render.q.preview"), samples: 16, long: 960, about: t("render.q.preview.about") },
@@ -622,7 +634,7 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
               </button>
             ))}
           </div>
-          <SunControls sun={sun} busy={busy} />
+          <SunControls sun={sun} busy={busy} onLocation={onLocation} />
           <button className="btn small ghost render-more-toggle" onClick={() => setMore((m) => !m)} aria-expanded={more}>
             {more ? "▾" : "▸"} {t("render.more")}
           </button>

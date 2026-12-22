@@ -1404,7 +1404,7 @@ fn add_location_from_tiles() {
     };
     let get = |url: &str| -> anyhow::Result<Vec<u8>> { Ok(if url.contains("terrarium") { terrarium.clone() } else { map.clone() }) };
     let mut e = Engine::new();
-    let p = sketchcraft::geo::add_location(&mut e.model, 30.2747, -97.7404, 200.0, 10, true, &get).unwrap();
+    let p = sketchcraft::geo::add_location(&mut e.model, 30.2747, -97.7404, 30.0, 200.0, 10, true, &get).unwrap();
     assert!((p.elevation - 100.0).abs() < 0.01, "{}", p.elevation);
     let faces: Vec<_> = e.model.faces.values().filter(|f| f.group == Some(p.group)).collect();
     assert_eq!(faces.len(), 200, "10 x 10 cells, two triangles each");
@@ -1414,8 +1414,9 @@ fn add_location_from_tiles() {
     assert!(t.data.starts_with("data:image/jpeg") && t.project == Some([0.0, 0.0, -1.0]));
     let loc = e.model.location.as_ref().unwrap();
     assert!((loc.lat - 30.2747).abs() < 1e-9);
+    assert_eq!(loc.north, 30.0, "true north is stored with the location");
     // bad input is refused
-    assert!(sketchcraft::geo::add_location(&mut e.model, 95.0, 0.0, 200.0, 10, false, &get).is_err());
+    assert!(sketchcraft::geo::add_location(&mut e.model, 95.0, 0.0, 0.0, 200.0, 10, false, &get).is_err());
 }
 
 #[test]
@@ -1814,6 +1815,38 @@ fn groups_nest_move_copy_delete_and_lock_together() {
 }
 
 #[test]
+fn an_environment_leaves_a_users_own_environment_named_group_alone() {
+    // #846/#13: the generated environment is found by its "Environment" tag, not by a name prefix,
+    // so a user group merely named "Environment ..." must survive build, replace and remove.
+    let mut e = Engine::new();
+    box_group(&mut e, [0.0, 0.0, 0.0], [8.0, 10.0, 6.0], "House");
+    let mine = run(&mut e, json!({"cmd":"group","ids":[],"name":"Environment notes"}))["group"].as_u64().unwrap() as u32;
+    assert!(e.model.groups.contains_key(&mine));
+    run(&mut e, json!({"cmd":"environment","kind":"studio"}));
+    assert!(e.model.groups.contains_key(&mine), "user group survives building an environment");
+    run(&mut e, json!({"cmd":"environment","kind":"park"}));
+    assert!(e.model.groups.contains_key(&mine), "user group survives replacing an environment");
+    run(&mut e, json!({"cmd":"environment","kind":"none"}));
+    assert!(e.model.groups.contains_key(&mine), "user group survives removing the environment");
+    assert!(!e.model.groups.values().any(|g| g.tag.as_deref() == Some("Environment")), "the generated environment is gone");
+}
+
+#[test]
+fn deleting_an_entity_clears_its_class_and_scene_lists() {
+    // #846/#25: a deleted id must not linger in `classes` or a scene's isolate list, where a later id could reuse it.
+    let mut e = Engine::new();
+    let f = run(&mut e, json!({"cmd":"rect","from":[0,0,0],"to":[2,2,0]}))["face"].as_u64().unwrap();
+    let grp = run(&mut e, json!({"cmd":"group","ids":[f],"name":"Thing"}))["group"].as_u64().unwrap() as u32;
+    run(&mut e, json!({"cmd":"classify","ids":[grp],"class":"IfcWall"}));
+    run(&mut e, json!({"cmd":"save_view","name":"Scene","eye":[5,-9,3],"target":[0,0,0],"only":[grp]}));
+    assert!(e.model.classes.contains_key(&grp), "classified before delete");
+    assert!(e.model.views.iter().any(|v| v.only.as_ref().is_some_and(|o| o.contains(&grp))), "isolated before delete");
+    run(&mut e, json!({"cmd":"delete","ids":[grp]}));
+    assert!(!e.model.classes.contains_key(&grp), "the class entry is gone");
+    assert!(e.model.views.iter().all(|v| v.only.as_ref().map_or(true, |o| !o.contains(&grp))), "the scene's isolate list no longer names it");
+}
+
+#[test]
 fn environments_build_around_the_model_as_one_undo_step() {
     let mut e = Engine::new();
     box_group(&mut e, [0.0, 0.0, 0.0], [8.0, 10.0, 6.0], "House");
@@ -1864,7 +1897,7 @@ fn photos_solve_corners_and_camera_distances_together() {
     let truth = [("North-east", DVec3::new(14.0, 12.0, 4.0)), ("South", DVec3::new(3.0, -15.0, 2.0)), ("West", DVec3::new(-12.0, 6.0, 6.0))];
     let mut e = Engine::new();
     let target = DVec3::new(3.0, 2.0, 1.5);
-    let views: Vec<View> = truth.iter().map(|(n, eye)| View { name: n.to_string(), eye: eye.to_array(), target: target.to_array(), fov: 45.0, photo: Some("data:image/png;base64,AA==".into()), style: None, tags: None, hidden: None, section: None, only: None }).collect();
+    let views: Vec<View> = truth.iter().map(|(n, eye)| View { name: n.to_string(), eye: eye.to_array(), target: target.to_array(), fov: 45.0, photo: Some("data:image/png;base64,AA==".into()), style: None, tags: None, hidden: None, section: None, only: None, axes: None, sun: None, active_tag: None }).collect();
     // marks where the true corners appear in each photo
     let points: Vec<PhotoPoint> = corners
         .iter()
@@ -1965,6 +1998,46 @@ fn subdivision_rounds_a_cage_like_blender() {
     run(&mut e, json!({"cmd":"undo"}));
     run(&mut e, json!({"cmd":"undo"}));
     assert!(!e.model.cages.contains_key(&s) && !e.model.groups.contains_key(&s), "undo removes the smooth group and its cage");
+}
+
+#[test]
+fn subdividing_a_group_keeps_its_metadata_and_nested_objects() {
+    // #846/#15: subdivide used to silently drop the group's class, scene membership and custom axes,
+    // and delete anything nested inside it (component placements and sub-groups).
+    let mut e = Engine::new();
+    let shell = run(&mut e, json!({"cmd":"begin_group","name":"Shell"}))["group"].as_u64().unwrap() as u32;
+    let f = run(&mut e, json!({"cmd":"rect","from":[0,0,0],"to":[2,2,0]}))["face"].as_u64().unwrap();
+    let up = e.model.normal(f as _).z > 0.0;
+    run(&mut e, json!({"cmd":"pushpull","face":f,"distance": if up { 2.0 } else { -2.0 }}));
+    // a nested component placement living inside Shell
+    let wf = run(&mut e, json!({"cmd":"rect","from":[5,5,0],"to":[6,6,0]}))["face"].as_u64().unwrap();
+    let inst = run(&mut e, json!({"cmd":"make_component","ids":[wf],"name":"Widget"}))["instance"].as_u64().unwrap() as u32;
+    // a nested sub-group living inside Shell
+    let inner = run(&mut e, json!({"cmd":"begin_group","name":"Inner"}))["group"].as_u64().unwrap() as u32;
+    run(&mut e, json!({"cmd":"rect","from":[0.5,0.5,1],"to":[1,1,1]}));
+    run(&mut e, json!({"cmd":"end_group"}));
+    run(&mut e, json!({"cmd":"end_group"}));
+    // give Shell a class, custom axes and a scene that shows only it
+    run(&mut e, json!({"cmd":"classify","ids":[shell],"class":"IfcWall"}));
+    run(&mut e, json!({"cmd":"set_axes","id":shell,"origin":[1,0,0],"x":[1,0,0],"y":[0,1,0]}));
+    run(&mut e, json!({"cmd":"save_view","name":"Just Shell","eye":[10,-10,8],"target":[1,1,1],"only":[shell]}));
+
+    let g = run(&mut e, json!({"cmd":"subdivide","id":shell,"levels":1}))["group"].as_u64().unwrap() as u32;
+    assert!(!e.model.groups.contains_key(&shell), "the old group is gone");
+    // nested objects survived, now inside the new surface group
+    assert_eq!(e.model.instances.get(&inst).map(|i| i.parent), Some(Some(g)), "nested component placement kept and re-homed");
+    assert_eq!(e.model.groups.get(&inner).map(|x| x.parent), Some(Some(g)), "nested sub-group kept and re-homed");
+    assert!(e.model.vertices.values().any(|v| v.group == Some(inner)), "the sub-group's geometry is still there");
+    // class carried over, the gone id cleared
+    assert_eq!(e.model.classes.get(&g).map(String::as_str), Some("IfcWall"));
+    assert!(!e.model.classes.contains_key(&shell));
+    // custom axes carried over
+    let ax = e.model.groups[&g].axes.expect("group axes carried");
+    assert!((DVec3::from(ax[0]) - DVec3::new(1.0, 0.0, 0.0)).length() < 1e-9, "axes origin carried");
+    // the scene now shows the new group, not the gone one
+    let v = e.model.views.iter().find(|v| v.name == "Just Shell").unwrap();
+    let only = v.only.as_ref().expect("scene only-list");
+    assert!(only.contains(&g) && !only.contains(&shell), "scene only-list points at the new group: {only:?}");
 }
 
 #[test]
@@ -2709,6 +2782,29 @@ fn resize_model_and_open_group() {
     assert!(e.exec_json(&json!({"cmd":"resize","factor":0}).to_string())["ok"] == false);
 }
 
+#[test]
+fn resizing_the_model_scales_section_planes_axes_and_dimension_extensions() {
+    // #846/#26: a whole-model resize must carry model-space metadata, not just geometry. Positions scale;
+    // unit directions and normals do not.
+    let mut e = Engine::new();
+    run(&mut e, json!({"cmd":"rect","from":[0,0,0],"to":[2,2,0]}));
+    run(&mut e, json!({"cmd":"set_axes","origin":[2,0,0],"x":[1,0,0],"y":[0,1,0]}));
+    run(&mut e, json!({"cmd":"section_plane","origin":[1,0,0],"normal":[0,0,1]}));
+    run(&mut e, json!({"cmd":"dimension","from":[0,0,0],"to":[2,0,0],"offset":[0,-0.5,0],"gap":0.1,"over":0.2}));
+    run(&mut e, json!({"cmd":"resize","factor":3}));
+    let ax = e.model.axes.expect("model axes");
+    assert!((DVec3::from(ax[0]) - DVec3::new(6.0, 0.0, 0.0)).length() < 1e-9, "axes origin scaled: {:?}", ax[0]);
+    assert!((DVec3::from(ax[1]) - DVec3::new(1.0, 0.0, 0.0)).length() < 1e-9, "axes red stays a unit direction");
+    let s = &e.model.sections[0];
+    assert!((DVec3::from(s.origin) - DVec3::new(3.0, 0.0, 0.0)).length() < 1e-9, "section origin scaled");
+    assert!((DVec3::from(s.normal) - DVec3::new(0.0, 0.0, 1.0)).length() < 1e-9, "section normal stays unit");
+    let (gap, over) = e.model.annotations.iter().find_map(|a| match a {
+        sketchcraft::model::Annotation::Dimension { gap, over, .. } => Some((gap.unwrap(), over.unwrap())),
+        _ => None,
+    }).expect("dimension");
+    assert!((gap - 0.3).abs() < 1e-9 && (over - 0.6).abs() < 1e-9, "dimension gap/over (metres) scaled by 3: {gap}, {over}");
+}
+
 /// Scenes remember tag visibility, hidden things, the style and the section
 /// cut; a camera-only scene leaves them alone.
 #[test]
@@ -2750,14 +2846,14 @@ fn section_planes_named_switch_and_save() {
     let mut e = Engine::new();
     let a = run(&mut e, json!({"cmd":"section_plane","origin":[0,0,1.2],"normal":[0,0,-2]}))["section"].as_u64().unwrap();
     let b = run(&mut e, json!({"cmd":"section_plane","name":"Long section","origin":[1,0,0],"normal":[1,0,0]}))["section"].as_u64().unwrap();
-    assert_eq!(e.model.active_section, Some(b as u32), "the newest cuts");
+    assert_eq!(e.model.active_sections, vec![b as u32], "the newest cuts");
     assert_eq!(e.model.sections[0].name, "Section 1");
     assert_eq!(e.model.sections[0].normal, [0.0, 0.0, -1.0], "normalized");
-    run(&mut e, json!({"cmd":"section_edit","id":a,"active":true,"name":"Plan cut","origin":[0,0,2.4]}));
-    assert_eq!(e.model.active_section, Some(a as u32));
+    run(&mut e, json!({"cmd":"section_edit","id":a,"active":true,"exclusive":true,"name":"Plan cut","origin":[0,0,2.4]}));
+    assert_eq!(e.model.active_sections, vec![a as u32]);
     assert_eq!((e.model.sections[0].name.as_str(), e.model.sections[0].origin[2]), ("Plan cut", 2.4));
     run(&mut e, json!({"cmd":"section_off"}));
-    assert_eq!(e.model.active_section, None);
+    assert!(e.model.active_sections.is_empty());
     let s = sketchcraft::scene::build(&e.model, None);
     assert_eq!(s["sections"].as_array().unwrap().len(), 2);
     run(&mut e, json!({"cmd":"section_edit","id":b,"active":true}));
@@ -2767,9 +2863,9 @@ fn section_planes_named_switch_and_save() {
     run(&mut e, json!({"cmd":"save","path":path}));
     let mut e2 = Engine::new();
     run(&mut e2, json!({"cmd":"open","path":path}));
-    assert_eq!((e2.model.sections.len(), e2.model.active_section), (2, Some(b as u32)));
+    assert_eq!((e2.model.sections.len(), e2.model.active_sections.clone()), (2, vec![b as u32]));
     run(&mut e2, json!({"cmd":"section_edit","id":b,"delete":true}));
-    assert_eq!((e2.model.sections.len(), e2.model.active_section), (1, None));
+    assert_eq!((e2.model.sections.len(), e2.model.active_sections.clone()), (1, vec![]));
     std::fs::remove_dir_all(dir).ok();
 }
 

@@ -103,6 +103,11 @@ impl Model {
         let (right, up) = axes.unwrap_or((DVec3::X, DVec3::Y));
         let pts: Vec<Option<DVec3>> = d.anchors.iter().map(|a| self.resolve_anchor(a)).collect();
         let n = pts.len();
+        match d.mode {
+            DimMode::Angular => return Measure { segments: self.angular_segments(d, &pts, axes), points: pts },
+            DimMode::Radial | DimMode::Diameter => return Measure { segments: self.round_segments(d, &pts), points: pts },
+            _ => {}
+        }
         let pairs: Vec<(usize, usize)> = match d.mode {
             DimMode::Baseline => (1..n).map(|i| (0, i)).collect(),
             _ => (1..n).map(|i| (i - 1, i)).collect(),
@@ -126,6 +131,42 @@ impl Model {
             })
             .collect();
         Measure { points: pts, segments }
+    }
+
+    /// An angular dimension's one segment (anchor 0 to anchor 1): degrees between the two rays from the vertex
+    /// (anchor 0) through anchors 1 and 2, seen in the viewport's plane when there is one. The smaller angle,
+    /// unless `offset_mm` is negative (the other side, so up to 360).
+    fn angular_segments(&self, d: &Dimension, pts: &[Option<DVec3>], axes: Option<(DVec3, DVec3)>) -> Vec<Segment> {
+        let value = (|| {
+            let (v, a, b) = (pts.first().copied()??, pts.get(1).copied()??, pts.get(2).copied()??);
+            let flat = |p: DVec3| match axes {
+                Some((r, u)) => DVec3::new(p.dot(r), p.dot(u), 0.0),
+                None => p,
+            };
+            let (u1, u2) = (flat(a) - flat(v), flat(b) - flat(v));
+            if u1.length() < 1e-12 || u2.length() < 1e-12 {
+                return None;
+            }
+            let deg = (u1.normalize().dot(u2.normalize()).clamp(-1.0, 1.0)).acos().to_degrees();
+            Some(if d.offset_mm < 0.0 { 360.0 - deg } else { deg })
+        })();
+        vec![Segment { from: 0, to: 1, value }]
+    }
+
+    /// A radial or diameter dimension's one segment (anchor 0 to itself): the radius or the diameter in metres of
+    /// the curve its first anchor names.
+    fn round_segments(&self, d: &Dimension, pts: &[Option<DVec3>]) -> Vec<Segment> {
+        let value = (|| {
+            let a = d.anchors.first()?;
+            let (m, t) = self.anchor_frame(&a.path)?;
+            let r = match &a.at {
+                AnchorAt::CurveCenter(c) => curve_radius(m, *c)? * t.transform_vector3(DVec3::X).length(),
+                _ => return None,
+            };
+            pts.first().copied()??;
+            Some(if d.mode == DimMode::Diameter { 2.0 * r } else { r })
+        })();
+        vec![Segment { from: 0, to: 0, value }]
     }
 
     /// The anchors of `d` that no longer resolve (their indexes).
@@ -460,6 +501,16 @@ fn curve_center(m: &Model, curve: Id) -> Option<DVec3> {
         return None;
     }
     Some(a + (w.cross(ab) * ac.length_squared() + ac.cross(w) * ab.length_squared()) / d)
+}
+
+/// The radius of a curve (arc or circle): how far its vertices are from `curve_center`.
+fn curve_radius(m: &Model, curve: Id) -> Option<f64> {
+    let c = curve_center(m, curve)?;
+    let mut ids: Vec<Id> = m.edges.values().filter(|e| e.curve == Some(curve)).flat_map(|e| [e.a, e.b]).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let r = ids.iter().filter_map(|i| m.vertices.get(i)).map(|v| v.p.distance(c)).sum::<f64>() / ids.len() as f64;
+    (r.is_finite() && r > 0.0).then_some(r)
 }
 
 // ---- viewports: the drawing plane --------------------------------------------------------------------------------

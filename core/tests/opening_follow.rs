@@ -81,6 +81,40 @@ fn a_window_moved_along_a_hand_drawn_wall_takes_its_hole() {
 }
 
 #[test]
+fn a_window_turned_along_a_wall_takes_its_hole() {
+    // #846/#22: rotating a door or window re-cuts the wall, the same as moving it does.
+    let mut e = Engine::new();
+    let (g, front) = wall(&mut e);
+    let inst = window(&mut e, front, 2.0);
+    let cut = faces(&e, g);
+    assert!(open_at(&e, g, 2.0, 1.5));
+    // 180 deg about a point on the front plane at x = 3: the window swings to x = 4, still on the wall
+    ok(&mut e, json!({"cmd": "rotate", "ids": [inst], "center": [3, 0, 1.35], "axis": [0, 0, 1], "angle": 180}));
+    assert!(whole_at(&e, g, 2.0, 1.5), "the old hole is filled, front and back");
+    assert!(open_at(&e, g, 4.0, 1.5), "and a new one is cut where it lands");
+    assert_eq!(faces(&e, g), cut, "as many faces as one hole has");
+    assert!(solid(&mut e, g), "the wall is still a closed solid");
+    ok(&mut e, json!({"cmd": "undo"}));
+    assert!(open_at(&e, g, 2.0, 1.5) && whole_at(&e, g, 4.0, 1.5), "one Undo puts it all back");
+}
+
+#[test]
+fn a_window_scaled_along_a_wall_takes_its_hole() {
+    // #846/#22: scaling a door or window re-cuts the wall, the same as moving it does.
+    let mut e = Engine::new();
+    let (g, front) = wall(&mut e);
+    let inst = window(&mut e, front, 2.0);
+    assert!(open_at(&e, g, 2.0, 1.5));
+    // scale x by 2 about the origin: the window slides to x = 4 and widens
+    ok(&mut e, json!({"cmd": "scale", "ids": [inst], "center": [0, 0, 0], "factor": [2, 1, 1]}));
+    assert!(whole_at(&e, g, 2.0, 1.5), "the old hole is filled");
+    assert!(open_at(&e, g, 4.0, 1.5), "and a new one is cut where it lands");
+    assert!(solid(&mut e, g), "the wall is still a closed solid");
+    ok(&mut e, json!({"cmd": "undo"}));
+    assert!(open_at(&e, g, 2.0, 1.5), "one Undo puts it back");
+}
+
+#[test]
 fn a_window_moved_off_the_wall_leaves_the_wall_whole() {
     let mut e = Engine::new();
     let (g, front) = wall(&mut e);

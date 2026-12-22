@@ -18,6 +18,8 @@ pub struct WFace {
     pub holes: Vec<Vec<DVec3>>,
     pub normal: DVec3,
     pub color: Option<[f32; 3]>,
+    /// the colour of the face's back material (None: the back shows the front's colour, or the bare-back blue)
+    pub back_color: Option<[f32; 3]>,
     /// material name (look it up in the model, or the component that owns it)
     pub material: Option<String>,
     /// where its picture sits when painted through (root faces only)
@@ -307,6 +309,7 @@ impl Model {
                 outer,
                 normal,
                 color: f.material.as_ref().and_then(|m| self.materials.get(m)).map(|m| m.color).or(fill),
+                back_color: f.back_material.as_ref().and_then(|m| self.materials.get(m)).map(|m| m.color),
                 material: f.material.clone(),
                 place: if owner.is_none() { f.tex.clone() } else { None },
             })
@@ -555,7 +558,7 @@ impl Model {
                     def.materials.insert(m.clone(), mat.clone());
                 }
             }
-            def.insert_face_with(Face { outer, holes, material: face.material.clone(), ..Default::default() }, &mut look);
+            def.insert_face_with(Face { outer, holes, material: face.material.clone(), back_material: face.back_material.clone(), ..Default::default() }, &mut look);
         }
         for e in &lines {
             let e = &self.edges[e];
@@ -703,6 +706,7 @@ impl Model {
                 outer: f.outer.iter().map(|v| map[v]).collect(),
                 holes: f.holes.iter().map(|h| h.iter().map(|v| map[v]).collect()).collect(),
                 material: f.material.clone(),
+                back_material: f.back_material.clone(),
                 group: Some(gid),
                 hidden: false,
                 tex: None,
@@ -713,7 +717,7 @@ impl Model {
             if mirror {
                 nf.reverse();
             }
-            if let Some(m) = &f.material {
+            for m in f.material.iter().chain(&f.back_material) {
                 if let Some(dm) = def.materials.get(m) {
                     self.materials.entry(m.clone()).or_insert_with(|| dm.clone());
                 }
@@ -740,6 +744,11 @@ impl Model {
             }
         }
         Ok(())
+    }
+
+    /// Does this thing throw shadows, and take them? Both unless it was turned off (`shadow_flags` command).
+    pub fn shadow_flags(&self, id: Id) -> crate::model::ShadowFlags {
+        self.shadows.get(&id).copied().unwrap_or(crate::model::ShadowFlags { cast: true, receive: true })
     }
 
     /// Show a saved scene's tags and what it hides or shows alone (its camera, style and section are the caller's):
@@ -772,27 +781,41 @@ impl Model {
                 e.hidden = h.contains(id);
             }
         }
+        // the custom axes the scene was saved with; a scene that remembers none leaves them as they are
+        // (a bad frame from a file is ignored, as `set_axes` would refuse it). A good one goes in exactly as it was
+        // saved: normalising it again would move an already unit axis by a bit, and the scene would not restore the
+        // very axes it remembered
+        if let Some(axes) = v.axes.filter(|[o, x, y]| crate::model::axes_frame(*o, *x, *y).is_ok()) {
+            self.axes = Some(axes);
+        }
+        // the shadow date and time and the active tag the scene was saved with; one that remembers none leaves them
+        if let Some(sun) = v.sun.as_ref().filter(|w| crate::commands::check_sun_when(w).is_ok()) {
+            self.sun_when = Some(sun.clone());
+        }
+        if let Some(tag) = v.active_tag.as_ref().filter(|t| !t.is_empty() && t.len() <= crate::model::MAX_TAG_NAME) {
+            self.active_tag = Some(tag.clone());
+        }
         // the section cut the scene was saved with: reuse a matching section plane, or add one, and make it active;
         // a scene saved with no cut turns the cut off
-        self.active_section = match v.section {
-            None => None,
+        self.active_sections = match v.section {
+            None => Vec::new(),
             Some(s) => {
                 let origin = glam::DVec3::new(s[0], s[1], s[2]);
                 let normal = glam::DVec3::new(s[3], s[4], s[5]);
                 let matched = self.sections.iter().find(|p| glam::DVec3::from(p.origin).distance(origin) < 1e-6 && glam::DVec3::from(p.normal).normalize_or_zero().dot(normal.normalize_or_zero()) > 1.0 - 1e-9).map(|p| p.id);
-                Some(matched.unwrap_or_else(|| {
+                vec![matched.unwrap_or_else(|| {
                     let id = self.new_id();
                     let name = format!("Section {}", self.sections.len() + 1);
                     self.sections.push(crate::model::SectionPlane { id, name, origin: origin.to_array(), normal: normal.to_array() });
                     id
-                }))
+                })]
             }
         };
     }
 
     /// Show what `only` names (with what it sits inside and what sits inside it, and the edges of the faces it
     /// names) and hide everything else: a scene that shows just some things (#229). Ids that are gone are skipped.
-    pub fn show_only(&mut self, only: &[Id]) {
+    pub(crate) fn only_visibility(&self, only: &[Id]) -> [Vec<(Id, bool)>; 4] {
         let named: BTreeSet<Id> = only.iter().copied().collect();
         // groups shown because something named is inside them (or they are named)
         let mut up: BTreeSet<Id> = BTreeSet::new();
@@ -813,6 +836,11 @@ impl Model {
         let ih: Vec<(Id, bool)> = self.instances.iter().map(|(&id, i)| (id, !(named.contains(&id) || within(self, i.parent)))).collect();
         let fh: Vec<(Id, bool)> = self.faces.iter().map(|(&id, f)| (id, !(named.contains(&id) || within(self, f.group)))).collect();
         let eh: Vec<(Id, bool)> = self.edges.iter().map(|(&id, e)| (id, !(named.contains(&id) || within(self, e.group) || face_edges.contains(&(e.a.min(e.b), e.a.max(e.b)))))).collect();
+        [gh, ih, fh, eh]
+    }
+
+    pub fn show_only(&mut self, only: &[Id]) {
+        let [gh, ih, fh, eh] = self.only_visibility(only);
         for (id, h) in gh {
             self.groups.get_mut(&id).unwrap().hidden = h;
         }

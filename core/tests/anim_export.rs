@@ -128,7 +128,7 @@ fn the_animation_goes_to_a_gif_frame_by_frame_and_the_model_is_untouched() {
 }
 
 #[test]
-fn a_model_without_keys_exports_one_node_and_no_animation() {
+fn a_model_without_keys_exports_a_node_per_group_and_no_animation() {
     let dir = scratch("glb-plain");
     let mut e = Engine::new();
     cube(&mut e, "Box", [0.0, 0.0, 0.0], 1.0);
@@ -136,7 +136,7 @@ fn a_model_without_keys_exports_one_node_and_no_animation() {
     run(&mut e, json!({"cmd":"export_glb","path":path.to_string_lossy()}));
     let (js, _) = glb(&path);
     assert_eq!(js["nodes"].as_array().unwrap().len(), 1);
-    assert_eq!(js["nodes"][0]["name"], "SketchCraft model");
+    assert_eq!(js["nodes"][0]["name"], "Box", "one node for the one group");
     assert!(js.get("animations").is_none());
     std::fs::remove_dir_all(dir).ok();
 }

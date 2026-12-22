@@ -136,6 +136,22 @@ impl Engine {
                     symmetry: None,
                 };
                 ed.detect_symmetry();
+                // What the subdivide must not quietly destroy (#846/#15): the group's own metadata, its class
+                // and scene membership, and anything nested inside it that isn't plain mesh (component
+                // placements and sub-groups). The recipe is dropped on purpose — a subdivided surface is no
+                // longer a parametric Wall/Stairs/Roof/Column.
+                let child_insts: Vec<Id> = m.instances.iter().filter(|(_, i)| i.parent == Some(id)).map(|(k, _)| *k).collect();
+                let child_grps: Vec<Id> = m.groups.iter().filter(|(k, grp)| **k != id && grp.parent == Some(id)).map(|(k, _)| *k).collect();
+                // lift the nested objects up a level so delete(id) leaves them be (their own descendants ride along)
+                for ci in &child_insts {
+                    m.instances.get_mut(ci).unwrap().parent = old.parent;
+                }
+                for cg in &child_grps {
+                    m.groups.get_mut(cg).unwrap().parent = old.parent;
+                }
+                let old_class = m.classes.get(&id).cloned();
+                let in_hidden: Vec<usize> = m.views.iter().enumerate().filter(|(_, v)| v.hidden.as_ref().is_some_and(|l| l.contains(&id))).map(|(i, _)| i).collect();
+                let in_only: Vec<usize> = m.views.iter().enumerate().filter(|(_, v)| v.only.as_ref().is_some_and(|l| l.contains(&id))).map(|(i, _)| i).collect();
                 m.delete(&[id])?;
                 let prev = m.active_group;
                 m.active_group = old.parent;
@@ -144,6 +160,47 @@ impl Engine {
                 if let Some(x) = m.groups.get_mut(&g) {
                     x.parent = old.parent;
                     x.tag = old.tag;
+                    x.hidden = old.hidden;
+                    x.axes = old.axes;
+                    x.cut = old.cut;
+                }
+                // re-home the nested objects inside the new surface group
+                for ci in &child_insts {
+                    if let Some(i) = m.instances.get_mut(ci) {
+                        i.parent = Some(g);
+                    }
+                }
+                for cg in &child_grps {
+                    if let Some(grp) = m.groups.get_mut(cg) {
+                        grp.parent = Some(g);
+                    }
+                }
+                // carry class and scene membership from the old group id onto the new one
+                if let Some(c) = old_class {
+                    m.classes.insert(g, c);
+                }
+                m.classes.remove(&id);
+                for v in &mut m.views {
+                    if let Some(l) = v.hidden.as_mut() {
+                        l.retain(|&x| x != id);
+                    }
+                    if let Some(l) = v.only.as_mut() {
+                        l.retain(|&x| x != id);
+                    }
+                }
+                for i in in_hidden {
+                    if let Some(l) = m.views[i].hidden.as_mut() {
+                        if !l.contains(&g) {
+                            l.push(g);
+                        }
+                    }
+                }
+                for i in in_only {
+                    if let Some(l) = m.views[i].only.as_mut() {
+                        if !l.contains(&g) {
+                            l.push(g);
+                        }
+                    }
                 }
                 m.cages.insert(g, ed);
                 json!({"group": g, "faces": m.faces.values().filter(|f| f.group == Some(g)).count()})
@@ -210,6 +267,11 @@ impl Engine {
                 }
                 v
             }
+            Command::MakeGear { module, teeth, pressure_angle, width, bore, at, name } => {
+                let spec = crate::assembly::GearSpec { module, teeth, pressure_angle_deg: pressure_angle, width, bore };
+                crate::assembly::make_gear(m, &spec, v3(at), name)?
+            }
+            Command::LintClearance { ids, min_clearance } => crate::assembly::lint_clearance(m, &ids, min_clearance)?,
             Command::CheckSolid { ids } => {
                 let scope = m.fix_scope(&ids)?;
                 serde_json::to_value(m.solid_check(&scope))?

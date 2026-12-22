@@ -106,8 +106,10 @@ describe("the menus", () => {
     a["view.xray"].run();
     a["view.hidden"].run();
     a["file.export.glb"].run();
+    a["file.export.gltf"].run();
     a["file.export.fbx"].run();
-    expect(calls).toEqual(["file.new()", "tool(room)", "toggleStyle(xray)", "toggleStyle(showHidden)", "file.export(glb)", "file.export(fbx)"]);
+    a["file.export.skp"].run();
+    expect(calls).toEqual(["file.new()", "tool(room)", "toggleStyle(xray)", "toggleStyle(showHidden)", "file.export(glb)", "file.export(gltf)", "file.export(fbx)", "file.export(skp)"]);
   });
 
   it("offer only tools the app has", () => {

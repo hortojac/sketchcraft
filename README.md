@@ -28,6 +28,10 @@ because SketchCraft isn't signed by Apple or Microsoft yet:
 - **Mac:** System Settings › Privacy & Security › **Open Anyway**.
 - **Windows:** **More info › Run anyway**.
 
+**Homebrew** (Mac): `brew install --cask jasonsutter87/sketchcraft/sketchcraft` for the app, and
+`brew install jasonsutter87/sketchcraft/sketchcraft-cli` for the command-line version (Apple silicon only). Both are
+rebuilt from each release automatically.
+
 After that it **updates itself**: when a new version is out, it offers to
 update when you open it.
 
@@ -96,10 +100,10 @@ A side-by-side of the tools and shortcuts, and what is different, is in
 | **SketchUp LayOut** (`.layout`) | pages as editable linework, labels, dimensions and pictures |
 | **AutoCAD** (`.dwg`, `.dxf`) | DXF on its own; DWG with a free helper |
 | **Revit, ArchiCAD** (`.ifc`) | with a free helper; SketchCraft shows how to set it up |
-| **3D models** (`.fbx`, `.obj`) | |
+| **3D models** (`.fbx`, `.obj`, `.gltf`, `.glb`) | embedded glTF 2.0 scenes retain transform animation for export |
 | **3D scans** (`.ply`, `.las`, `.xyz`, `.pts`) | point clouds you can snap to |
 
-It saves glTF, FBX, OBJ, STL and 3MF (3D printing), Collada, DXF, DWG, IFC, PDF, PNG and MP4.
+It can export an [experimental SketchUp copy](docs/guide/05-files.md#saving-a-sketchup-copy). It saves glTF, FBX, OBJ, STL and 3MF (3D printing), Collada, DXF, DWG, IFC, PDF, PNG and MP4.
 
 ## New to SketchCraft?
 

@@ -82,6 +82,9 @@ pub struct Face {
     pub holes: Vec<Vec<Id>>,
     #[serde(default)]
     pub material: Option<String>,
+    /// the material on the face's back; None: the back shows `material`, as it always has
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub back_material: Option<String>,
     #[serde(default)]
     pub group: Option<Id>,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -411,6 +414,44 @@ pub struct View {
     /// whatever is drawn after the scene was saved (#229). None: `hidden` says what's hidden, as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub only: Option<Vec<Id>>,
+    /// The model's custom drawing axes (origin, red, green) when the scene was saved (#67). None: the scene was
+    /// saved with the model's own axes, or is camera only, so showing it leaves the axes as they are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axes: Option<[[f64; 3]; 3]>,
+    /// The shadow date and time when the scene was saved (#67). None: not remembered, left as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sun: Option<SunWhen>,
+    /// The active tag when the scene was saved (#67). None: not remembered, left as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_tag: Option<String>,
+}
+
+/// The local date and time the shadows are cast for (the same texts `sun` reads: "2026-06-21", "15:30").
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SunWhen {
+    pub date: String,
+    pub time: String,
+}
+
+/// Whether a group, placement, face or line throws shadows and takes them. Both default to yes, so only an entity
+/// that turns one off has an entry (`Model::shadow_flags`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShadowFlags {
+    #[serde(default = "yes")]
+    pub cast: bool,
+    #[serde(default = "yes")]
+    pub receive: bool,
+}
+
+/// The longest tag name a scene's active tag may carry (the same bound `scene_state` uses).
+pub const MAX_TAG_NAME: usize = 200;
+
+/// The most section planes that may cut at once (the web export page lists the same number): each is a clipping plane
+/// on every material in the viewport.
+pub const MAX_ACTIVE_SECTIONS: usize = 12;
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -609,6 +650,9 @@ pub struct Model {
     /// keyframes on groups and components (see `anim`); never applied to the model itself, only to pictures of it
     #[serde(default, skip_serializing_if = "crate::anim::Anim::is_empty")]
     pub anim: crate::anim::Anim,
+    /// Imported glTF tracks on this component's groups, kept for re-export.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gltf_motion: Option<std::sync::Arc<crate::gltf::motion::Motion>>,
     #[serde(default)]
     pub annotations: Vec<Annotation>,
     /// Display units: "m", "cm", "mm", "ft" (feet and inches) or "in". Geometry is always meters.
@@ -626,12 +670,24 @@ pub struct Model {
     /// Section planes (SketchUp's), and the one cutting now
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sections: Vec<SectionPlane>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub active_section: Option<Id>,
+    /// The section planes cutting now (several can cut at once; the kept region is the intersection of each plane's
+    /// keep side). Saved under the old key `active_section`: nothing, one id (exactly the old file) or, with several, a
+    /// list; an old file's single id or null reads into this list. The first is the primary plane (fills, 2D views).
+    #[serde(rename = "active_section", default, skip_serializing_if = "Vec::is_empty", with = "active_sections_serde")]
+    pub active_sections: Vec<Id>,
     /// Drawing axes moved with the Axes tool: origin, red and green directions
     /// (blue is red × green). None: the model's own axes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub axes: Option<[[f64; 3]; 3]>,
+    /// The date and time the shadows are cast for (the last one set or a scene brought back). None: the app's own sun.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sun_when: Option<SunWhen>,
+    /// The active tag, the one a scene remembers. None: no tag is active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_tag: Option<String>,
+    /// Entities that turn off throwing or taking shadows, by id (absent: both on). See `shadow_flags`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub shadows: BTreeMap<Id, ShadowFlags>,
     /// Drafting styles (tag line weights, hatches, dimension and text styles): see `drafting`
     #[serde(default, skip_serializing_if = "crate::drafting::Drafting::is_empty")]
     pub drafting: crate::drafting::Drafting,
@@ -667,7 +723,20 @@ pub struct SectionPlane {
     pub normal: [f64; 3],
 }
 
-/// Where the model's origin is on Earth (+Y is north).
+impl Model {
+    /// The planes cutting now, as (origin, unit normal), the primary first; ids that match no plane are skipped.
+    pub fn active_section_planes(&self) -> Vec<(DVec3, DVec3)> {
+        self.active_sections.iter().filter_map(|id| self.sections.iter().find(|s| s.id == *id)).map(|s| (DVec3::from(s.origin), DVec3::from(s.normal).normalize_or_zero())).collect()
+    }
+
+    /// Is `p` kept by the section cut? With several planes cutting, only what is on the keep side of every one stays.
+    pub fn section_keeps(&self, p: DVec3) -> bool {
+        self.active_section_planes().iter().all(|(o, n)| (p - *o).dot(*n) >= -1e-9)
+    }
+}
+
+/// Where the model's origin is on Earth. By default +Y is true north; `north` turns that, so the model
+/// can sit at any angle and the sun still comes from the right compass direction.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Location {
     pub lat: f64,
@@ -675,6 +744,9 @@ pub struct Location {
     /// meters above sea level at the origin
     #[serde(default)]
     pub elevation: f64,
+    /// degrees clockwise (seen from above) from +Y to true north; 0 means +Y points north
+    #[serde(default)]
+    pub north: f64,
 }
 
 fn meters() -> String {
@@ -1134,6 +1206,17 @@ impl Model {
                 let (s, r, t) = i.transform.to_scale_rotation_translation();
                 i.transform = glam::DMat4::from_scale_rotation_translation(s * k, r, o + (t - o) * k);
             }
+            // cages and custom axes of groups in the open subtree ride the resize too (#846/#26)
+            for cage in self.cages.iter_mut().filter(|(gid, _)| inside.contains(gid)).map(|(_, c)| c) {
+                for p in &mut cage.points {
+                    *p = (o + (DVec3::from(*p) - o) * k).to_array();
+                }
+            }
+            for grp in self.groups.iter_mut().filter(|(gid, _)| inside.contains(gid)).map(|(_, g)| g) {
+                if let Some(ax) = &mut grp.axes {
+                    ax[0] = (o + (DVec3::from(ax[0]) - o) * k).to_array();
+                }
+            }
             return Ok(());
         }
         for v in self.vertices.values_mut() {
@@ -1147,10 +1230,17 @@ impl Model {
         }
         for a in &mut self.annotations {
             match a {
-                Annotation::Dimension { a, b, offset, .. } => {
+                Annotation::Dimension { a, b, offset, gap, over, .. } => {
                     *a *= k;
                     *b *= k;
                     *offset *= k;
+                    // the extension-line gap and overrun are lengths in metres (#846/#26)
+                    if let Some(g) = gap {
+                        *g *= k;
+                    }
+                    if let Some(o) = over {
+                        *o *= k;
+                    }
                 }
                 Annotation::Text { at, leader, .. } => {
                     *at *= k;
@@ -1172,6 +1262,34 @@ impl Model {
         for c in self.clouds.values_mut() {
             c.points = std::sync::Arc::new(c.points.iter().map(|x| (*x as f64 * k) as f32).collect());
             c.version += 1;
+        }
+        // Model-space metadata that also rides a whole-model resize (#846/#26). Positions scale; unit
+        // directions and face normals do not. Locked groups are included: a unit rescale isn't an edit of a
+        // group, and skipping them would leave the model at two scales.
+        if let Some(ax) = &mut self.axes {
+            ax[0] = (DVec3::from(ax[0]) * k).to_array();
+        }
+        for g in self.groups.values_mut() {
+            if let Some(ax) = &mut g.axes {
+                ax[0] = (DVec3::from(ax[0]) * k).to_array();
+            }
+        }
+        for s in &mut self.sections {
+            s.origin = (DVec3::from(s.origin) * k).to_array();
+        }
+        for cage in self.cages.values_mut() {
+            for p in &mut cage.points {
+                *p = (DVec3::from(*p) * k).to_array();
+            }
+        }
+        for mat in self.materials.values_mut() {
+            if let Some(t) = &mut mat.texture {
+                t.width *= k;
+                t.height *= k;
+                if let Some(o) = &mut t.origin {
+                    *o = (DVec3::from(*o) * k).to_array();
+                }
+            }
         }
         Ok(())
     }
@@ -1720,7 +1838,7 @@ impl Model {
                 continue;
             }
             for (outer, holes) in self.part_where_touching(outer, holes, u, v) {
-                pieces.push(Face { outer, holes, material: parent.material.clone(), group: parent.group, ..Default::default() });
+                pieces.push(Face { outer, holes, material: parent.material.clone(), back_material: parent.back_material.clone(), group: parent.group, ..Default::default() });
             }
         }
         Ok(pieces)
@@ -2090,13 +2208,14 @@ impl Model {
                 if carving {
                     quad.reverse();
                 }
-                sides.push(self.insert_face_with(Face { outer: quad, material: f.material.clone(), group: f.group, ..Default::default() }, &mut look));
+                sides.push(self.insert_face_with(Face { outer: quad, material: f.material.clone(), back_material: f.back_material.clone(), group: f.group, ..Default::default() }, &mut look));
             }
         }
         let mut top = Face {
             outer: f.outer.iter().map(|v| map[v]).collect(),
             holes: f.holes.iter().map(|h| h.iter().map(|v| map[v]).collect()).collect(),
             material: f.material.clone(),
+            back_material: f.back_material.clone(),
             group: f.group,
             ..Default::default()
         };
@@ -2743,7 +2862,74 @@ impl Model {
         if gc {
             self.gc();
         }
+        self.prune_dead_refs();
         Ok(())
+    }
+
+    /// Drop references to ids that no longer exist from `classes` (IFC classes) and from every scene's
+    /// hide/isolate lists, so a deleted entity's id can't linger there or be reused by a later id (#846/#25).
+    fn prune_dead_refs(&mut self) {
+        if self.classes.is_empty() && self.shadows.is_empty() && self.views.iter().all(|v| v.hidden.is_none() && v.only.is_none()) {
+            return;
+        }
+        // Take the collections out so `alive` may borrow the rest of the model.
+        let mut classes = std::mem::take(&mut self.classes);
+        let mut views = std::mem::take(&mut self.views);
+        let mut shadows = std::mem::take(&mut self.shadows);
+        let alive = |id: &Id| {
+            self.faces.contains_key(id) || self.edges.contains_key(id) || self.vertices.contains_key(id) || self.groups.contains_key(id) || self.instances.contains_key(id)
+        };
+        classes.retain(|id, _| alive(id));
+        shadows.retain(|id, _| alive(id));
+        for v in &mut views {
+            if let Some(h) = &mut v.hidden {
+                h.retain(&alive);
+            }
+            if let Some(o) = &mut v.only {
+                o.retain(&alive);
+            }
+        }
+        drop(alive);
+        self.classes = classes;
+        self.views = views;
+        self.shadows = shadows;
+    }
+
+    /// Settle what a file or a restored model says about sections, scene axes and scene sun/tag text: the active list
+    /// keeps each plane that exists once, up to `MAX_ACTIVE_SECTIONS`; axes that are not a frame, a sun that can't be
+    /// read and an over-long tag name are dropped (a scene without them leaves the model's own as they are).
+    pub fn vet_scene_state(&mut self) {
+        if !self.active_sections.is_empty() {
+            let planes: std::collections::HashSet<Id> = self.sections.iter().map(|s| s.id).collect();
+            let mut seen = std::collections::HashSet::new();
+            self.active_sections.retain(|id| planes.contains(id) && seen.insert(*id));
+            self.active_sections.truncate(MAX_ACTIVE_SECTIONS);
+        }
+        if self.axes.is_some_and(|a| axes_frame(a[0], a[1], a[2]).is_err()) {
+            self.axes = None;
+        }
+        if self.sun_when.as_ref().is_some_and(|w| crate::commands::check_sun_when(w).is_err()) {
+            self.sun_when = None;
+        }
+        if self.active_tag.as_ref().is_some_and(|t| t.is_empty() || t.len() > MAX_TAG_NAME) {
+            self.active_tag = None;
+        }
+        for v in &mut self.views {
+            if v.axes.is_some_and(|a| axes_frame(a[0], a[1], a[2]).is_err()) {
+                v.axes = None;
+            }
+            if v.sun.as_ref().is_some_and(|w| crate::commands::check_sun_when(w).is_err()) {
+                v.sun = None;
+            }
+            if v.active_tag.as_ref().is_some_and(|t| t.is_empty() || t.len() > MAX_TAG_NAME) {
+                v.active_tag = None;
+            }
+        }
+        for d in self.definitions.values_mut() {
+            if d.model.active_sections.len() > 0 || !d.model.views.is_empty() {
+                std::sync::Arc::make_mut(&mut d.model).vet_scene_state();
+            }
+        }
     }
 
     /// Merge faces `a` and `b` into one when they lie flat together: the same plane, the same side out, the same group
@@ -3031,6 +3217,7 @@ impl Model {
                 outer: f.outer.iter().map(|v| map[v]).collect(),
                 holes: f.holes.iter().map(|h| h.iter().map(|v| map[v]).collect()).collect(),
                 material: f.material.clone(),
+                back_material: f.back_material.clone(),
                 group: Some(new),
                 hidden: f.hidden,
                 tex: None,
@@ -3163,6 +3350,19 @@ impl Model {
             let face = self.faces.get_mut(&f).unwrap();
             face.material = Some(name.to_string());
             face.tex = None;
+        }
+        Ok(())
+    }
+
+    /// Paint the backs of faces (or whole groups) with an existing material; `None` clears them back to the front's.
+    pub fn paint_back_material(&mut self, ids: &[Id], name: Option<&str>) -> Result<()> {
+        if let Some(n) = name {
+            if !self.materials.contains_key(n) {
+                bail!("no material {n}");
+            }
+        }
+        for f in self.faces_of(ids)? {
+            self.faces.get_mut(&f).unwrap().back_material = name.map(str::to_string);
         }
         Ok(())
     }
@@ -3355,7 +3555,7 @@ impl Model {
 
     /// How many faces use material `name`, in the model and in every component.
     pub fn material_uses(&self, name: &str) -> usize {
-        self.faces.values().filter(|f| f.material.as_deref() == Some(name)).count() + self.definitions.values().map(|d| d.model.material_uses(name)).sum::<usize>()
+        self.faces.values().map(|f| (f.material.as_deref() == Some(name)) as usize + (f.back_material.as_deref() == Some(name)) as usize).sum::<usize>() + self.definitions.values().map(|d| d.model.material_uses(name)).sum::<usize>()
     }
 
     /// Take material `name` (and its picture) out of the model. Faces that use it (here and in components) go to
@@ -3374,9 +3574,15 @@ impl Model {
         }
         fn go(m: &mut Model, name: &str, to: Option<&str>) -> usize {
             let mut n = 0;
-            for f in m.faces.values_mut().filter(|f| f.material.as_deref() == Some(name)) {
-                f.material = to.map(str::to_string);
-                n += 1;
+            for f in m.faces.values_mut() {
+                if f.material.as_deref() == Some(name) {
+                    f.material = to.map(str::to_string);
+                    n += 1;
+                }
+                if f.back_material.as_deref() == Some(name) {
+                    f.back_material = to.map(str::to_string);
+                    n += 1;
+                }
             }
             m.materials.remove(name);
             for d in m.definitions.values_mut() {
@@ -3857,8 +4063,14 @@ pub fn sane3(v: DVec3) -> bool {
 /// 140 MB, which is about a second to save and a few to reload on an ordinary disk; the old 8 million
 /// meant a 470 MB file, 4 s per command and 1.2 GB of memory (measured in the round-4 tests). Real
 /// models are far below it (a 360,000-line site plan is under 1 million).
+///
+/// #71: raised from 2 million to 3 million. At about 70 bytes per entity 3 million is some 210 MB of JSON, still well
+/// under the byte budget below (`MAX_MODEL_BYTES`, 512 MiB), which stays as the guard that counts everything
+/// (textures, photos, text), so memory is still bounded whatever the count says. The count stays a hard number (not
+/// derived from free memory) so a file opens the same on every machine. `nesting::MAX_EXPANDED` does not follow it up:
+/// it is pinned at 4 million, so what the viewport may be asked to draw is unchanged.
 pub const MAX_GROWTH: usize = 500_000;
-pub const MAX_ENTITIES: usize = 2_000_000;
+pub const MAX_ENTITIES: usize = 3_000_000;
 /// The most corners one face (its outer ring and holes) may have in a model that is opened or imported.
 pub const MAX_FACE_CORNERS: usize = 100_000;
 /// The most bulk data (textures, photos on views, scan points) a model may hold, and the most one command may add:
@@ -4132,7 +4344,7 @@ impl Model {
     /// toward the undo budget and capped so they can't be used to exhaust memory).
     pub fn text_bytes(&self) -> usize {
         let notes: usize = self.annotations.iter().map(|a| if let Annotation::Text { text, .. } = a { text.len() } else { 0 }).sum();
-        let views: usize = self.views.iter().map(|v| v.name.len() + v.style.as_ref().map_or(0, |s| s.to_string().len()) + v.tags.as_ref().map_or(0, |t| t.keys().map(|k| k.len() + 8).sum())).sum();
+        let views: usize = self.views.iter().map(|v| v.name.len() + v.sun.as_ref().map_or(0, |w| w.date.len() + w.time.len()) + v.active_tag.as_ref().map_or(0, String::len) + v.style.as_ref().map_or(0, |s| s.to_string().len()) + v.tags.as_ref().map_or(0, |t| t.keys().map(|k| k.len() + 8).sum())).sum();
         self.materials.keys().map(|k| k.len() + 16).sum::<usize>()
             + self.tags.keys().map(|k| k.len() + 16).sum::<usize>()
             + self.tag_colors.keys().map(|k| k.len() + 16).sum::<usize>()
@@ -4150,6 +4362,8 @@ impl Model {
             + self.title_blocks.values().map(|t| t.text_bytes()).sum::<usize>()
             + self.drafting.text_bytes()
             + self.photo_points.iter().map(|p| p.name.len() + p.marks.keys().map(|k| k.len() + 8).sum::<usize>()).sum::<usize>()
+            + self.active_tag.as_ref().map_or(0, String::len)
+            + self.sun_when.as_ref().map_or(0, |w| w.date.len() + w.time.len())
             + notes
             + views
     }
@@ -4160,10 +4374,10 @@ impl Model {
     /// which is why every command can afford it. The constants are on the high side of what the writer produces (a
     /// test compares them with real files), so the open limit has room over this limit.
     pub fn size_estimate(&self) -> usize {
-        let faces: usize = self.faces.values().map(|f| 80 + 10 * f.outer.len() + f.holes.iter().map(|h| 10 * h.len() + 4).sum::<usize>() + f.material.as_ref().map_or(0, |m| jl(m) + 4) + f.data_estimate()).sum();
+        let faces: usize = self.faces.values().map(|f| 80 + 10 * f.outer.len() + f.holes.iter().map(|h| 10 * h.len() + 4).sum::<usize>() + f.material.as_ref().map_or(0, |m| jl(m) + 4) + f.back_material.as_ref().map_or(0, |m| jl(m) + 4) + f.data_estimate()).sum();
         let mats: usize = self.materials.iter().map(|(k, m)| jl(k) + 200 + m.texture.as_ref().map_or(0, |t| jl(&t.data) + 200) + m.maps.as_ref().map_or(0, |k| [&k.roughness, &k.metalness, &k.normal].into_iter().flatten().map(|d| jl(d) + 20).sum::<usize>())).sum();
         let clouds: usize = self.clouds.values().map(|c| jl(&c.name) + 128 + (4 * c.points.len() + c.colors.len()) * 4 / 3 + 8).sum();
-        let views: usize = self.views.iter().map(|v| 320 + jl(&v.name) + v.photo.as_ref().map_or(0, |p| jl(p)) + v.style.as_ref().map_or(0, jsz) + v.tags.as_ref().map_or(0, |t| t.keys().map(|k| jl(k) + 12).sum()) + v.hidden.as_ref().map_or(0, |h| 12 * h.len()) + v.only.as_ref().map_or(0, |o| 12 * o.len())).sum();
+        let views: usize = self.views.iter().map(|v| 320 + jl(&v.name) + v.photo.as_ref().map_or(0, |p| jl(p)) + v.style.as_ref().map_or(0, jsz) + v.tags.as_ref().map_or(0, |t| t.keys().map(|k| jl(k) + 12).sum()) + v.hidden.as_ref().map_or(0, |h| 12 * h.len()) + v.only.as_ref().map_or(0, |o| 12 * o.len()) + v.sun.as_ref().map_or(0, |w| jl(&w.date) + jl(&w.time) + 30) + v.active_tag.as_ref().map_or(0, |t| jl(t) + 20) + if v.axes.is_some() { 120 } else { 0 }).sum();
         let anns: usize = self.annotations.iter().map(|a| 260 + if let Annotation::Text { text, .. } = a { jl(text) } else { 0 }).sum();
         let groups: usize = self.groups.values().map(|g| 110 + jl(&g.name) + g.tag.as_ref().map_or(0, |t| jl(t))).sum();
         let insts: usize = self.instances.values().map(|i| 420 + jl(&i.name) + i.tag.as_ref().map_or(0, |t| jl(t)) + attr_json(&i.attrs)).sum();
@@ -4177,8 +4391,13 @@ impl Model {
             + self.photo_guides.len() * 12
             + jsz(&self.timeline)
             + jsz(&self.anim)
+            + self.gltf_motion.as_ref().map_or(0, jsz)
             + self.classes.values().map(|c| jl(c) + 30).sum::<usize>()
             + self.sections.iter().map(|s| 280 + jl(&s.name)).sum::<usize>()
+            + self.active_sections.len() * 12
+            + self.shadows.len() * 40
+            + self.sun_when.as_ref().map_or(0, |w| jl(&w.date) + jl(&w.time) + 30)
+            + self.active_tag.as_ref().map_or(0, |t| jl(t) + 20)
             + self.environment.as_ref().map_or(0, |e| jl(e) + 20)
             + self.hdri.as_ref().map_or(0, |h| jl(&h.data) + 80)
             + jl(&self.units)
@@ -4309,7 +4528,7 @@ impl Model {
         let mut hi = top(self.vertices.keys().next_back()).max(top(self.edges.keys().next_back())).max(top(self.faces.keys().next_back())).max(top(self.groups.keys().next_back())).max(top(self.instances.keys().next_back())).max(top(self.definitions.keys().next_back())).max(top(self.clouds.keys().next_back())).max(top(self.cages.keys().next_back())).max(top(self.classes.keys().next_back())).max(top(self.sheets.keys().next_back())).max(top(self.sheet_items.keys().next_back())).max(top(self.title_blocks.keys().next_back()));
         hi = hi.max(self.sheets.values().filter_map(|s| s.title_block).max().unwrap_or(0)).max(self.sheet_items.values().map(|i| i.max_id()).max().unwrap_or(0));
         hi = hi.max(self.guides.iter().map(|g| g.id).max().unwrap_or(0)).max(self.annotations.iter().map(Annotation::id).max().unwrap_or(0)).max(self.sections.iter().map(|s| s.id).max().unwrap_or(0)).max(self.photo_guides.iter().copied().max().unwrap_or(0));
-        hi = hi.max(self.edges.values().filter_map(|e| e.curve).max().unwrap_or(0)).max(self.active_group.unwrap_or(0)).max(self.active_section.unwrap_or(0));
+        hi = hi.max(self.edges.values().filter_map(|e| e.curve).max().unwrap_or(0)).max(self.active_group.unwrap_or(0)).max(self.active_sections.iter().copied().max().unwrap_or(0));
         hi
     }
 
@@ -4690,4 +4909,37 @@ struct Piece {
     group: Option<Id>,
     points: HashSet<Id>,
     closed: bool,
+}
+
+/// `Model::active_sections` on disk: one plane is written as the bare id the single-plane format always had, several
+/// as a list; reading takes null, an id or a list.
+mod active_sections_serde {
+    use super::Id;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        One(Id),
+        Many(Vec<Id>),
+        None,
+    }
+
+    pub fn serialize<S: Serializer>(v: &[Id], s: S) -> Result<S::Ok, S::Error> {
+        match v {
+            [one] => one.serialize(s),
+            many => many.serialize(s),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Id>, D::Error> {
+        let mut ids = match Option::<Saved>::deserialize(d)?.unwrap_or(Saved::None) {
+            Saved::One(id) => vec![id],
+            Saved::Many(v) => v,
+            Saved::None => Vec::new(),
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        ids.retain(|id| seen.insert(*id));
+        Ok(ids)
+    }
 }
