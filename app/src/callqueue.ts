@@ -45,3 +45,14 @@ export function oneAtATime<T, S = undefined>(poll: () => Promise<T>, skipped?: S
     }
   };
 }
+
+/** Stop waiting immediately, but keep any native work already in flight in its
+ * original queue position. A queued pass checks the signal before it starts. */
+export function waitForPass<T>(signal: AbortSignal, submit: (start: () => Promise<T | undefined>) => Promise<T | undefined>, pass: () => Promise<T>): Promise<T | undefined> {
+  if (signal.aborted) return Promise.resolve(undefined);
+  return new Promise<T | undefined>((resolve, reject) => {
+    const stop = () => resolve(undefined);
+    signal.addEventListener("abort", stop, { once: true });
+    submit(async () => signal.aborted ? undefined : pass()).then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
+  });
+}

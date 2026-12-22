@@ -26,6 +26,12 @@ await story('a Preview render comes out clean', async () => {
   await fresh(async () => {
     await X({ cmd: 'wall', points: [[0, 0, 0], [4, 0, 0], [4, 3, 0], [0, 3, 0]], closed: true, thickness: 0.2, height: 2.4 });
   });
+  if (await p.evaluate(() => typeof window.__sketchcraftBusyFor === 'function')) {
+    await p.evaluate(() => { window.heldAction = window.__sketchcraftBusyFor(1200); });
+    await p.locator('button[title="A photoreal picture of this view"]:visible, button[title="Render: a photoreal picture of this view"]:visible').first().click();
+    check(await p.locator('.render-dlg').count() === 0, 'no render while the model is still loading');
+    await p.evaluate(() => window.heldAction);
+  }
   await p.keyboard.press('Shift+S');
   await p.keyboard.type('Render…');
   await wait(300);
@@ -65,6 +71,25 @@ await story('a Preview render comes out clean', async () => {
     if (!IN_PAGE_ENGINE) check(/CPU|GPU/.test(await p.locator('.render-progress').innerText()), 'identifies the last pass device');
     return Date.now() - t;
   };
+  if (!IN_PAGE_ENGINE) {
+    // A missing engine response must not leave Stop waiting indefinitely.
+    await p.evaluate(() => {
+      const send = window.fetch;
+      window.fetch = (url, opts) => {
+        if (String(url).endsWith('/exec') && JSON.parse(opts?.body ?? '{}').cmd === 'photoreal') {
+          window.fetch = send;
+          window.passHeld = true;
+          return new Promise(() => {});
+        }
+        return send(url, opts);
+      };
+    });
+    await go.click();
+    await p.waitForFunction(() => window.passHeld, null, { timeout: 4000 });
+    await p.getByRole('button', { name: 'Stop', exact: true }).click();
+    await p.locator('.render-actions button:not(.ghost):enabled').waitFor({ timeout: 1500 });
+    check(!await p.getByTestId('render-wait').isVisible(), 'Stop releases the controls without an engine reply');
+  }
   const took = await render();
   const clean = await grain();
   if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/render-clean.png` });

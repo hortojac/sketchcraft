@@ -1,6 +1,6 @@
 // The Render dialog: quality, size, sun and light settings, and the progressive render.
 import { useEffect, useRef, useState } from "react";
-import { blenderHere, exec, type Scene } from "./engine";
+import { blenderHere, exec, renderPass, type Scene } from "./engine";
 import { HDRI_STRENGTH_MAX, readHdriFile } from "./hdri";
 import type { Run } from "./panelkit";
 import { savedSettings } from "./skins";
@@ -348,6 +348,12 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
   const cam = useRef(camera());
   // renders sharpen in passes: a rough picture in a moment, finer each pass
   const stopRef = useRef(false);
+  const still = useRef<AbortController | null>(null);
+  const stop = () => {
+    stopRef.current = true;
+    still.current?.abort();
+  };
+  useEffect(() => () => still.current?.abort(), []);
   const [progress, setProgress] = useState<{ done: number; goal: number; device?: string; engineSecs?: number } | null>(null);
 
   const withFeedback = async (work: (start: number) => Promise<void>) => {
@@ -362,6 +368,7 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
     } catch (error) {
       onToast(error instanceof Error ? error.message : t("render.failed"), true);
     } finally {
+      still.current = null;
       setStarting(false);
       setStopping(false);
       setSince(null);
@@ -387,11 +394,14 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
     const goal = (more && progress ? progress.done : 0) + preset.samples;
     let per = 1;
     let base = -1;
+    const controller = new AbortController();
+    still.current = controller;
     let engineSecs = 0;
     /** samples of this go so far */
     let made = more && progress ? progress.done : 0;
     while (!stopRef.current) {
-      const r = await exec({ cmd: "photoreal", width: w, height: h, samples: per, progressive: true, last_pass: made + per >= goal, camera: cam.current, ...sun, ...look });
+      const r = await renderPass({ cmd: "photoreal", width: w, height: h, samples: per, progressive: true, last_pass: made + per >= goal, camera: cam.current, ...sun, ...look }, controller.signal);
+      if (!r || controller.signal.aborted) break;
       if (!r.ok) {
         onToast(r.error ?? t("render.failed"), true);
         break;
@@ -599,7 +609,7 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
     if (r.ok) onToast(t("render.saved").replace("{file}", () => String(String(path.split("/").pop()))));
   };
   const dismiss = () => {
-    stopRef.current = true;
+    stop();
     onClose();
   };
   useEscapeToClose(dismiss);
@@ -734,7 +744,7 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
           )}
           <div className="row gap render-actions">
             {busy ? (
-              <button className="btn small" disabled={stopping} onClick={() => { stopRef.current = true; setStopping(true); }} title={animating ? t("render.video.stop.tip") : t("render.stop.tip")}>
+              <button className="btn small" disabled={stopping} onClick={() => { stop(); setStopping(true); }} title={animating ? t("render.video.stop.tip") : t("render.stop.tip")}>
                 {t("render.stop")}
               </button>
             ) : (
@@ -786,10 +796,7 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
             )}
             <button
               className="btn small ghost"
-              onClick={() => {
-                stopRef.current = true;
-                onClose();
-              }}
+              onClick={dismiss}
             >
               {t("cut.close")}
             </button>
