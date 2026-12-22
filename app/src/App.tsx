@@ -81,6 +81,7 @@ import { EMPTY, isEmpty, selIds, type Sel } from "./selection";
 import { formatLength, parseLength, UNIT_OPTIONS } from "./units";
 import { parseThickness, thickenCommand, thickenTargets } from "./thicken";
 import { pickSave, rememberedFile, rememberFile } from "./files";
+import { ReadOnlyBanner } from "./readonlybanner";
 import { recentFiles, recentHistory, type RecentFile } from "./recent";
 import { withRecent } from "./recentmenu";
 import Viewport, { type Backdrop, type BuildSettings, type FaceStyle, type Styles, type Tool, type ViewportApi } from "./Viewport";
@@ -3029,6 +3030,7 @@ function ModelingApp() {
           )}
         </>
       )}
+      <ReadOnlyBanner why={scene?.read_only} />
     </div>
   );
 }
