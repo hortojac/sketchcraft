@@ -20,6 +20,10 @@ const NOTICE = "Saved by a newer SketchCraft — update to edit. You can look, b
 const b = await launch();
 const p = await (await b.newContext({ locale: 'en-US', viewport: { width: 1280, height: 800 } })).newPage();
 const problems = [];
+let infoCalls = 0;
+p.on('request', (request) => {
+  if (request.method() === 'POST' && request.url().endsWith('/exec') && request.postDataJSON()?.cmd === 'info') infoCalls++;
+});
 p.on('pageerror', (e) => problems.push(String(e)));
 await p.goto(PAGE);
 await p.waitForSelector('.viewport canvas');
@@ -51,6 +55,7 @@ check((await bar.innerText()) === NOTICE, 'the bar says: ' + NOTICE);
 await p.screenshot({ path: path.join(shots, 'read-only.png') });
 await wait(2500);
 check(await bar.isVisible(), 'the bar stays (it is not a toast)');
+check(infoCalls === 0, 'the banner uses scene metadata without asking for world bounds');
 check((await pageScene(p)).read_only?.length > 0, 'the scene says read-only');
 
 const r = await X({ cmd: 'rect', from: [10, 0, 0], to: [14, 4, 0] });
@@ -64,7 +69,8 @@ await wait(1500);
 check(Buffer.compare(fs.readFileSync(doc), bytes) === 0, 'the file on disk is byte-for-byte what the newer program saved');
 
 // starting over ends it
-await X({ cmd: 'new' });
+// Use the window so New refreshes its scene. A direct POST edits only the bridge.
+await p.keyboard.press('ControlOrMeta+n');
 await p.waitForFunction(() => !document.querySelector('[data-testid=read-only-notice]'), null, { timeout: 15000 });
 check(true, 'New ends read-only: the bar goes away');
 check((await X({ cmd: 'rect', from: [0, 0, 0], to: [4, 4, 0] })).ok === true, 'and drawing works again');

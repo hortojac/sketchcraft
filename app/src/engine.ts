@@ -195,6 +195,8 @@ export interface ScenePatch {
 }
 
 export interface Scene {
+  /** Reasons a newer model is read-only. Live::decorate includes this on full and incremental scenes. */
+  read_only?: string[] | null;
   /**
    * Components placed many times, drawn as instances (#33; see instanced.ts). Their placements are not in `rest`; the lists
    * named `positions`, `triFace`, `edges` ... of a scene that has these are getters that expand them on first use.

@@ -3,7 +3,6 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import { ErrorBoundary, staticT } from "./boundary";
-import { ReadOnlyBanner } from "./readonlybanner";
 // the brand's type, bundled (the app's security policy allows no web fonts)
 import "@fontsource-variable/bricolage-grotesque/opsz.css";
 import "@fontsource-variable/open-sans/index.css";
@@ -37,7 +36,6 @@ const start = () =>
         )}
       >
         <App />
-        <ReadOnlyBanner />
       </ErrorBoundary>
     </StrictMode>
   );
