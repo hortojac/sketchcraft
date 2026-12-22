@@ -1014,7 +1014,7 @@ pub fn render(m: &Model, o: &PtOpts) -> RgbImage {
     let o = &limited;
     let scene = build_scene(m, o);
     let (w, h) = (o.width.max(16) as usize, o.height.max(16) as usize);
-    let (c, a, n, sky) = pass(&scene, o, w, h, 0, o.samples.max(1));
+    let ((c, a, n, sky), _) = pass(&scene, o, w, h, 0, o.samples.max(1));
     finish(&c, &a, &n, &sky, o.samples.max(1), w, h, o)
 }
 
@@ -1033,6 +1033,8 @@ pub struct Progress {
     sky: Vec<f32>,
     /// samples per pixel so far
     pub spp: u32,
+    /// The device that actually traced the most recent pass, including a fallback during GPU startup.
+    pub(crate) last_device: &'static str,
     passes: u32,
     cleaning: Cleaning,
 }
@@ -1071,11 +1073,12 @@ pub fn progressive(prev: Option<Progress>, key: String, m: &Model, o: &PtOpts, l
     let (w, h) = (o.width.max(16) as usize, o.height.max(16) as usize);
     let mut p = match prev {
         Some(p) if p.key == key && p.w == w && p.h == h => p,
-        _ => Progress { key, scene: build_scene(m, o), w, h, color: vec![Vec3::ZERO; w * h], albedo: vec![Vec3::ZERO; w * h], normal: vec![Vec3::ZERO; w * h], sky: vec![0.0; w * h], spp: 0, passes: 0, cleaning: Cleaning::default() },
+        _ => Progress { key, scene: build_scene(m, o), w, h, color: vec![Vec3::ZERO; w * h], albedo: vec![Vec3::ZERO; w * h], normal: vec![Vec3::ZERO; w * h], sky: vec![0.0; w * h], spp: 0, last_device: "CPU", passes: 0, cleaning: Cleaning::default() },
     };
     let add = o.samples.max(1);
     let t0 = crate::clock::Instant::now();
-    let (c, a, n, sk) = pass(&p.scene, o, w, h, p.passes + 1, add);
+    let ((c, a, n, sk), device) = pass(&p.scene, o, w, h, p.passes + 1, add);
+    p.last_device = device;
     p.cleaning.traced += t0.elapsed().as_secs_f64();
     for i in 0..w * h {
         p.color[i] += c[i];
@@ -1124,16 +1127,16 @@ impl View {
 
 /// Sums of `spp` samples per pixel, on the graphics card or else on all cores.
 /// `seed` makes each pass's samples different from the last.
-fn pass(scene: &Scene, o: &PtOpts, w: usize, h: usize, seed: u32, spp: u32) -> Sums {
+fn pass(scene: &Scene, o: &PtOpts, w: usize, h: usize, seed: u32, spp: u32) -> (Sums, &'static str) {
     let view = View::of(o, w, h);
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     if let Some(sums) = gpu::pass(scene, &view, o, w, h, seed, spp) {
         crate::deadline::poll_now();
-        return sums;
+        return (sums, "GPU");
     }
     let sums = pass_on_processor(scene, &view, o, w, h, seed, spp);
     crate::deadline::poll_now();
-    sums
+    (sums, "CPU")
 }
 
 fn pass_on_processor(scene: &Scene, view: &View, o: &PtOpts, w: usize, h: usize, seed: u32, spp: u32) -> Sums {

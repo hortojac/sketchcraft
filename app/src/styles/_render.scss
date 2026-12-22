@@ -160,3 +160,13 @@
     color: var(--muted);
   }
 }
+
+.render-view .render-progress.waiting {
+  bottom: 50%;
+  transform: translateY(50%);
+  margin-inline: auto;
+  width: fit-content;
+  max-width: calc(100% - 20px);
+  padding: 10px 16px;
+  background: var(--panel);
+}

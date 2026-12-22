@@ -3,6 +3,7 @@
 // without grain; with Remove grain off, the same render shows its raw samples.
 //   node tools/ui-tests/run.mjs render-clean
 // SHOTS=<dir> also saves the window there.
+import { IN_PAGE_ENGINE } from '../demos/lib.mjs';
 import { feel } from './feel-lib.mjs';
 
 const { p, X, fresh, story, check, wait, done } = await feel();
@@ -31,11 +32,37 @@ await story('a Preview render comes out clean', async () => {
   await p.keyboard.press('Enter');
   const go = p.locator('.render-controls button.btn.small:not(.ghost)').last();
   await go.waitFor({ timeout: 5000 });
+  // Hold the first reply, including on Render again when the old picture is still visible.
   const render = async () => {
+    if (!IN_PAGE_ENGINE) await p.evaluate(() => {
+      const send = window.fetch;
+      const gate = new Promise((resolve) => {
+        window.releaseRender = () => { window.fetch = send; resolve(); };
+      });
+      window.fetch = async (url, opts) => {
+        if (String(url).endsWith('/exec') && JSON.parse(opts?.body ?? '{}').cmd === 'photoreal') await gate;
+        return send(url, opts);
+      };
+    });
     const t = Date.now();
     await go.click();
+    if (!IN_PAGE_ENGINE) {
+      try {
+        const waiting = p.getByTestId('render-wait');
+        await waiting.waitFor({ timeout: 2000 });
+        check((await waiting.innerText()).includes('Preparing'), 'shows activity before the first sample');
+        const clock = waiting.locator('time');
+        const initial = await clock.innerText();
+        await p.waitForFunction((before) => document.querySelector('[data-testid="render-wait"] time')?.innerText !== before, initial, { timeout: 4000 });
+        check((await clock.innerText()) !== initial, 'elapsed time advances without an engine reply');
+        if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/render-start.png` });
+      } finally {
+        await p.evaluate(() => { window.releaseRender(); delete window.releaseRender; });
+      }
+    }
     await p.waitForFunction(() => /^Sharpening/.test(document.querySelector('.render-progress span')?.textContent ?? ''), null, { timeout: 10_000 });
     await p.waitForFunction(() => /^Done/.test(document.querySelector('.render-progress span')?.textContent ?? ''), null, { timeout: 60_000 });
+    if (!IN_PAGE_ENGINE) check(/CPU|GPU/.test(await p.locator('.render-progress').innerText()), 'identifies the last pass device');
     return Date.now() - t;
   };
   const took = await render();

@@ -12,6 +12,34 @@ import { SheetClose, SheetHead, useEscapeToClose } from "./sheet";
 import { useLocale } from "./locale";
 import { blenderLook, lookOf, LOOKS, RENDER_DEFAULTS, type RenderSettings } from "./renderlooks";
 
+/** Give the click a paint before starting work, even when the first pass takes seconds.
+ * Background windows can stop getting animation frames, so don't depend on them. */
+function paintBeforeRender() {
+  return new Promise<void>((resolve) => {
+    const timer = window.setTimeout(resolve, 150);
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      window.clearTimeout(timer);
+      resolve();
+    }));
+  });
+}
+
+function elapsed(seconds: number) {
+  if (seconds < 60) return seconds.toFixed(1) + " s";
+  const two = (n: number) => String(Math.floor(n) % 60).padStart(2, "0");
+  return (seconds >= 3600 ? Math.floor(seconds / 3600) + ":" : "") + two(seconds / 60) + ":" + two(seconds);
+}
+
+/** Tick independently of the engine and of the screen-reader status. */
+function RenderClock({ since }: { since: number }) {
+  const [now, setNow] = useState(since);
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(performance.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [since]);
+  return <time role="timer">{elapsed(Math.max(0, now - since) / 1000)}</time>;
+}
+
 const RENDER_SIZES: { id: string; label: string; w?: number; h?: number }[] = [
   { id: "quality", label: "render.size.quality" },
   { id: "hd", label: "render.size.hd", w: 1920, h: 1080 },
@@ -309,14 +337,36 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
   const [more, setMore] = useState(false);
   const sun = useSun();
   const { sunMode, offsetFor, real, date, clock, az, alt, sunDown } = sun;
-  const [busy, setBusy] = useState(false);
+  const [since, setSince] = useState<number | null>(null);
+  const busy = since !== null;
+  const [starting, setStarting] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [img, setImg] = useState<string | null>(null);
   const [secs, setSecs] = useState<number | null>(null);
   const cam = useRef(camera());
   // renders sharpen in passes: a rough picture in a moment, finer each pass
   const stopRef = useRef(false);
-  const [progress, setProgress] = useState<{ done: number; goal: number } | null>(null);
-  const go = async (more = false) => {
+  const [progress, setProgress] = useState<{ done: number; goal: number; device?: string; engineSecs?: number } | null>(null);
+
+  const withFeedback = async (work: (start: number) => Promise<void>) => {
+    const start = performance.now();
+    stopRef.current = false;
+    setStopping(false);
+    setStarting(true);
+    setSince(start);
+    try {
+      await paintBeforeRender();
+      if (!stopRef.current) await work(start);
+    } catch (error) {
+      onToast(error instanceof Error ? error.message : t("render.failed"), true);
+    } finally {
+      setStarting(false);
+      setStopping(false);
+      setSince(null);
+    }
+  };
+
+  const go = (more = false) => withFeedback(async (t0) => {
     const preset = QUALITY.find((x) => x.id === q)!;
     const size = RENDER_SIZES.find((x) => x.id === adv.size);
     const [w, h] =
@@ -338,15 +388,12 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
       ground_color: adv.groundColor,
       ...(adv.backdrop === "color" ? { background: adv.backdropColor } : {}),
     };
-    stopRef.current = false;
-    setViaBlender(false);
-    setBusy(true);
     const sun = sunMode === "real" ? { date, time: clock, ...offsetFor(real?.lon) } : sunMode === "manual" ? { sun_azimuth: az, sun_altitude: alt } : { sun_altitude: alt };
-    const t0 = performance.now();
     // the goal: this quality's samples (on top of what's there, for "more")
     const goal = (more && progress ? progress.done : 0) + preset.samples;
     let per = 1;
     let base = -1;
+    let engineSecs = 0;
     /** samples of this go so far */
     let made = more && progress ? progress.done : 0;
     while (!stopRef.current) {
@@ -362,13 +409,16 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
       made = done;
       setImg(r.data as string);
       setSecs((performance.now() - t0) / 1000);
-      setProgress({ done, goal });
+      setViaBlender(false);
+      setStarting(false);
+      const device = r.pass_device === "CPU" || r.pass_device === "GPU" ? r.pass_device : undefined;
+      if (typeof r.seconds === "number") engineSecs += r.seconds;
+      setProgress({ done, goal, device, engineSecs });
       if (done >= goal) break;
       // bigger passes as it goes (fewer round trips), never past the goal
       per = Math.max(1, Math.min(16, goal - done, Math.max(2, done)));
     }
-    setBusy(false);
-  };
+  });
   // Blender (#318): the same view, size, quality and sun, rendered by Blender's Cycles in the background
   const [blender, setBlender] = useState<BlenderState | null>(null);
   // what went wrong with Blender, shown here beside Locate Blender… (not only in a toast)
@@ -416,39 +466,39 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
             : [Math.round(preset.long * aspect), preset.long];
     const samples = { preview: 32, good: 128, final: 512 }[preset.id as "preview" | "good" | "final"] ?? 64;
     const sunArgs = sunMode === "real" ? { date, time: clock, ...offsetFor(real?.lon) } : sunMode === "manual" ? { sun_azimuth: az, sun_altitude: alt } : { sun_altitude: alt };
-    const started = await exec({ cmd: "render_blender", width: w, height: h, samples, camera: cam.current, exposure: Math.pow(2, adv.ev), ...blenderLook(adv), denoise: adv.denoise, ground: adv.ground, ground_color: adv.groundColor, ...(adv.backdrop === "color" ? { background: adv.backdropColor } : {}), ...sunArgs, ...blenderArg() });
-    if (!started.ok) {
-      const why = started.error ?? t("render.failed");
-      setBlenderErr(why);
-      return onToast(why, true);
-    }
-    stopRef.current = false;
-    setViaBlender(true);
-    setBusy(true);
-    setProgress({ done: 0, goal: samples });
-    const t0 = performance.now();
-    for (;;) {
-      await new Promise((r) => setTimeout(r, 500));
-      if (stopRef.current) {
-        await exec({ cmd: "blender_stop" });
+    return withFeedback(async (t0) => {
+      const started = await exec({ cmd: "render_blender", width: w, height: h, samples, camera: cam.current, exposure: Math.pow(2, adv.ev), ...blenderLook(adv), denoise: adv.denoise, ground: adv.ground, ground_color: adv.groundColor, ...(adv.backdrop === "color" ? { background: adv.backdropColor } : {}), ...sunArgs, ...blenderArg() });
+      if (!started.ok) {
+        const why = started.error ?? t("render.failed");
+        setBlenderErr(why);
+        return onToast(why, true);
+      }
+      setStarting(false);
+      setViaBlender(true);
+      setSecs(null);
+      setProgress({ done: 0, goal: samples });
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 500));
+        if (stopRef.current) {
+          await exec({ cmd: "blender_stop" });
+          break;
+        }
+        const s = await exec({ cmd: "blender_status" });
+        if (!s.ok) break;
+        setSecs((performance.now() - t0) / 1000);
+        if (typeof s.sample === "number" && typeof s.samples === "number" && s.samples > 0) setProgress({ done: s.sample as number, goal: s.samples as number });
+        if (s.running) continue;
+        if (typeof s.image === "string") {
+          setImg(s.image);
+          setProgress({ done: samples, goal: samples });
+        } else {
+          const why = String(s.error ?? t("render.failed"));
+          setBlenderErr(why);
+          onToast(why, true);
+        }
         break;
       }
-      const s = await exec({ cmd: "blender_status" });
-      if (!s.ok) break;
-      setSecs((performance.now() - t0) / 1000);
-      if (typeof s.sample === "number" && typeof s.samples === "number" && s.samples > 0) setProgress({ done: s.sample as number, goal: s.samples as number });
-      if (s.running) continue;
-      if (typeof s.image === "string") {
-        setImg(s.image);
-        setProgress({ done: samples, goal: samples });
-      } else {
-        const why = String(s.error ?? t("render.failed"));
-        setBlenderErr(why);
-        onToast(why, true);
-      }
-      break;
-    }
-    setBusy(false);
+    });
   };
   // ---- the animation as a video (#412): Image / Animation ----------------------------------------------------------------
   const animOn = hasKeys(anim);
@@ -488,58 +538,58 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
     const sunArgs = sunMode === "real" ? { date, time: clock, ...offsetFor(real?.lon) } : sunMode === "manual" ? { sun_azimuth: az, sun_altitude: alt } : { sun_altitude: alt };
     const common = { width: w, height: h, camera: cam.current, ...(camKeys && !follow ? { fixed_camera: true } : {}), start: vFrom, end: vTo, fps: vfps, exposure: Math.pow(2, adv.ev), denoise: adv.denoise, ground: adv.ground, ground_color: adv.groundColor, ...(adv.backdrop === "color" ? { background: adv.backdropColor } : {}), ...sunArgs };
     const blenderSamples = { preview: 32, good: 128, final: 512 }[preset.id as "preview" | "good" | "final"] ?? 64;
-    const started =
-      via === "photoreal"
-        ? await exec({ cmd: "anim_render", path, samples: preset.samples, bounces: adv.bounces, sun_strength: adv.sun, sky_strength: adv.sky, warmth: adv.warmth, ...common })
-        : await exec({ cmd: "render_blender", video: path, samples: blenderSamples, ...common, ...blenderLook(adv), ...blenderArg() });
-    if (!started.ok) {
-      const why = started.error ?? t("render.failed");
-      if (via === "blender") setBlenderErr(why);
-      return onToast(why, true);
-    }
-    stopRef.current = false;
-    setViaBlender(via === "blender");
-    setBusy(true);
-    setProgress(null);
-    setImg(null);
-    setVideo({ done: 0, total: vTotal, stage: t("render.starting") });
-    const t0 = performance.now();
-    let have = 0;
-    const statusCmd = via === "photoreal" ? "anim_render_status" : "blender_status";
-    const stopCmd = via === "photoreal" ? "anim_render_stop" : "blender_stop";
-    for (;;) {
-      await new Promise((r) => setTimeout(r, 400));
-      if (stopRef.current) {
-        await exec({ cmd: stopCmd });
-        setVideo({ done: 0, total: vTotal, error: t("render.video.stopped") });
+    return withFeedback(async (t0) => {
+      const started =
+        via === "photoreal"
+          ? await exec({ cmd: "anim_render", path, samples: preset.samples, bounces: adv.bounces, sun_strength: adv.sun, sky_strength: adv.sky, warmth: adv.warmth, ...common })
+          : await exec({ cmd: "render_blender", video: path, samples: blenderSamples, ...common, ...blenderLook(adv), ...blenderArg() });
+      if (!started.ok) {
+        const why = started.error ?? t("render.failed");
+        if (via === "blender") setBlenderErr(why);
+        return onToast(why, true);
+      }
+      setStarting(false);
+      setViaBlender(via === "blender");
+      setProgress(null);
+      setImg(null);
+      setSecs(null);
+      setVideo({ done: 0, total: vTotal, stage: t("render.starting") });
+      let have = 0;
+      const statusCmd = via === "photoreal" ? "anim_render_status" : "blender_status";
+      const stopCmd = via === "photoreal" ? "anim_render_stop" : "blender_stop";
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 400));
+        if (stopRef.current) {
+          await exec({ cmd: stopCmd });
+          setVideo({ done: 0, total: vTotal, error: t("render.video.stopped") });
+          break;
+        }
+        const s = await exec({ cmd: statusCmd, have });
+        if (!s.ok) break;
+        setSecs((performance.now() - t0) / 1000);
+        const done = Number((via === "photoreal" ? s.done : s.frame) ?? 0);
+        const total = Number((via === "photoreal" ? s.total : s.frames) || vTotal);
+        if (typeof s.preview === "string") {
+          setImg(s.preview);
+          have = Number(via === "photoreal" ? s.preview_frame : done) || have;
+        }
+        setVideo({ done, total, stage: s.stage === "joining frames" ? t("render.video.joining") : undefined });
+        if (s.running) continue;
+        const saved = (via === "photoreal" ? s.saved : s.video) as string | undefined;
+        if (saved) {
+          setVideo({ done: total, total, saved });
+          onToast(t("render.video.saved").replace("{file}", () => String(saved.split("/").pop())).replace("{secs}", () => vSecs.toFixed(1)));
+        } else if (s.stopped) {
+          setVideo({ done, total, error: t("render.video.stopped") });
+        } else {
+          const why = String(s.error ?? t("render.failed"));
+          setVideo({ done, total, error: why, framesKept: via === "photoreal" && s.ffmpeg_missing === true });
+          if (via === "blender") setBlenderErr(why);
+          onToast(why, true);
+        }
         break;
       }
-      const s = await exec({ cmd: statusCmd, have });
-      if (!s.ok) break;
-      setSecs((performance.now() - t0) / 1000);
-      const done = Number((via === "photoreal" ? s.done : s.frame) ?? 0);
-      const total = Number((via === "photoreal" ? s.total : s.frames) || vTotal);
-      if (typeof s.preview === "string") {
-        setImg(s.preview);
-        have = Number(via === "photoreal" ? s.preview_frame : done) || have;
-      }
-      setVideo({ done, total, stage: s.stage === "joining frames" ? t("render.video.joining") : undefined });
-      if (s.running) continue;
-      const saved = (via === "photoreal" ? s.saved : s.video) as string | undefined;
-      if (saved) {
-        setVideo({ done: total, total, saved });
-        onToast(t("render.video.saved").replace("{file}", () => String(saved.split("/").pop())).replace("{secs}", () => vSecs.toFixed(1)));
-      } else if (s.stopped) {
-        setVideo({ done, total, error: t("render.video.stopped") });
-      } else {
-        const why = String(s.error ?? t("render.failed"));
-        setVideo({ done, total, error: why, framesKept: via === "photoreal" && s.ffmpeg_missing === true });
-        if (via === "blender") setBlenderErr(why);
-        onToast(why, true);
-      }
-      break;
-    }
-    setBusy(false);
+    });
   };
   const saveFrames = async () => {
     const folder = await pickFolder(t("render.video.frames.pick"));
@@ -560,6 +610,9 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
     onClose();
   };
   useEscapeToClose(dismiss);
+  const waiting = starting || stopping;
+  const stage = stopping ? t("render.stopping") : animating ? t("render.starting") : t("render.preparing");
+  const timer = busy ? <RenderClock since={since} /> : secs != null ? <time>{elapsed(secs)}</time> : null;
   return (
     <div className="sheet-backdrop" onClick={dismiss}>
       <div className={`sheet render-dlg${more ? " more" : ""}`} onClick={(e) => e.stopPropagation()} role="dialog" aria-label={t("render.title")}>
@@ -575,23 +628,31 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
           </div>
         )}
         <div className="render-view">
-          {img ? <img src={img} alt={t("render.alt")} /> : <div className="render-empty">{busy ? t("render.starting") : animating ? t("render.video.empty") : t("render.empty")}</div>}
-          {animating && video && (
-            <div className="render-progress" aria-live="polite" data-testid="video-progress">
-              <i style={{ width: `${Math.min(100, (video.done / Math.max(1, video.total)) * 100)}%` }} />
-              <span>
-                {video.stage ?? video.error ?? (video.saved ? t("render.done") : t("render.video.progress").replace("{done}", () => String(video.done)).replace("{total}", () => String(video.total)))}
-                {video.stage || video.error || video.saved ? ` · ${t("render.video.progress").replace("{done}", () => String(video.done)).replace("{total}", () => String(video.total))}` : ""}
-                {secs != null ? ` · ${secs.toFixed(1)} s` : ""}
-              </span>
+          {img ? <img src={img} alt={t("render.alt")} /> : <div className="render-empty">{busy ? null : animating ? t("render.video.empty") : t("render.empty")}</div>}
+          {waiting && (
+            <div className="render-progress active waiting" data-testid="render-wait">
+              <span role="status">{stage}</span>
+              {timer}
             </div>
           )}
-          {!animating && progress && (
-            <div className="render-progress" aria-live="polite">
-              <i style={{ width: `${Math.min(100, (progress.done / progress.goal) * 100)}%` }} />
-              <span>
-                {t("render.progress").replace("{state}", () => String(busy ? t("render.sharpening") : progress.done >= progress.goal ? t("render.done") : t("render.stopped"))).replace("{done}", () => String(String(progress.done))).replace("{goal}", () => String(String(progress.goal)))}{secs != null ? ` · ${secs.toFixed(1)} s` : ""}
+          {!waiting && animating && video && (
+            <div className={busy ? "render-progress active" : "render-progress"} data-testid="video-progress">
+              <i style={{ width: `${Math.min(100, (video.done / Math.max(1, video.total)) * 100)}%` }} />
+              <span role="status">
+                {video.stage ?? video.error ?? (video.saved ? t("render.done") : t("render.video.progress").replace("{done}", () => String(video.done)).replace("{total}", () => String(video.total)))}
+                {video.stage || video.error || video.saved ? ` · ${t("render.video.progress").replace("{done}", () => String(video.done)).replace("{total}", () => String(video.total))}` : ""}
               </span>
+              {timer}
+            </div>
+          )}
+          {!waiting && !animating && progress && (
+            <div className={busy ? "render-progress active" : "render-progress"}>
+              <i style={{ width: `${Math.min(100, (progress.done / progress.goal) * 100)}%` }} />
+              <span role="status">
+                {t("render.progress").replace("{state}", () => String(busy ? t("render.sharpening") : progress.done >= progress.goal ? t("render.done") : t("render.stopped"))).replace("{done}", () => String(String(progress.done))).replace("{goal}", () => String(String(progress.goal)))}
+              </span>
+              {progress.device && <b title={progress.engineSecs ? t("render.engineTime").replace("{time}", () => elapsed(progress.engineSecs!)) : undefined}>{progress.device}</b>}
+              {timer}
             </div>
           )}
         </div>
@@ -662,7 +723,7 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
           )}
           <div className="row gap">
             {busy ? (
-              <button className="btn small" onClick={() => (stopRef.current = true)} title={animating ? t("render.video.stop.tip") : t("render.stop.tip")}>
+              <button className="btn small" disabled={stopping} onClick={() => { stopRef.current = true; setStopping(true); }} title={animating ? t("render.video.stop.tip") : t("render.stop.tip")}>
                 {t("render.stop")}
               </button>
             ) : (
