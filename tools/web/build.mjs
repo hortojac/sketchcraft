@@ -31,6 +31,36 @@ console.log('app: vite build (VITE_ENGINE=wasm, base /app/)');
 fs.rmSync(out, { recursive: true, force: true });
 run('npx', ['vite', 'build', '--base', '/app/', '--outDir', out, '--emptyOutDir'], { cwd: path.join(ROOT, 'app'), env: { ...process.env, VITE_ENGINE: 'wasm' } });
 fs.mkdirSync(path.join(out, 'engine'), { recursive: true });
-fs.copyFileSync(wasm, path.join(out, 'engine/sketchcraft_web.wasm'));
+fs.writeFileSync(path.join(out, 'engine/sketchcraft_web.wasm'), withoutNames(fs.readFileSync(wasm)));
 const mb = (f) => (fs.statSync(f).size / 1024 / 1024).toFixed(1);
+
+/** The module without its `name` and `.debug*` custom sections (nothing runs them; code and data are untouched). They
+ *  hold every function's mangled Rust name: 3.7 MB of the download, and names like `re_corners…` that a key scanner
+ *  takes for an API key. */
+function withoutNames(b) {
+  if (b.subarray(0, 4).toString('latin1') !== '\0asm') throw new Error('the engine is not a wasm module');
+  const leb = (i) => {
+    let r = 0, s = 0, x;
+    do {
+      x = b[i++];
+      r += (x & 0x7f) * 2 ** s;
+      s += 7;
+    } while (x & 0x80);
+    return [r, i];
+  };
+  const keep = [b.subarray(0, 8)];
+  for (let i = 8; i < b.length; ) {
+    const [size, j] = leb(i + 1);
+    const end = j + size;
+    let drop = false;
+    if (b[i] === 0) {
+      const [n, k] = leb(j);
+      const name = b.subarray(k, k + n).toString('utf8');
+      drop = name === 'name' || name.startsWith('.debug');
+    }
+    if (!drop) keep.push(b.subarray(i, end));
+    i = end;
+  }
+  return Buffer.concat(keep);
+}
 console.log(`done: ${out} (engine ${mb(path.join(out, 'engine/sketchcraft_web.wasm'))} MB)`);
