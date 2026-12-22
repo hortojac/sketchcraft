@@ -1,6 +1,6 @@
 // Locate Blender… (#397): the remembered path, the picker flow, and how an error reads.
 import { beforeEach, expect, it, vi } from "vitest";
-import { blenderArg, blenderProblem, blenderState, locateBlender, savedBlenderPath, saveBlenderPath } from "../src/blenderpath";
+import { blenderArg, blenderProblem, blenderProblemOnOpen, blenderState, locateBlender, savedBlenderPath, saveBlenderPath } from "../src/blenderpath";
 import en from "../src/locale-en";
 import de from "../src/locale-de";
 import es from "../src/locale-es";
@@ -75,9 +75,20 @@ it("reads blender_info: found, not found, found but won't run", () => {
   expect(blenderState({ ok: false, error: "boom" })).toEqual({ found: false, error: "boom" });
 });
 
+it("no Blender is no problem as the Render window opens, unless a picked one stopped working", () => {
+  const none = blenderState({ ok: true, found: false, error: "Blender isn't installed" });
+  expect(blenderProblemOnOpen(none, "missing")).toBeNull();
+  expect(blenderProblemOnOpen(blenderState({ ok: true, found: true, version: "Blender 4.2", path: "/b" }), "missing")).toBeNull();
+  // there but won't run, or the engine couldn't say: told at once
+  expect(blenderProblemOnOpen(blenderState({ ok: true, found: false, path: "/b", error: "won't run" }), "missing")).toBe("won't run");
+  expect(blenderProblemOnOpen(blenderState({ ok: false, error: "boom" }), "missing")).toBe("boom");
+  saveBlenderPath("/gone/blender");
+  expect(blenderProblemOnOpen(none, "missing")).toBe("Blender isn't installed");
+});
+
 it("every language has the new words", () => {
   for (const loc of [de, es, fr, it_, ja, pt, zh] as Record<string, string>[]) {
-    for (const k of ["render.blender.locate", "render.blender.change", "render.blender.folder", "render.blender.folder.tip", "render.blender.at", "render.blender.located", "render.blender.missing", "app.toastDismiss"]) {
+    for (const k of ["render.blender.locate", "render.blender.change", "render.blender.folder", "render.blender.folder.tip", "render.blender.at", "render.blender.located", "render.blender.missing", "render.blender.optional", "app.toastDismiss"]) {
       expect(loc[k], k).toBeTruthy();
       // "Blender: {path}" reads the same in several languages
       if (k !== "render.blender.at") expect(loc[k], k).not.toBe((en as Record<string, string>)[k]);

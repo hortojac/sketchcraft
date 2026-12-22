@@ -105,8 +105,8 @@
   }
 
   /* Render's settings: a label over its control (beside it the sun choices were squeezed to a word a line) */
-  .render-controls {
-    grid-template-columns: minmax(0, 1fr);
+  .render-settings {
+    > .field { flex-basis: 100%; }
     gap: 4px;
   }
 

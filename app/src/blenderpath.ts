@@ -25,6 +25,8 @@ export interface BlenderState {
   path?: string;
   /** why it can't be used (not there, or there but wouldn't run), as the engine put it */
   error?: string;
+  /** the engine looked and there is no Blender (not: one that won't run, or no answer) */
+  missing?: true;
 }
 
 /** The `blender` argument for the engine's commands: the saved path, if there is one. */
@@ -41,6 +43,7 @@ export function blenderState(r: { ok: boolean; found?: unknown; version?: unknow
     version: typeof r.version === "string" ? r.version : undefined,
     path: typeof r.path === "string" ? r.path : undefined,
     error: typeof r.error === "string" ? r.error : undefined,
+    missing: r.found || typeof r.path === "string" ? undefined : true,
   };
 }
 
@@ -57,4 +60,11 @@ export async function locateBlender(pick: () => Promise<string | null>, check: (
 /** The words for a Blender that can't be used: the engine's own reason when it gave one. */
 export function blenderProblem(state: BlenderState, fallback: string): string {
   return (state.error ?? "").replace(/\s+/g, " ").trim() || fallback;
+}
+
+/** What's wrong with Blender as the Render window opens, or null. No Blender on this computer isn't a problem until the
+ *  person asks for it: SketchCraft renders by itself. A path they picked that stopped working is. */
+export function blenderProblemOnOpen(state: BlenderState, fallback: string): string | null {
+  if (state.found || (state.missing && !savedBlenderPath())) return null;
+  return blenderProblem(state, fallback);
 }

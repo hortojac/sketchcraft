@@ -69,7 +69,44 @@ await story('a Preview render comes out clean', async () => {
   const clean = await grain();
   if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/render-clean.png` });
   console.log(`  (${took} ms)`);
+  const original = p.viewportSize();
+  const quality = p.locator('.render-settings > .seg').first();
+  for (const [name, count] of [['Good', 64], ['Final', 256], ['Preview', 16]]) {
+    await quality.getByText(name, { exact: true }).click();
+    const next = await p.locator('.render-next').innerText();
+    check(next.includes(name) && next.includes(count + ' samples'), 'next render reflects ' + name);
+    check((await p.locator('.render-progress span').innerText()).includes('16 of 16'), 'keeps the completed preview');
+  }
+  await p.getByTestId('preview-size').selectOption('512');
+  check((await p.locator('.render-next').innerText()).includes('512'), 'quick preview shows updated dimensions');
+  await render();
+  check(await p.locator('.render-view img').evaluate((img) => Math.max(img.naturalWidth, img.naturalHeight) === 512), 'quick preview renders at 512 px');
+  await p.getByTestId('preview-size').selectOption('960');
+  const checkLayout = async () => {
+    const visible = await p.locator('.render-actions button').evaluateAll((buttons) => buttons.every((btn) => {
+      const r = btn.getBoundingClientRect();
+      return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('button') === btn;
+    }));
+    check(visible, 'render actions stay visible on short screens');
+    check(await p.locator('.render-progress').evaluate((bar) => {
+      const image = document.querySelector('.render-view img').getBoundingClientRect();
+      const r = bar.getBoundingClientRect();
+      return r.left >= image.left && r.right <= image.right && r.bottom <= image.bottom && r.top >= image.top;
+    }), 'status stays inside the picture');
+    const groups = p.locator('.render-settings > .seg');
+    check(await groups.first().evaluate((group) => group.lastElementChild.getBoundingClientRect().right >= group.getBoundingClientRect().right - 5), 'quality group ends at Final');
+    check(await groups.last().evaluate((group) => group.clientHeight < 50), 'sun choices fit on one line');
+    check(await p.locator('.render-settings > .field input[type=range]').first().evaluate((slider) => slider.getBoundingClientRect().left - slider.previousElementSibling.getBoundingClientRect().right < 24), 'sun slider stays beside its label');
+  };
+  await p.setViewportSize({ width: 1804, height: 1078 });
+  await checkLayout();
+  await p.setViewportSize({ width: 960, height: 600 });
+  await checkLayout();
+  check(await p.locator('.render-settings').evaluate((el) => el.scrollHeight <= el.clientHeight + 1), 'basic settings fit without scrolling');
+  if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/render-short.png` });
   await p.getByText('More settings').click();
+  await checkLayout();
+  await p.setViewportSize(original);
   await p.getByText('Remove grain').click();
   await render();
   const raw = await grain();

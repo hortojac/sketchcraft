@@ -6,7 +6,7 @@ import type { Run } from "./panelkit";
 import { savedSettings } from "./skins";
 import { pickSave, pickBlender, pickFolder } from "./files";
 import { animRange, cameraKeyed, hasKeys, type AnimData } from "./anim";
-import { blenderArg, blenderProblem, blenderState, locateBlender, type BlenderState } from "./blenderpath";
+import { blenderArg, blenderProblem, blenderProblemOnOpen, blenderState, locateBlender, type BlenderState } from "./blenderpath";
 import type { Cam } from "./Viewport";
 import { SheetClose, SheetHead, useEscapeToClose } from "./sheet";
 import { useLocale } from "./locale";
@@ -327,6 +327,7 @@ function MoreSettings({ adv, setAdv, sun, busy, hdri, run, onToast }: { adv: Ren
 
 export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, onToast, onLocation, startBlender, onRenderCraft }: { camera: () => Cam; /** the model's HDRI (a model setting: Render and Render with Blender both use it) */ hdri: Scene["hdri"]; run: Run; aspect: number; name: string; /** the model's keys: with any, the window can render the animation as a video */ anim?: AnimData | null; onClose: () => void; onToast: (t: string, bad?: boolean) => void; /** open Add location (shown when the real sun has no place set) */ onLocation?: () => void; /** File › Render with Blender…: start Blender as the window opens */ startBlender?: boolean; /** show the model in RenderCraft (computers only) */ onRenderCraft?: () => void }) {
   const { t } = useLocale();
+  const [previewLong, setPreviewLong] = useState(960);
   const QUALITY = [
     { id: "preview", label: t("render.q.preview"), samples: 16, long: 960, about: t("render.q.preview.about") },
     { id: "good", label: t("render.q.good"), samples: 64, long: 1600, about: t("render.q.good.about") },
@@ -341,6 +342,7 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
   const busy = since !== null;
   const [starting, setStarting] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const [shown, setShown] = useState<{ quality: string; w: number; h: number } | null>(null);
   const [img, setImg] = useState<string | null>(null);
   const [secs, setSecs] = useState<number | null>(null);
   const cam = useRef(camera());
@@ -368,15 +370,7 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
 
   const go = (more = false) => withFeedback(async (t0) => {
     const preset = QUALITY.find((x) => x.id === q)!;
-    const size = RENDER_SIZES.find((x) => x.id === adv.size);
-    const [w, h] =
-      adv.size === "custom"
-        ? [clampSize(adv.width), clampSize(adv.height)]
-        : size?.w
-          ? [size.w, size.h]
-          : aspect >= 1
-            ? [preset.long, Math.round(preset.long / aspect)]
-            : [Math.round(preset.long * aspect), preset.long];
+    const [w, h] = sizeNow();
     const look = {
       bounces: adv.bounces,
       exposure: Math.pow(2, adv.ev),
@@ -407,6 +401,7 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
       if (base < 0) base = more ? 0 : spp - per;
       const done = spp - base;
       made = done;
+      setShown({ quality: q, w, h });
       setImg(r.data as string);
       setSecs((performance.now() - t0) / 1000);
       setViaBlender(false);
@@ -427,7 +422,8 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
   const loadBlender = async (candidate?: string) => {
     const st = blenderState(await exec({ cmd: "blender_info", ...(candidate ? { blender: candidate } : blenderArg()) }));
     setBlender(st);
-    setBlenderErr(st.found ? null : blenderProblem(st, t("render.blender.missing")));
+    const missing = t("render.blender.missing");
+    setBlenderErr(st.found ? null : candidate ? blenderProblem(st, missing) : blenderProblemOnOpen(st, missing));
     return st;
   };
   useEffect(() => {
@@ -455,15 +451,7 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
     }
     setBlenderErr(null);
     const preset = QUALITY.find((x) => x.id === q)!;
-    const size = RENDER_SIZES.find((x) => x.id === adv.size);
-    const [w, h] =
-      adv.size === "custom"
-        ? [clampSize(adv.width), clampSize(adv.height)]
-        : size?.w
-          ? [size.w, size.h]
-          : aspect >= 1
-            ? [preset.long, Math.round(preset.long / aspect)]
-            : [Math.round(preset.long * aspect), preset.long];
+    const [w, h] = sizeNow();
     const samples = { preview: 32, good: 128, final: 512 }[preset.id as "preview" | "good" | "final"] ?? 64;
     const sunArgs = sunMode === "real" ? { date, time: clock, ...offsetFor(real?.lon) } : sunMode === "manual" ? { sun_azimuth: az, sun_altitude: alt } : { sun_altitude: alt };
     return withFeedback(async (t0) => {
@@ -489,6 +477,7 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
         if (typeof s.sample === "number" && typeof s.samples === "number" && s.samples > 0) setProgress({ done: s.sample as number, goal: s.samples as number });
         if (s.running) continue;
         if (typeof s.image === "string") {
+          setShown({ quality: q, w, h });
           setImg(s.image);
           setProgress({ done: samples, goal: samples });
         } else {
@@ -522,8 +511,12 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
     const size = RENDER_SIZES.find((x) => x.id === adv.size);
     if (adv.size === "custom") return [clampSize(adv.width), clampSize(adv.height)];
     if (size?.w) return [size.w, size.h!];
-    return aspect >= 1 ? [preset.long, Math.round(preset.long / aspect)] : [Math.round(preset.long * aspect), preset.long];
+    const long = !animating && q === "preview" ? previewLong : preset.long;
+    return aspect >= 1 ? [long, Math.round(long / aspect)] : [Math.round(long * aspect), long];
   };
+  const selected = QUALITY.find((x) => x.id === q)!;
+  const [nextW, nextH] = sizeNow();
+  const matches = shown?.quality === q && shown.w === nextW && shown.h === nextH;
   const goVideo = async (via: "photoreal" | "blender") => {
     if (frameTo < frameFrom) return onToast(t("render.video.range"), true);
     if (via === "blender" && !blender?.found) {
@@ -628,100 +621,118 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
           </div>
         )}
         <div className="render-view">
-          {img ? <img src={img} alt={t("render.alt")} /> : <div className="render-empty">{busy ? null : animating ? t("render.video.empty") : t("render.empty")}</div>}
-          {waiting && (
-            <div className="render-progress active waiting" data-testid="render-wait">
-              <span role="status">{stage}</span>
-              {timer}
-            </div>
-          )}
-          {!waiting && animating && video && (
-            <div className={busy ? "render-progress active" : "render-progress"} data-testid="video-progress">
-              <i style={{ width: `${Math.min(100, (video.done / Math.max(1, video.total)) * 100)}%` }} />
-              <span role="status">
-                {video.stage ?? video.error ?? (video.saved ? t("render.done") : t("render.video.progress").replace("{done}", () => String(video.done)).replace("{total}", () => String(video.total)))}
-                {video.stage || video.error || video.saved ? ` · ${t("render.video.progress").replace("{done}", () => String(video.done)).replace("{total}", () => String(video.total))}` : ""}
-              </span>
-              {timer}
-            </div>
-          )}
-          {!waiting && !animating && progress && (
-            <div className={busy ? "render-progress active" : "render-progress"}>
-              <i style={{ width: `${Math.min(100, (progress.done / progress.goal) * 100)}%` }} />
-              <span role="status">
-                {t("render.progress").replace("{state}", () => String(busy ? t("render.sharpening") : progress.done >= progress.goal ? t("render.done") : t("render.stopped"))).replace("{done}", () => String(String(progress.done))).replace("{goal}", () => String(String(progress.goal)))}
-              </span>
-              {progress.device && <b title={progress.engineSecs ? t("render.engineTime").replace("{time}", () => elapsed(progress.engineSecs!)) : undefined}>{progress.device}</b>}
-              {timer}
-            </div>
-          )}
+          <div className={img ? "render-frame" : "render-frame empty"}>
+            {img ? <img src={img} alt={t("render.alt")} /> : <div className="render-empty">{busy ? null : animating ? t("render.video.empty") : t("render.empty")}</div>}
+            {waiting && (
+              <div className="render-progress active waiting" data-testid="render-wait">
+                <span role="status">{stage}</span>
+                {timer}
+              </div>
+            )}
+            {!waiting && animating && video && (
+              <div className={busy ? "render-progress active" : "render-progress"} data-testid="video-progress">
+                <i style={{ width: `${Math.min(100, (video.done / Math.max(1, video.total)) * 100)}%` }} />
+                <span role="status">
+                  {video.stage ?? video.error ?? (video.saved ? t("render.done") : t("render.video.progress").replace("{done}", () => String(video.done)).replace("{total}", () => String(video.total)))}
+                  {video.stage || video.error || video.saved ? ` · ${t("render.video.progress").replace("{done}", () => String(video.done)).replace("{total}", () => String(video.total))}` : ""}
+                </span>
+                {timer}
+              </div>
+            )}
+            {!waiting && !animating && progress && (
+              <div className={busy ? "render-progress active" : "render-progress"}>
+                <i style={{ width: `${Math.min(100, (progress.done / progress.goal) * 100)}%` }} />
+                <span role="status">
+                  {t("render.progress").replace("{state}", () => String(busy ? t("render.sharpening") : progress.done >= progress.goal ? t("render.done") : t("render.stopped"))).replace("{done}", () => String(String(progress.done))).replace("{goal}", () => String(String(progress.goal)))}
+                  {shown && !busy && ` · ${QUALITY.find((x) => x.id === shown.quality)?.label}`}
+                </span>
+                {progress.device && <b title={progress.engineSecs ? t("render.engineTime").replace("{time}", () => elapsed(progress.engineSecs!)) : undefined}>{progress.device}</b>}
+                {timer}
+              </div>
+            )}
+          </div>
         </div>
         <div className="render-controls">
-          {animating && (
-            <>
-              <div className="row gap render-frames" data-testid="render-frames">
-                <label className="field">
-                  <span>{t("render.frames")}</span>
-                  <input type="number" min={0} value={frameFrom} onChange={(e) => setFrameFrom(Number(e.target.value))} disabled={busy} aria-label={t("render.frames")} />
-                </label>
-                <span className="muted small">{t("render.frames.to")}</span>
-                <input type="number" min={0} value={frameTo} onChange={(e) => setFrameTo(Number(e.target.value))} disabled={busy} aria-label={t("render.frames.to")} />
-                <span className="muted small">{t("render.frames.at")}</span>
-                <input type="number" min={1} max={60} value={vfps} onChange={(e) => setVfps(Math.max(1, Math.min(60, Number(e.target.value) || 1)))} disabled={busy} aria-label={t("render.fps")} />
-                <span className="muted small">{t("render.fps")}</span>
-                {camKeys && (
-                  <label className="field check" title={t("render.video.followTip")}>
-                    <input type="checkbox" data-testid="render-follow" checked={follow} onChange={(e) => setFollow(e.target.checked)} disabled={busy} />
-                    <span>{t("render.video.follow")}</span>
+          <div className="render-settings">
+            {animating && (
+              <>
+                <div className="row gap render-frames" data-testid="render-frames">
+                  <label className="field">
+                    <span>{t("render.frames")}</span>
+                    <input type="number" min={0} value={frameFrom} onChange={(e) => setFrameFrom(Number(e.target.value))} disabled={busy} aria-label={t("render.frames")} />
                   </label>
-                )}
-              </div>
+                  <span className="muted small">{t("render.frames.to")}</span>
+                  <input type="number" min={0} value={frameTo} onChange={(e) => setFrameTo(Number(e.target.value))} disabled={busy} aria-label={t("render.frames.to")} />
+                  <span className="muted small">{t("render.frames.at")}</span>
+                  <input type="number" min={1} max={60} value={vfps} onChange={(e) => setVfps(Math.max(1, Math.min(60, Number(e.target.value) || 1)))} disabled={busy} aria-label={t("render.fps")} />
+                  <span className="muted small">{t("render.fps")}</span>
+                  {camKeys && (
+                    <label className="field check" title={t("render.video.followTip")}>
+                      <input type="checkbox" data-testid="render-follow" checked={follow} onChange={(e) => setFollow(e.target.checked)} disabled={busy} />
+                      <span>{t("render.video.follow")}</span>
+                    </label>
+                  )}
+                </div>
+                <label className="field">
+                  <span>{t("render.size")}</span>
+                  <select value={adv.size} onChange={(e) => setAdv({ size: e.target.value })} disabled={busy}>
+                    {RENDER_SIZES.map((x) => (
+                      <option key={x.id} value={x.id}>
+                        {t(x.label)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </>
+            )}
+            <div className="seg">
+              {QUALITY.map((x) => (
+                <button key={x.id} aria-pressed={q === x.id} className={q === x.id ? "on" : ""} onClick={() => setQ(x.id)} title={x.about} disabled={busy}>
+                  {x.label}
+                </button>
+              ))}
+            </div>
+            {q === "preview" && adv.size === "quality" && !animating && (
               <label className="field">
                 <span>{t("render.size")}</span>
-                <select value={adv.size} onChange={(e) => setAdv({ size: e.target.value })} disabled={busy}>
-                  {RENDER_SIZES.map((x) => (
-                    <option key={x.id} value={x.id}>
-                      {t(x.label)}
-                    </option>
-                  ))}
+                <select data-testid="preview-size" value={previewLong} disabled={busy} onChange={(e) => setPreviewLong(Number(e.target.value))}>
+                  {[512, 960].map((n) => <option key={n} value={n}>{n} px</option>)}
                 </select>
               </label>
-            </>
-          )}
-          <div className="seg">
-            {QUALITY.map((x) => (
-              <button key={x.id} className={q === x.id ? "on" : ""} onClick={() => setQ(x.id)} title={x.about} disabled={busy}>
-                {x.label}
-              </button>
-            ))}
+            )}
+            <SunControls sun={sun} busy={busy} onLocation={onLocation} />
+            <button className="btn small ghost render-more-toggle" onClick={() => setMore((m) => !m)} aria-expanded={more}>
+              {more ? "▾" : "▸"} {t("render.more")}
+            </button>
+            {more && <MoreSettings adv={adv} setAdv={setAdv} sun={sun} busy={busy} hdri={hdri} run={run} onToast={onToast} />}
+            {blender && (blenderErr || blender.path || blender.missing) && (
+              <div className={`render-blender${blenderErr ? " bad" : ""}`}>
+                {blenderErr ? (
+                  <span role="alert" className="render-blender-error">
+                    {blenderErr}
+                  </span>
+                ) : (
+                  <span className="muted small render-blender-at" title={blender.version}>
+                    {blender.missing ? t("render.blender.optional") : t("render.blender.at").replace("{path}", () => String(blender.path))}
+                  </span>
+                )}
+                <span className="row gap render-blender-pick">
+                  <button className="btn small ghost" onClick={() => void locate("file")} disabled={busy}>
+                    {blenderErr || blender.missing ? t("render.blender.locate") : t("render.blender.change")}
+                  </button>
+                  <button className="btn small ghost" onClick={() => void locate("folder")} disabled={busy} title={t("render.blender.folder.tip")}>
+                    {t("render.blender.folder")}
+                  </button>
+                </span>
+              </div>
+            )}
           </div>
-          <SunControls sun={sun} busy={busy} onLocation={onLocation} />
-          <button className="btn small ghost render-more-toggle" onClick={() => setMore((m) => !m)} aria-expanded={more}>
-            {more ? "▾" : "▸"} {t("render.more")}
-          </button>
-          {more && <MoreSettings adv={adv} setAdv={setAdv} sun={sun} busy={busy} hdri={hdri} run={run} onToast={onToast} />}
-          {blender && (blenderErr || blender.path) && (
-            <div className={`render-blender${blenderErr ? " bad" : ""}`}>
-              {blenderErr ? (
-                <span role="alert" className="render-blender-error">
-                  {blenderErr}
-                </span>
-              ) : (
-                <span className="muted small render-blender-at" title={blender.version}>
-                  {t("render.blender.at").replace("{path}", () => String(blender.path))}
-                </span>
-              )}
-              <span className="row gap render-blender-pick">
-                <button className="btn small ghost" onClick={() => void locate("file")} disabled={busy}>
-                  {blenderErr ? t("render.blender.locate") : t("render.blender.change")}
-                </button>
-                <button className="btn small ghost" onClick={() => void locate("folder")} disabled={busy} title={t("render.blender.folder.tip")}>
-                  {t("render.blender.folder")}
-                </button>
-              </span>
+          {!animating && !busy && (
+            <div className="render-next" role="status">
+              {t("render.next").replace("{quality}", () => selected.label).replace("{size}", () => `${nextW} × ${nextH}`).replace("{samples}", () => String(selected.samples))}
             </div>
           )}
-          <div className="row gap">
+          <div className="row gap render-actions">
             {busy ? (
               <button className="btn small" disabled={stopping} onClick={() => { stopRef.current = true; setStopping(true); }} title={animating ? t("render.video.stop.tip") : t("render.stop.tip")}>
                 {t("render.stop")}
@@ -761,7 +772,7 @@ export function RenderDialog({ camera, aspect, name, anim, hdri, run, onClose, o
                 )}
                   </>
                 )}
-                {!animating && img && progress && !viaBlender && (
+                {!animating && img && progress && matches && !viaBlender && (
                   <button className="btn small ghost" onClick={() => go(true)} disabled={sunDown} title={t("render.sharpen.tip")}>
                     {t("render.sharpen")}
                   </button>
